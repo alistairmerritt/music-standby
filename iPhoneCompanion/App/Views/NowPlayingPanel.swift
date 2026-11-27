@@ -195,60 +195,73 @@ private struct Artwork: View {
 /// when the drag ends the Mac is asked to seek there, and the bar goes back to
 /// following the Mac's own state until the result arrives.
 ///
-/// The end of a drag is taken from `onEditingChanged(false)` **or** from the
-/// values going quiet for `settle`: on an iPhone (12 Nov 2026) a drag on this
-/// slider reported its start and every value but never its end, with or
-/// without the clock running, while the volume slider below always did. The
-/// clock also pauses during a drag.
+/// The clock pauses during a drag.
 ///
-/// The 21 November 2026 redesign changed only its look (neutral tint,
-/// remaining time on the right). Its logic is as it was.
+/// 27 November 2026: no longer a `Slider`, which always draws a thumb. It is
+/// a capsule with its own `DragGesture`, styled after Apple Music on iPhone.
+/// The gesture's `onEnded` replaces the old 600 ms "values went quiet"
+/// fallback, which was there because `Slider` on an iPhone (12 Nov 2026)
+/// never reported the end of a drag.
 struct SeekBar: View {
     let attributes: MacPlaybackAttributes
     let duration: TimeInterval
     let onSeek: (TimeInterval) -> Void
     @State private var dragging = false
     @State private var dragValue: TimeInterval = 0
+    @State private var dragStart: TimeInterval = 0
     @State private var now = Date()
-    @State private var settling: Task<Void, Never>?
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    private static let settle: Duration = .milliseconds(600)
 
     var body: some View {
         let elapsed = dragging ? dragValue : attributes.elapsed(at: now)
-        VStack(spacing: 2) {
-            Slider(
-                value: Binding(get: { elapsed }, set: { value in
-                    dragValue = value
-                    if !dragging { dragging = true }
-                    settling?.cancel()
-                    settling = Task { @MainActor in
-                        try? await Task.sleep(for: Self.settle)
-                        guard !Task.isCancelled else { return }
-                        finishDrag()
-                    }
-                }),
-                in: 0...max(duration, 1),
-                onEditingChanged: { editing in
-                    if editing {
-                        dragValue = elapsed
-                        dragging = true
-                    } else {
-                        settling?.cancel()
-                        finishDrag()
-                    }
+        let range = max(duration, 1)
+        VStack(spacing: 6) {
+            // Apple Music's look (iPhone): a capsule with no thumb, which
+            // thickens while dragged. The drag is relative, as in Music: it
+            // moves the position from where it was, not to the finger.
+            GeometryReader { geo in
+                let fraction = min(max(elapsed / range, 0), 1)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.primary.opacity(0.2))
+                    Capsule().fill(.primary.opacity(dragging ? 1 : 0.75))
+                        .frame(width: geo.size.width * fraction)
                 }
-            )
-            .tint(.primary)
+                .frame(height: dragging ? 12 : 7)
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            guard duration > 0 else { return }
+                            if !dragging {
+                                dragStart = elapsed
+                                dragValue = elapsed
+                                dragging = true
+                            }
+                            let delta = drag.translation.width / max(geo.size.width, 1) * range
+                            dragValue = min(max(dragStart + delta, 0), range)
+                        }
+                        .onEnded { _ in finishDrag() }
+                )
+            }
+            .frame(height: 24)
+            .animation(.spring(duration: 0.25), value: dragging)
             .disabled(duration <= 0)
+            .accessibilityElement()
             .accessibilityLabel("Position in the song")
+            .accessibilityValue(Text(Duration.seconds(elapsed), format: .time(pattern: .minuteSecond)))
+            .accessibilityAdjustableAction { direction in
+                guard duration > 0 else { return }
+                let step: TimeInterval = direction == .increment ? 15 : -15
+                onSeek(min(max(elapsed + step, 0), duration))
+            }
             HStack {
                 Text(Duration.seconds(elapsed), format: .time(pattern: .minuteSecond))
                 Spacer()
                 Text("−") + Text(Duration.seconds(max(0, duration - elapsed)), format: .time(pattern: .minuteSecond))
             }
             .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(dragging ? .primary : .secondary)
             .accessibilityHidden(true)
         }
         .onReceive(clock) { if !dragging { now = $0 } }
