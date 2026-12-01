@@ -173,8 +173,8 @@ struct SettingsView: View {
             Text("When Continuing on Mac")
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
-                Text("To continue a playlist or album on your Mac, Second Chair may need to add it to your Apple Music library. Otherwise, it can start a station based on the current song, without the playlist or album.")
-                Text("Shortcuts and widgets start a song station when Ask Every Time is selected.")
+                Text("To keep your playlist or album queue when continuing from iPhone to Mac, Second Chair may need to add it to your library. Choose Ask Every Time to decide on a case-by-case basis, or play a song station instead.")
+                Text("Shortcuts and widgets use a song station when Ask Every Time is selected.")
             }
         }
     }
