@@ -163,6 +163,9 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
     private var session: UInt64?
     private var catalogByPersistentID: [String: String] = [:]
     private var catalogByItemID: [UInt64: String] = [:]
+    /// Each item number's title when the table was read: Music renumbers
+    /// its songs when it restarts, so a title that differs means a stale table.
+    private var nameByItemID: [UInt64: String] = [:]
     /// Catalogue ID → the album (`asai`) its library song is on.
     private var albumByCatalog: [String: UInt64] = [:]
     private var libraryReadAt: Date?
@@ -192,8 +195,18 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
             if catalogByItemID.isEmpty || (persistentID.map { catalogByPersistentID[$0] == nil } ?? false) {
                 try await refreshLibrary()
             }
-            let body = try await get("/ctrl-int/1/playqueue-contents?span=\(PlaybackMessage.upNextLimit)")
+            var body = try await get("/ctrl-int/1/playqueue-contents?span=\(PlaybackMessage.upNextLimit)")
             status = .connected
+            // Music numbers its songs afresh when it restarts, so a table read
+            // before then names other songs: the album's neighbours, the
+            // artist's other songs (1 December 2026, Music restarted at 09:56
+            // and the table was from 29 November). Read the library again,
+            // within the once-a-minute limit, and Up Next with it.
+            if needsLibraryRead(for: body), let readAt = libraryReadAt,
+               now().timeIntervalSince(readAt) >= Self.libraryRefreshInterval {
+                try await refreshLibrary()
+                body = try await get("/ctrl-int/1/playqueue-contents?span=\(PlaybackMessage.upNextLimit)")
+            }
             let catalogID = persistentID.flatMap { catalogByPersistentID[$0] }
             let upNext = upNext(from: body)
             var queue = RemoteQueue(catalogID: catalogID, upNext: upNext)
@@ -249,22 +262,53 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
         let databases = DMAPNode.parse(try await get("/databases"))
         guard let database = databases.first("mlcl")?.first("miid")?.integer else { throw Failure.unreachable }
         databaseID = database
-        let meta = "dmap.itemid,dmap.persistentid,com.apple.itunes.itms-songid,daap.songalbumid"
+        let meta = "dmap.itemid,dmap.itemname,dmap.persistentid,com.apple.itunes.itms-songid,daap.songalbumid"
         let items = DMAPNode.parse(try await get("/databases/\(database)/items?type=music&meta=\(meta)"))
         var byPersistentID: [String: String] = [:]
         var byItemID: [UInt64: String] = [:]
+        var names: [UInt64: String] = [:]
         var albums: [String: UInt64] = [:]
         for item in items.first("mlcl")?.all("mlit") ?? [] {
             guard let catalog = item.all("aeSI").first?.integer, catalog != 0 else { continue }
             if let persistent = item.all("mper").first?.integer {
                 byPersistentID[String(format: "%016llX", persistent)] = String(catalog)
             }
-            if let id = item.all("miid").first?.integer { byItemID[id] = String(catalog) }
+            if let id = item.all("miid").first?.integer {
+                byItemID[id] = String(catalog)
+                if let name = item.all("minm").first?.string { names[id] = name }
+            }
             if let album = item.all("asai").first?.integer, album != 0 { albums[String(catalog)] = album }
         }
         catalogByPersistentID = byPersistentID
         catalogByItemID = byItemID
+        nameByItemID = names
         albumByCatalog = albums
+    }
+
+    /// Up Next's songs, each with its item number and the title Music
+    /// gives it there.
+    private func queueItems(in body: Data) -> [(entry: DMAPNode, item: UInt64, title: String)] {
+        (DMAPNode.parse(body).first("mlcl")?.all("mlit") ?? []).compactMap { entry in
+            guard let spec = entry.all("ceQs").first?.value, spec.count == 16 else { return nil }
+            return (entry, spec.suffix(4).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }, entry.all("ceQn").first?.string ?? "")
+        }
+    }
+
+    /// The table's catalogue ID for an Up Next song, unless the table names
+    /// that item number differently: then it's another song now.
+    private func catalogID(item: UInt64, title: String) -> String? {
+        guard let catalog = catalogByItemID[item] else { return nil }
+        if let name = nameByItemID[item], name != title { return nil }
+        return catalog
+    }
+
+    /// True when the table names an Up Next song's item number differently:
+    /// Music has renumbered its songs since. A song missing from the table
+    /// doesn't count: Apple Music's songs outside the library never are.
+    func needsLibraryRead(for body: Data) -> Bool {
+        queueItems(in: body).prefix(PlaybackMessage.upNextLimit).contains { found in
+            nameByItemID[found.item].map { $0 != found.title } ?? false
+        }
     }
 
     /// Where each Up Next song comes from, in order: its playlist and its
@@ -598,16 +642,15 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
 
     /// Up Next from `playqueue-contents`: its `mlit`s that name a song (a
     /// `ceQs` of database, container, container item and item, 4 bytes each).
+    /// A song the table names differently gets no catalogue ID, and the
+    /// phone finds it by title and artist, so it's never another song.
     func upNext(from body: Data) -> [QueuedTrack] {
-        let list = DMAPNode.parse(body).first("mlcl")?.all("mlit") ?? []
-        return list.compactMap { entry -> QueuedTrack? in
-            guard let spec = entry.all("ceQs").first?.value, spec.count == 16 else { return nil }
-            let itemID = spec.suffix(4).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-            return QueuedTrack(catalogID: catalogByItemID[itemID],
-                               title: entry.all("ceQn").first?.string ?? "",
-                               artist: entry.all("ceQr").first?.string ?? "",
-                               album: entry.all("ceQa").first?.string,
-                               duration: Double(entry.all("astm").first?.integer ?? 0) / 1000)
+        queueItems(in: body).map { found -> QueuedTrack in
+            QueuedTrack(catalogID: catalogID(item: found.item, title: found.title),
+                        title: found.title,
+                        artist: found.entry.all("ceQr").first?.string ?? "",
+                        album: found.entry.all("ceQa").first?.string,
+                        duration: Double(found.entry.all("astm").first?.integer ?? 0) / 1000)
         }
         .prefix(PlaybackMessage.upNextLimit).map { $0 }
     }

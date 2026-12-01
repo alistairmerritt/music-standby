@@ -16,8 +16,8 @@ private enum Fake {
     static let databases = node("avdb", u32("mstt", 200), node("mlcl", node("mlit", u32("miid", 61), text("minm", "Library"))))
     /// Two library songs: the current one and the next.
     static let library = node("adbs", u32("mstt", 200), node("mlcl",
-        node("mlit", u32("miid", 40798), u64("mper", 0x71F8_D700_86B0_C8D9), u32("aeSI", 1_102_360_418)),
-        node("mlit", u32("miid", 40778), u64("mper", 0x1907_0902_329B_99DF), u32("aeSI", 1_102_359_994)),
+        node("mlit", u32("miid", 40798), text("minm", "Song"), u64("mper", 0x71F8_D700_86B0_C8D9), u32("aeSI", 1_102_360_418)),
+        node("mlit", u32("miid", 40778), text("minm", "Lady Divine"), u64("mper", 0x1907_0902_329B_99DF), u32("aeSI", 1_102_359_994)),
         node("mlit", u32("miid", 1), u64("mper", 1), u32("aeSI", 0))))   // no catalogue ID: left out
     static func spec(item: UInt32) -> Data {
         DMAPNode.encode("ceQs", Data([0, 0, 0, 0x3D, 0, 0, 0xC5, 0x86, 0, 0, 0xD2, 0x81]) + withUnsafeBytes(of: item.bigEndian) { Data($0) })
@@ -116,6 +116,42 @@ private func standardMusic() -> FakeDACP {
         #expect(queue.upNext == [QueuedTrack(catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", duration: 312.308),
                                  QueuedTrack(catalogID: nil, title: "Not in the library", artist: "Nobody", duration: 1)])
         #expect(music.asked.withLock { $0 }.allSatisfy { $0.hasPrefix("/login") || $0.contains("session-id=850003812") })
+    }
+
+    /// 1 December 2026: Music restarted, renumbered its songs, and a table
+    /// read before then gave the phone the album's and artist's other songs.
+    @Test func readsTheLibraryAgainWhenMusicHasRenumberedItsSongs() async throws {
+        let music = standardMusic()
+        let clock = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_000_000))
+        let remote = client(music, now: { clock.withLock { $0 } })
+        let current = song("71F8D70086B0C8D9")
+        #expect(try #require(await remote.queue(current: current)).upNext.first?.catalogID == "1102359994")
+        // Music renumbers: item 40778 is now another song, and Lady Divine is 40801.
+        music.setAnswer("/databases/61/items", 200, Fake.node("adbs", Fake.u32("mstt", 200), Fake.node("mlcl",
+            Fake.node("mlit", Fake.u32("miid", 40798), Fake.text("minm", "Song"), Fake.u64("mper", 0x71F8_D700_86B0_C8D9),
+                      Fake.u32("aeSI", 1_102_360_418)),
+            Fake.node("mlit", Fake.u32("miid", 40778), Fake.text("minm", "Another Song"), Fake.u64("mper", 0x22),
+                      Fake.u32("aeSI", 1_234_567)),
+            Fake.node("mlit", Fake.u32("miid", 40801), Fake.text("minm", "Lady Divine"), Fake.u64("mper", 0x1907_0902_329B_99DF),
+                      Fake.u32("aeSI", 1_102_359_994)))))
+        music.setAnswer("/ctrl-int/1/playqueue-contents", 200, Fake.node("ceQR", Fake.u32("mstt", 200), Fake.node("mlcl",
+            Fake.node("mlit", Fake.spec(item: 40778), Fake.text("ceQn", "Another Song"), Fake.text("ceQr", "Made-Up Band"),
+                      Fake.u32("astm", 200_000)),
+            Fake.node("mlit", Fake.spec(item: 40801), Fake.text("ceQn", "Lady Divine"), Fake.text("ceQr", "Alela Diane"),
+                      Fake.u32("astm", 312_308)))))
+        // Within the minute: no second library read, but never another song's ID.
+        let soon = try #require(await remote.queue(current: current))
+        #expect(soon.upNext.map(\.catalogID) == [nil, nil], "the old table names 40778 Lady Divine: left for the phone to find")
+        #expect(music.count("/databases/61/items") == 1)
+        // A minute on: read again, and each song has its own ID.
+        clock.withLock { $0 += MusicRemoteClient.libraryRefreshInterval }
+        let later = try #require(await remote.queue(current: current))
+        #expect(later.upNext.map(\.catalogID) == ["1234567", "1102359994"])
+        #expect(music.count("/databases/61/items") == 2)
+        // Nothing renumbered since: no further read.
+        clock.withLock { $0 += MusicRemoteClient.libraryRefreshInterval }
+        _ = await remote.queue(current: current)
+        #expect(music.count("/databases/61/items") == 2)
     }
 
     @Test func saysUnpairedWhenMusicHasForgottenThePairing() async {
