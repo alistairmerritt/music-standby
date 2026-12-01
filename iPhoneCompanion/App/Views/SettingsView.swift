@@ -165,7 +165,7 @@ struct SettingsView: View {
             Picker("When Continuing on Mac", selection: $libraryPreference) {
                 Text("Ask Every Time").tag(LibraryPreference.ask)
                 Text("Add to Library").tag(LibraryPreference.add)
-                Text("Play Song Station Instead").tag(LibraryPreference.station)
+                Text("Play Song Station").tag(LibraryPreference.station)
             }
             .pickerStyle(.inline)
             .labelsHidden()
@@ -173,7 +173,7 @@ struct SettingsView: View {
             Text("When Continuing on Mac")
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
-                Text("To keep your playlist or album queue when continuing from iPhone to Mac, Second Chair may need to add it to your library. Choose Ask Every Time to decide on a case-by-case basis, or play a song station instead.")
+                Text("To keep your playlist or album queue when continuing from iPhone to Mac, Second Chair may need to add it to your library. Choose Ask Every Time to decide on a case-by-case basis, or play a song station.")
                 Text("Shortcuts and widgets use a song station when Ask Every Time is selected.")
             }
         }
