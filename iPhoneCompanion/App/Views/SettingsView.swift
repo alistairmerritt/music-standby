@@ -92,9 +92,12 @@ struct SettingsView: View {
                 if display == .liveActivity {
                     Text("If you swipe the Live Activity away, open Second Chair to show it again.")
                 } else {
-                    // iOS shows a session only once the app has asked while open, so a
-                    // dismissed player stays hidden until the next launch re-requests it.
-                    Text("If you dismiss the player, it may stay hidden until you next open Second Chair.")
+                    // Now Playing can go (dismissed, or iOS taking over after a break)
+                    // and only opening the app brings it back. Automatic's card comes
+                    // when the Mac resumes after a break; it doesn't detect the loss.
+                    Text(display == .automatic
+                         ? "If Now Playing disappears, open Second Chair to bring it back. When music resumes after a break, a Live Activity appears instead."
+                         : "If Now Playing disappears, open Second Chair to bring it back. To be reminded when music resumes, turn on the notification below, or choose Automatic to show a Live Activity.")
                 }
                 if display.usesLiveActivity && !LiveActivityController.systemAllows {
                     Text("Live Activities are turned off for Second Chair in Settings.").foregroundStyle(.red)
@@ -109,16 +112,28 @@ struct SettingsView: View {
                     set: { enabled in Task { await reminders.setEnabled(enabled) } }
                 ))
             } footer: {
-                // The relay sends it only when it didn't start the Live Activity.
+                // The relay tries the Live Activity first and sends the notification
+                // only when it can't start one. In Now Playing mode the app gives the
+                // relay no card token, so the notification always comes.
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(display.usesLiveActivity
-                         ? "If the Live Activity can’t show, get a notification instead when your Mac starts playing after a break. Tap it to open Second Chair."
-                         : "Get a notification when your Mac starts playing after a break. Tap it to bring Now Playing back.")
+                    Text(reminderFooter)
                     if let problem = reminders.problem {
                         Text(problem).foregroundStyle(.red)
                     }
                 }
             }
+        }
+    }
+
+    /// Notify When Music Resumes, as each Player Display mode behaves.
+    private var reminderFooter: String {
+        switch display {
+        case .automatic:
+            "When music resumes after a break, get a notification if a Live Activity can’t appear. Tap it to open Second Chair and restore Now Playing."
+        case .nowPlaying:
+            "When music resumes after a break, get a notification. Tap it to open Second Chair and restore Now Playing."
+        case .liveActivity:
+            "When music resumes after a break, get a notification if the Live Activity can’t appear. Tap it to open Second Chair and show it again."
         }
     }
 
@@ -157,7 +172,10 @@ struct SettingsView: View {
         } header: {
             Text("When Continuing on Mac")
         } footer: {
-            Text("If you’re listening to a playlist or album on your iPhone that isn’t in your Apple Music library, choose whether to add it to your library or play a station based on the current song when continuing on your Mac.\n\nShortcuts and widgets play a song station when Ask Every Time is selected.")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("To keep your playlist or album queue when continuing from iPhone to Mac, Second Chair may need to add it to your library. Choose Ask Every Time to decide on a case-by-case basis, or play a song station.")
+                Text("Shortcuts and widgets use a song station when Ask Every Time is selected.")
+            }
         }
     }
 
