@@ -90,7 +90,7 @@ struct NowPlayingPanel: View {
             song(track: track, stacked: stacked)
             // Not for the last song of a Mac that can't be reached.
             if let songActions, mode != .lastKnown {
-                SongMenu(actions: songActions, showUpNext: showUpNext)
+                SongMenu(actions: songActions, trackID: track.id, showUpNext: showUpNext)
                     .transition(.opacity)
             }
         }

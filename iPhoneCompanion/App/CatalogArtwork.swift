@@ -10,6 +10,7 @@ import StandByKit
 /// about, made only while the Up Next sheet is open. Without Apple Music
 /// access, or for a song with no catalogue ID (a song of the Mac's own,
 /// outside Apple Music), there's no cover and the row shows a placeholder.
+/// Kept in memory only, for at most about `limit` songs.
 @MainActor
 @Observable
 final class CatalogArtwork {
@@ -21,9 +22,16 @@ final class CatalogArtwork {
 
     /// Points: rows are 44, drawn at up to 3×.
     static let pixelSide = 132
+    /// Past this many songs, only the ones shown now are kept.
+    static let limit = 400
 
     func load(_ catalogIDs: [String]) async {
         guard MusicAuthorization.currentStatus == .authorized else { return }
+        if asked.count > Self.limit {
+            let shown = Set(catalogIDs)
+            urls = urls.filter { shown.contains($0.key) }
+            asked.formIntersection(shown)
+        }
         let missing = Array(Set(catalogIDs).subtracting(asked)).sorted()
         guard !missing.isEmpty else { return }
         asked.formUnion(missing)

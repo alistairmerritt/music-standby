@@ -99,7 +99,14 @@ struct HomeView: View {
         // Music shows. Not for the demo's invented songs, and not while
         // songs are skipped past: only once one has played a moment.
         .task(id: SongKey(model.macTrack, model.macUpNext?.source)) {
+            #if DEBUG
+            if model.isDemo, ProcessInfo.processInfo.arguments.contains("-screenshotSongMenu"), let track = model.macTrack {
+                songActions.showDemo(trackID: track.id, title: track.title)
+            }
+            #endif
             guard !model.isDemo else { return }
+            // The last song's items go at once; the lookup waits.
+            songActions.songChanged(to: model.macTrack)
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
             await songActions.follow(model.macTrack, source: model.macUpNext?.source)
@@ -164,6 +171,12 @@ struct HomeView: View {
     /// November 2026, is Sync Library being off on this iPhone.
     private var addFailureText: String {
         guard let reason = songActions.failure else { return "" }
+        // Named when another song plays now, so it isn't read as about that one.
+        if let song = songActions.failedSong { return "\u{201C}\(song)\u{201D} wasn’t added. " + addFailureAdvice(reason) }
+        return addFailureAdvice(reason)
+    }
+
+    private func addFailureAdvice(_ reason: String) -> String {
         if reason.localizedCaseInsensitiveContains("capabilit") || reason.localizedCaseInsensitiveContains("not enabled") {
             return "Turn on Sync Library in Settings › Apps › Music, then try again."
         }

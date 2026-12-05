@@ -8,6 +8,8 @@ import SwiftUI
 struct SongMenu: View {
     @Environment(\.openURL) private var openURL
     let actions: SongActions
+    /// The song Home shows beside the button: only its items are offered.
+    let trackID: String
     /// Nil hides Up Next: the Mac's queue isn't what plays while the iPhone has the music.
     let showUpNext: (() -> Void)?
 
@@ -16,17 +18,22 @@ struct SongMenu: View {
             if let showUpNext {
                 Button("Up Next", systemImage: "list.bullet", action: showUpNext)
             }
-            if actions.songURL != nil || actions.artistURL != nil {
-                Section("Apple Music") {
-                    if let url = actions.songURL {
-                        Button("Go to Album", systemImage: "square.stack") { openURL(url) }
-                    }
-                    if let url = actions.artistURL {
-                        Button("Go to Artist", systemImage: "music.microphone") { openURL(url) }
+            // Nothing of a song that has gone: while the new one is looked
+            // up, the menu has Up Next only.
+            if actions.isAbout(trackID) {
+                if actions.songURL != nil || actions.artistURL != nil {
+                    // The song by name: the open menu covers the title.
+                    Section(actions.trackTitle ?? "Apple Music") {
+                        if let url = actions.songURL {
+                            Button("Go to Album", systemImage: "square.stack") { openURL(url) }
+                        }
+                        if let url = actions.artistURL {
+                            Button("Go to Artist", systemImage: "music.microphone") { openURL(url) }
+                        }
                     }
                 }
+                libraryItem
             }
-            libraryItem
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
@@ -52,8 +59,8 @@ struct SongMenu: View {
             Button(actions.adding == .added ? "Added to Library" : "In Library", systemImage: "checkmark") {}
                 .disabled(true)
         case (.notInLibrary, _) where actions.canAddToLibrary:
-            Button("Add to Library", systemImage: "plus") {
-                Task { await actions.addToLibrary() }
+            Button("Add to Library", systemImage: "plus") { [trackID] in
+                Task { await actions.addToLibrary(expecting: trackID) }
             }
         case (.notInLibrary, _), (.unknown, _):
             // Unknown, or Sync Library is off here: an Add would only fail.

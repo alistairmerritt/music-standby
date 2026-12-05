@@ -13,7 +13,7 @@ struct UpNextSheet: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let upNext = model.macUpNext {
+                if macIsReachable, let upNext = model.macUpNext {
                     list(upNext)
                 } else {
                     unavailable
@@ -112,7 +112,17 @@ struct UpNextSheet: View {
         }
     }
 
+    /// As Home has it: while the Mac can't be reached, its last list may
+    /// no longer be what's next, so none is shown.
+    private var macIsReachable: Bool {
+        switch model.connection {
+        case .macOffline, .disconnected, .failed: false
+        case .connected, .connecting, .reconnecting: true
+        }
+    }
+
     private var unavailableText: String {
+        guard macIsReachable else { return "Your Mac can’t be reached right now." }
         guard model.macTrack != nil else { return "Nothing is playing on your Mac." }
         switch model.macMusicConnection {
         case .forgotten?: return "Music on your Mac no longer recognises Second Chair."
