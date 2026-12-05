@@ -29,19 +29,31 @@ struct UpNextSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        // Opaque, not glass: through glass, Home's bright Continue on iPhone
+        // button showed as a blue band across the list (6 December 2026).
+        .presentationBackground(Color(uiColor: .systemBackground))
     }
 
     // MARK: The list
 
     private func list(_ upNext: MacUpNext) -> some View {
         List {
+            if let track = model.macTrack {
+                // At the large size Home's song is covered: it heads the list,
+                // as in Music.
+                Section {
+                    UpNextRow(title: track.title, artist: track.artist, cover: .current(model.artwork),
+                              current: model.macIsPlaying ? .playing : .paused)
+                }
+            }
             Section {
                 if upNext.songs.isEmpty {
                     Text("Nothing is queued after this song.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(upNext.rows) { row in
-                    UpNextRow(song: row.song, isDemo: model.isDemo || isScreenshot)
+                    UpNextRow(title: row.song.title, artist: row.song.artist,
+                              cover: .queued(row.song, isDemo: model.isDemo || isScreenshot))
                 }
             } header: {
                 header(upNext)
@@ -142,42 +154,71 @@ struct UpNextSheet: View {
 
 /// One song in Up Next: its cover, title and artist.
 private struct UpNextRow: View {
-    let song: QueuedTrack
-    let isDemo: Bool
+    enum Cover {
+        /// The song playing, with the artwork Home shows.
+        case current(CGImage?)
+        case queued(QueuedTrack, isDemo: Bool)
+    }
+
+    enum Current { case playing, paused }
+
+    let title: String
+    let artist: String
+    let cover: Cover
+    /// Set for the song playing now, which heads the list.
+    var current: Current?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 12) {
-            cover
+            coverView
                 .frame(width: 44, height: 44)
                 .clipShape(.rect(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator, lineWidth: 0.5) }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(song.title)
-                    .font(.body)
-                    .lineLimit(1)
-                Text(song.artist)
+                Text(title)
+                    .font(current == nil ? .body : .body.weight(.semibold))
+                    .lineLimit(lines)
+                Text(artist)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(lines)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let current {
+                Image(systemName: current == .playing ? "waveform" : "pause.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(current == .playing ? "Now Playing" : "Paused")
+            }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private var cover: some View {
-        if isDemo, let image = CatalogArtwork.demoCover(title: song.title, artist: song.artist) {
+    /// Long names keep to a line, except at the largest text sizes, where a
+    /// line holds only a word or two.
+    private var lines: Int { typeSize.isAccessibilitySize ? 3 : 1 }
+
+    @ViewBuilder private var coverView: some View {
+        switch cover {
+        case .current(let image?):
             Image(decorative: image, scale: 1).resizable().scaledToFill()
-        } else if let id = song.catalogID, let url = CatalogArtwork.shared.urls[id] {
-            AsyncImage(url: url) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
+        case .current(nil):
+            placeholder
+        case .queued(let song, let isDemo):
+            if isDemo, let image = CatalogArtwork.demoCover(title: song.title, artist: song.artist) {
+                Image(decorative: image, scale: 1).resizable().scaledToFill()
+            } else if let id = song.catalogID, let url = CatalogArtwork.shared.urls[id] {
+                AsyncImage(url: url) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    placeholder
+                }
+            } else {
                 placeholder
             }
-        } else {
-            placeholder
         }
     }
 
