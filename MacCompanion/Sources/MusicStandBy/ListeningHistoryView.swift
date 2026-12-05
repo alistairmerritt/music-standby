@@ -14,6 +14,14 @@ struct ListeningHistoryView: View {
     var showSettings: () -> Void = {}
 
     @State private var query: String
+    /// Grouped for the list, worked out away from the main thread (a year
+    /// of listens takes about 0.1 s to search).
+    @State private var days: [Day]
+    /// Days shown, from the newest: more on asking, so a year's history
+    /// isn't one list of tens of thousands of rows.
+    @State private var shownDays = Self.daysAtATime
+
+    static let daysAtATime = 60
 
     init(entries: [ListeningHistory.Entry]?, historyOn: Bool, now: Date = Date(), query: String = "",
          cover: @escaping (String) -> NSImage? = { _ in nil },
@@ -26,6 +34,12 @@ struct ListeningHistoryView: View {
         self.open = open
         self.showSettings = showSettings
         _query = State(initialValue: query)
+        _days = State(initialValue: entries.map { Self.days($0, matching: query, now: now) } ?? [])
+    }
+
+    /// What the list is worked out from: these entries, and this search.
+    private var grouping: String {
+        "\(entries?.count ?? -1)|\(entries?.first?.id ?? "")|\(entries?.last?.id ?? "")|\(query)"
     }
 
     var body: some View {
@@ -40,6 +54,19 @@ struct ListeningHistoryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 380, idealWidth: 420, minHeight: 320, idealHeight: 560)
+        .task(id: grouping) {
+            guard let entries else { return days = [] }
+            let (query, now) = (query, now)
+            // While typing, only once the typing pauses.
+            if !query.isEmpty {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+            }
+            let grouped = await Task.detached(priority: .userInitiated) { Self.days(entries, matching: query, now: now) }.value
+            guard !Task.isCancelled else { return }
+            days = grouped
+        }
+        .onChange(of: query) { shownDays = Self.daysAtATime }
     }
 
     @ViewBuilder
@@ -59,13 +86,14 @@ struct ListeningHistoryView: View {
                 } description: {
                     Text("Songs this Mac plays appear here once you’ve heard half of one, or four minutes.")
                 }
-            } else {
-                let days = Self.days(entries, matching: query, now: now)
-                if days.isEmpty {
-                    ContentUnavailableView.search(text: query)
+            } else if days.isEmpty {
+                if query.isEmpty {
+                    ProgressView().controlSize(.small)
                 } else {
-                    list(days)
+                    ContentUnavailableView.search(text: query)
                 }
+            } else {
+                list(Array(days.prefix(shownDays)), more: days.count > shownDays)
             }
         } else {
             ProgressView().controlSize(.small)
@@ -92,7 +120,7 @@ struct ListeningHistoryView: View {
         .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
     }
 
-    private func list(_ days: [Day]) -> some View {
+    private func list(_ days: [Day], more: Bool) -> some View {
         List {
             ForEach(days) { day in
                 Section(day.title) {
@@ -108,6 +136,12 @@ struct ListeningHistoryView: View {
                     }
                 }
             }
+            if more {
+                Button("Show Earlier Days") { shownDays += Self.daysAtATime }
+                    .buttonStyle(.link)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
         }
         .listStyle(.inset)
         .alternatingRowBackgrounds(.disabled)
@@ -117,20 +151,20 @@ struct ListeningHistoryView: View {
 
     typealias Row = ListeningJournal.Row
 
-    struct Day: Identifiable {
+    struct Day: Identifiable, Sendable {
         var id: Date
         var title: String
         var rows: [Row]
     }
 
-    static func days(_ entries: [ListeningHistory.Entry], matching query: String, now: Date,
-                     calendar: Calendar = .current) -> [Day] {
+    nonisolated static func days(_ entries: [ListeningHistory.Entry], matching query: String, now: Date,
+                                 calendar: Calendar = .current) -> [Day] {
         ListeningJournal.days(entries, matching: query, calendar: calendar).map {
             Day(id: $0.id, title: title(for: $0.id, now: now, calendar: calendar), rows: $0.rows)
         }
     }
 
-    static func title(for day: Date, now: Date, calendar: Calendar = .current) -> String {
+    nonisolated static func title(for day: Date, now: Date, calendar: Calendar = .current) -> String {
         if calendar.isDate(day, inSameDayAs: now) { return "Today" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: yesterday) {
             return "Yesterday"

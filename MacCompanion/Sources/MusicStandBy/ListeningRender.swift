@@ -123,6 +123,10 @@ enum ListeningRender {
             ("l09-history-search-none", historyView(entries, query: "Marigold"), historySize),
             ("l10-history-empty", historyView([]), historySize),
             ("l11-history-off", historyView(nil, on: false), historySize),
+            // 61 days, a song each, in a window tall enough to show where
+            // the first 60 end with Show Earlier Days.
+            ("l12-history-long", historyView((0..<61).reversed().map { entry(songs[$0 % songs.count], minutesAgo: Double($0) * 1_440 + 30) }),
+             NSSize(width: 420, height: 6_200)),
         ]
     }
 }
