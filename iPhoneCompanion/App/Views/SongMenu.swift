@@ -1,14 +1,32 @@
+import StandByKit
 import SwiftUI
 
-/// The Mac's song's More button on Home (5 December 2026): Up Next. One
-/// small button beside the title, as in Apple Music's player, so Home keeps
-/// its one remote and someone who never opens it sees nothing new.
+/// The Mac's song's More button on Home (5 December 2026): Up Next, then
+/// what Apple Music here can do with the song. One small button beside the
+/// title, as in Apple Music's player, so Home keeps its one remote and
+/// someone who never opens it sees nothing new.
 struct SongMenu: View {
-    let showUpNext: () -> Void
+    @Environment(\.openURL) private var openURL
+    let actions: SongActions
+    /// Nil hides Up Next: the Mac's queue isn't what plays while the iPhone has the music.
+    let showUpNext: (() -> Void)?
 
     var body: some View {
         Menu {
-            Button("Up Next", systemImage: "list.bullet", action: showUpNext)
+            if let showUpNext {
+                Button("Up Next", systemImage: "list.bullet", action: showUpNext)
+            }
+            if actions.songURL != nil || actions.artistURL != nil {
+                Section("Apple Music") {
+                    if let url = actions.songURL {
+                        Button("Go to Album", systemImage: "square.stack") { openURL(url) }
+                    }
+                    if let url = actions.artistURL {
+                        Button("Go to Artist", systemImage: "music.microphone") { openURL(url) }
+                    }
+                }
+            }
+            libraryItem
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
@@ -21,6 +39,39 @@ struct SongMenu: View {
         // Neutral, like the remote: the accent is kept for Continue Listening.
         .tint(.primary)
         .accessibilityLabel("More")
-        .accessibilityHint("Up Next.")
+        .accessibilityHint("Up Next, and this song in Apple Music.")
+    }
+
+    /// Only what can be told for sure (`SongLibraryState`): nothing when it can't.
+    @ViewBuilder private var libraryItem: some View {
+        switch (actions.library, actions.adding) {
+        case (_, .adding):
+            Button("Adding to Library…", systemImage: "plus") {}
+                .disabled(true)
+        case (.inLibrary, _):
+            Button(actions.adding == .added ? "Added to Library" : "In Library", systemImage: "checkmark") {}
+                .disabled(true)
+        case (.notInLibrary, _) where actions.canAddToLibrary:
+            Button("Add to Library", systemImage: "plus") {
+                Task { await actions.addToLibrary() }
+            }
+        case (.notInLibrary, _), (.unknown, _):
+            // Unknown, or Sync Library is off here: an Add would only fail.
+            EmptyView()
+        }
+    }
+}
+
+/// A short confirmation at the foot of Home, as Apple Music shows one.
+struct ConfirmationCapsule: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "checkmark")
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: .capsule)
+            .accessibilityAddTraits(.isStaticText)
     }
 }

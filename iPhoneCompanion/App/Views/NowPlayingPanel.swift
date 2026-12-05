@@ -26,7 +26,9 @@ struct NowPlayingPanel: View {
     @Environment(\.openURL) private var openURL
     let attributes: MacPlaybackAttributes?
     let mode: NowPlayingMode
-    /// Opens Up Next from the song's More menu (5 December 2026); nil shows no menu.
+    /// The song's More menu (5 December 2026); nil shows none.
+    var songActions: SongActions? = nil
+    /// Opens Up Next; nil leaves it out of the menu.
     var showUpNext: (() -> Void)? = nil
 
     var body: some View {
@@ -87,8 +89,8 @@ struct NowPlayingPanel: View {
         HStack(alignment: stacked ? .top : .center, spacing: 4) {
             song(track: track, stacked: stacked)
             // Not for the last song of a Mac that can't be reached.
-            if let showUpNext, mode != .lastKnown {
-                SongMenu(showUpNext: showUpNext)
+            if let songActions, mode != .lastKnown {
+                SongMenu(actions: songActions, showUpNext: showUpNext)
                     .transition(.opacity)
             }
         }
