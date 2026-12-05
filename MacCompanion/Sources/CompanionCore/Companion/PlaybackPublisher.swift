@@ -12,6 +12,12 @@ public struct PlaybackPublisher: Sendable {
     /// sent, so one AppleScript hiccup doesn't cost the phone two pushes.
     public var errorsToHold = 1
     private var heldErrors = 0
+    /// Whether `lastSent` went out with a queue read of its own. An Up Next
+    /// filled in later (`refreshingUpNext`) doesn't count: the context
+    /// check then works exactly as it did before Up Next was re-sent, so a
+    /// late read never brings a new revision or a push (review, 5 December
+    /// 2026).
+    private var lastSentHadQueueRead = false
 
     /// `resuming` is a listening session from before a restart. The first
     /// state keeps it only if Music is still playing, paused or briefly
@@ -44,9 +50,12 @@ public struct PlaybackPublisher: Sendable {
         if candidate.fromAppleMusic == true {
             candidate.appleMusicSince = lastSent?.fromAppleMusic == true ? lastSent?.appleMusicSince ?? candidate.capturedAt : candidate.capturedAt
         }
-        guard candidate.hasVisibleChange(from: lastSent) || Self.contextChanged(candidate, from: lastSent) else { return nil }
+        guard candidate.hasVisibleChange(from: lastSent) || (lastSentHadQueueRead && Self.contextChanged(candidate, from: lastSent)) else {
+            return nil
+        }
         candidate.revision = revisions.next()
         lastSent = candidate
+        lastSentHadQueueRead = candidate.upNext != nil
         return candidate
     }
 

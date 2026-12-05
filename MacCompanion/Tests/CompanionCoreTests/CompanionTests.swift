@@ -849,6 +849,13 @@ import StandByProtocol
         let first = try #require(sent.first { $0.track?.id == filled.track?.id })
         #expect(first.upNext == nil, "the state went out before the read came back")
         #expect(filled.revision == first.revision)
+        // More reads of Music: the queue (with its repeat setting) is no
+        // change, as before Up Next was re-sent. No new revision, no push.
+        r.companion.refresh()
+        try? await Task.sleep(for: .milliseconds(200))
+        r.companion.refresh()
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(await states(r.relay).allSatisfy { $0.revision <= filled.revision })
     }
 
     /// For the phone's Up Next (5 December 2026): an edit to Up Next reaches

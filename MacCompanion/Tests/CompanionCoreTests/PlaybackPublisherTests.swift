@@ -187,13 +187,31 @@ import StandByProtocol
         var p = publisher()
         let first = try must(p.ingest(snap(.playing, 10), artworkID: nil, queue: nil))
         #expect(first.upNext == nil)
-        let late = RemoteQueue(catalogID: "1", upNext: [QueuedTrack(catalogID: nil, title: "A", artist: "Fen Lights", duration: 200)],
+        // A song without a catalogue ID: the late read changes nothing visible.
+        let late = RemoteQueue(catalogID: nil, upNext: [QueuedTrack(catalogID: nil, title: "A", artist: "Fen Lights", duration: 200)],
                                repeatMode: .all)
         let filled = try must(p.refreshingUpNext(from: late, trackID: try #require(first.track?.id)))
         #expect(filled.revision == first.revision)
         #expect(filled.upNext?.map(\.title) == ["A"])
         #expect(filled.repeatMode == first.repeatMode, "the context stays as it was sent")
         #expect(p.refreshingUpNext(from: late, trackID: try #require(first.track?.id)) == nil, "once")
+        // The next read of Music brings the same queue with its shuffle,
+        // repeat and source. Before Up Next was re-sent that was no change,
+        // and it still isn't: no new revision, so no push.
+        #expect(p.ingest(snap(.playing, 12, at: 1002), artworkID: nil, queue: late) == nil)
+        #expect(p.ingest(snap(.playing, 14, at: 1004), artworkID: nil, queue: late) == nil)
+    }
+
+    @Test func aContextChangeAfterARealReadIsStillANewRevision() throws {
+        var p = publisher()
+        let shuffledOff = RemoteQueue(catalogID: "1", upNext: [QueuedTrack(catalogID: nil, title: "A", artist: "Fen Lights", duration: 200)],
+                                      repeatMode: .off)
+        let first = try must(p.ingest(snap(.playing, 10), artworkID: nil, queue: shuffledOff))
+        var repeating = shuffledOff
+        repeating.repeatMode = .all
+        let next = try must(p.ingest(snap(.playing, 12, at: 1002), artworkID: nil, queue: repeating))
+        #expect(next.revision > first.revision)
+        #expect(next.repeatMode == .all)
     }
 }
 
