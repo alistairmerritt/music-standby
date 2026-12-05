@@ -814,6 +814,61 @@ import StandByProtocol
         #expect(await states(r.relay).last?.track?.title == (await states(r.relay).first { $0.repeatMode == .off })?.track?.title)
     }
 
+    /// Music's remote protocol whose Up Next gains a song after the first
+    /// read, as when one is added with Play Next. Shuffle, repeat and the
+    /// source stay as they were.
+    private actor GrowingQueueRemote: MusicRemoteReading {
+        private(set) var reads = 0
+        func queue(current track: MusicTrack?) async -> RemoteQueue? {
+            reads += 1
+            var upNext = [QueuedTrack(catalogID: "1", title: "Low Sun", artist: "Drift Hotel", duration: 214)]
+            if reads > 1 { upNext.insert(QueuedTrack(catalogID: "2", title: "Small Hours", artist: "Fen Lights", duration: 252), at: 0) }
+            return RemoteQueue(catalogID: "100000001", upNext: upNext, repeatMode: .off)
+        }
+    }
+
+    /// Music's remote protocol answering slower than `remoteWait` the first
+    /// time, for a song it has no catalogue ID for.
+    private actor SlowQueueRemote: MusicRemoteReading {
+        private(set) var reads = 0
+        func queue(current track: MusicTrack?) async -> RemoteQueue? {
+            reads += 1
+            if reads == 1 { try? await Task.sleep(for: .milliseconds(700)) }
+            return RemoteQueue(catalogID: nil, upNext: [QueuedTrack(catalogID: nil, title: "Low Sun", artist: "Drift Hotel", duration: 214)],
+                               repeatMode: .off)
+        }
+    }
+
+    /// A slow first read used to leave Up Next out until the next visible
+    /// change, for a song without a catalogue ID (review, 5 December 2026).
+    @Test func aSlowFirstReadStillSendsUpNextAtTheSameRevision() async throws {
+        let r = await rig(remote: SlowQueueRemote())
+        #expect(await eventually { await states(r.relay).last?.upNext?.count == 1 }, "the late read, sent")
+        let sent = await states(r.relay)
+        let filled = try #require(sent.last)
+        let first = try #require(sent.first { $0.track?.id == filled.track?.id })
+        #expect(first.upNext == nil, "the state went out before the read came back")
+        #expect(filled.revision == first.revision)
+    }
+
+    /// For the phone's Up Next (5 December 2026): an edit to Up Next reaches
+    /// the relay without a new revision, so it costs the phone no push.
+    @Test func anUpNextEditReachesTheRelayAtTheSameRevision() async throws {
+        let remote = GrowingQueueRemote()
+        let r = await rig(remote: remote)
+        r.companion.remoteRereadInterval = 0
+        #expect(await eventually { await states(r.relay).last?.upNext?.count == 2 }, "read again, and sent")
+        let sent = await states(r.relay)
+        let after = try #require(sent.last)
+        let before = try #require(sent.dropLast().last, "a state before the edit")
+        #expect(before.upNext?.count == 1)
+        #expect(after.revision == before.revision, "Up Next alone is no new revision")
+        #expect(after.upNext?.first?.title == "Small Hours")
+        #expect(after.track == before.track)
+        #expect(after.state == before.state)
+        #expect(r.companion.message?.upNext?.count == 2)
+    }
+
     private struct ConnectionRemote: MusicRemoteReading {
         let forgotten: Bool
         func queue(current track: MusicTrack?) async -> RemoteQueue? { nil }

@@ -644,7 +644,15 @@ public final class Companion {
         }
         let artworkID = await artworkID(for: snapshot)
         let queue = await remoteQueue(for: snapshot)
-        guard let message = publisher.ingest(snapshot, artworkID: artworkID, queue: queue, musicConnection: await musicConnection()) else { return }
+        guard let message = publisher.ingest(snapshot, artworkID: artworkID, queue: queue, musicConnection: await musicConnection()) else {
+            // A queue read slower than `remoteWait` (5 December 2026): its Up
+            // Next goes out at the same revision, as an edit's does.
+            if let queue, let trackID = snapshot.track?.trackID, let late = publisher.refreshingUpNext(from: queue, trackID: trackID) {
+                self.message = late
+                await send(.state(late))
+            }
+            return
+        }
         store.lastRevision = message.revision
         store.saveListeningSession(message.listeningSessionID, now: now())
         self.message = message
@@ -682,9 +690,11 @@ public final class Companion {
         return nil
     }
 
-    /// The same song's queue again, in the background: kept, and the phone
-    /// told, only when shuffle, repeat or the source changed. Up Next alone
-    /// changing (a reorder) isn't worth a push.
+    /// The same song's queue again, in the background. A change of shuffle,
+    /// repeat or the source is a new state, pushed to the phone. Up Next
+    /// alone changing (an edit, a reorder, Autoplay adding songs) isn't worth
+    /// a push: since 5 December 2026 it goes to the relay at the same
+    /// revision, which stores it without pushing (`resendUpNext`).
     private func rereadRemote(key: String, track: MusicTrack, remote: any MusicRemoteReading) {
         guard let current = remoteRead?.task else { return }
         rereading = true
@@ -694,11 +704,26 @@ public final class Companion {
             let fresh = await remote.queue(current: track)
             guard let self else { return }
             self.rereading = false
-            guard self.remoteRead?.key == key, let fresh, let before, fresh.context != before.context else { return }
-            self.remoteRead = (key, Task { fresh })
-            Self.queueLog.log("read again: from \(fresh.sourceSummary, privacy: .public); repeat \(fresh.repeatMode?.rawValue ?? "-", privacy: .public)")
-            self.refresh()
+            guard self.remoteRead?.key == key, let fresh, let before else { return }
+            if fresh.context != before.context {
+                self.remoteRead = (key, Task { fresh })
+                Self.queueLog.log("read again: from \(fresh.sourceSummary, privacy: .public); repeat \(fresh.repeatMode?.rawValue ?? "-", privacy: .public)")
+                self.refresh()
+            } else if fresh.upNext != before.upNext {
+                self.remoteRead = (key, Task { fresh })
+                Self.queueLog.log("read again: Up Next changed, \(fresh.upNext.count, privacy: .public) songs")
+                let trackID = track.trackID
+                self.enqueue { [weak self] in await self?.resendUpNext(fresh, trackID: trackID) }
+            }
         }
+    }
+
+    /// The last state again with a fresher Up Next, at its own revision: the
+    /// relay keeps it without a push (see `PlaybackPublisher.refreshingUpNext`).
+    private func resendUpNext(_ queue: RemoteQueue, trackID: String) async {
+        guard let message = publisher.refreshingUpNext(from: queue, trackID: trackID) else { return }
+        self.message = message
+        await send(.state(message))
     }
 
     /// What Continue on Mac started, for the steps once Music plays it.

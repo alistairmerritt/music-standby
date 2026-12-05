@@ -232,6 +232,27 @@ describe("playback and sessions", () => {
     expect((await session(phoneToken)).playback.revision).toBe(newer.revision);
   });
 
+  // The Mac re-sends its state with a fresher Up Next at the same revision
+  // (5 December 2026): the phone's app reads it, and nothing is pushed.
+  it("stores an Up Next re-sent at the same revision without pushing it", async () => {
+    const { mac, phoneToken, state } = await playingSetup();
+    const before = (await pushes(phoneToken)).length;
+    const upNext = [{ catalogID: "1", title: "Small Hours", artist: "Fen Lights", duration: 252 }];
+    mac.send({ type: "state", message: { ...state, upNext } });
+    for (let i = 0; i < 50 && !(await session(phoneToken)).playback.upNext; i++) await new Promise((r) => setTimeout(r, 10));
+    const s = await session(phoneToken);
+    expect(s.playback.revision).toBe(state.revision);
+    expect(s.playback.upNext).toEqual(upNext);
+    // Then a visible change: once it's stored, a push from the re-send
+    // would be in too, so the only new push must be this one's.
+    const next = playback({ track: { id: "pid:B", title: "Next", artist: "A", album: "B", duration: 100 } });
+    mac.send({ type: "state", message: next });
+    await waitForRevision(phoneToken, next.revision);
+    const sent = (await pushes(phoneToken)).slice(before);
+    expect(sent.map((p) => p.event)).toEqual(["update"]);
+    expect(sent[0].payload.aps.attributes.track.id).toBe("pid:B");
+  });
+
   it("starts a session only when playing, then keeps it through a stop, showing the last track paused", async () => {
     const { mac, phoneToken, sessionID } = await playingSetup();
     const next = playback({ track: { id: "pid:B", title: "Next", artist: "A", album: "B", duration: 100 } });

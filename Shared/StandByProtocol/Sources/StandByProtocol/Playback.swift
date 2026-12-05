@@ -60,9 +60,11 @@ public struct PlaybackMessage: Codable, Equatable, Sendable {
     public var outputs: [AudioOutput]?
     /// What Music will play after `track`, in order: at most `upNextLimit`
     /// songs. Nil when the Mac can't read it (see `TrackMetadata.catalogID`).
-    /// Read with the song, so it can lag an edit to Up Next until the next
-    /// visible change: on its own it isn't one (see `hasVisibleChange`), or
-    /// every reordering would cost the phone a push. Added 12 November 2026.
+    /// Read with the song, and again every 15 s: on its own it isn't a
+    /// visible change (see `hasVisibleChange`), or every reordering would
+    /// cost the phone a push, so since 5 December 2026 a Mac re-sends an
+    /// edited Up Next at the same revision (PROTOCOL.md §3). Added 12
+    /// November 2026.
     public var upNext: [QueuedTrack]?
     /// Whether the Mac is connected to Music as a remote (its menu's Connect
     /// to Music…), which Continue Listening needs: without it the Mac sends
