@@ -17,6 +17,8 @@ struct HomeView: View {
     @Environment(\.openURL) private var openURL
     @State private var showsSettings = false
     @Environment(\.colorScheme) private var colorScheme
+    /// Up Next, from the song's More menu (5 December 2026).
+    @State private var showsUpNext = false
 
     var body: some View {
         ScrollView {
@@ -27,7 +29,9 @@ struct HomeView: View {
                     Task { await model.reconnect() }
                 }
 
-                NowPlayingPanel(attributes: attributes, mode: nowPlayingMode)
+                NowPlayingPanel(attributes: attributes, mode: nowPlayingMode,
+                                // The Mac's queue isn't what plays while the iPhone has its song.
+                                showUpNext: nowPlayingMode == .onIPhone ? nil : { showsUpNext = true })
 
                 VStack(spacing: 14) {
                     if isDemoLayout {
@@ -74,8 +78,15 @@ struct HomeView: View {
             }
         }
         .navigationDestination(isPresented: $showsSettings) { SettingsView() }
+        .sheet(isPresented: $showsUpNext) { UpNextSheet() }
         #if DEBUG
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-screenshotSettings") { showsSettings = true } }
+        .task {
+            // -screenshotUpNext: the Up Next sheet, once the demo Mac has sent its queue.
+            guard ProcessInfo.processInfo.arguments.contains("-screenshotUpNext") else { return }
+            try? await Task.sleep(for: .seconds(2))
+            showsUpNext = true
+        }
         #endif
         .task {
             // Apple Music here has no change notice worth the wiring; once a
