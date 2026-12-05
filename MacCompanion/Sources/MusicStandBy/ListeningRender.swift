@@ -105,7 +105,7 @@ enum ListeningRender {
     }
 
     private static func historyView(_ entries: [ListeningHistory.Entry]?, on: Bool = true, query: String = "") -> AnyView {
-        AnyView(ListeningHistoryView(entries: entries, historyOn: on, now: now, query: query, cover: cover))
+        AnyView(ListeningHistoryView(entries: entries, historyOn: on, now: now, query: query, groupNow: true, cover: cover))
     }
 
     private static var fixtures: [(String, AnyView, NSSize?)] {

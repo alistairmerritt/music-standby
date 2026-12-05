@@ -19,6 +19,8 @@ final class FakeHTTP: ListeningHTTP, @unchecked Sendable {
         var body: String = "{}"
         var headers: [String: String] = [:]
         var fails = false
+        /// How long the answer takes.
+        var waits: Duration = .zero
     }
     private let lock = NSLock()
     private var answers: [Answer]
@@ -37,6 +39,7 @@ final class FakeHTTP: ListeningHTTP, @unchecked Sendable {
             requests.append(request)
             return answers.isEmpty ? fallback : answers.removeFirst()
         }
+        if answer.waits > .zero { try? await Task.sleep(for: answer.waits) }
         if answer.fails { throw URLError(.notConnectedToInternet) }
         let response = HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: "HTTP/2", headerFields: answer.headers)!
         return (Data(answer.body.utf8), response)
@@ -164,6 +167,24 @@ private let valid = FakeHTTP.Answer(status: 200, body: #"{"code":200,"message":"
         try handle.close()
         try await history.append(entry(smallHours, 60), artwork: nil)
         #expect(await history.load(now: at(100), retention: .year).map(\.title) == ["Low Sun", "Small Hours"])
+    }
+
+    @Test func aLineItCantReadIsKept() async throws {
+        let url = folder()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let history = ListeningHistory(folder: url)
+        try await history.append(entry(lowSun, 0), artwork: nil)
+        // Written by a later version, say, then read by this one.
+        let file = url.appendingPathComponent("history.jsonl")
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(#"{"later":true}"#.utf8 + [0x0A]))
+        try handle.close()
+        try await history.append(entry(smallHours, 40 * 86_400), artwork: nil)
+        #expect(await history.load(now: at(40 * 86_400 + 100), retention: .month).map(\.title) == ["Small Hours"])
+        let text = try String(contentsOf: file, encoding: .utf8)
+        #expect(!text.contains("Low Sun"), "past its time: gone")
+        #expect(text.contains(#"{"later":true}"#), "can't be read: kept")
     }
 
     @Test func coversAreSmallAndGoWithTheirListens() async throws {
@@ -494,6 +515,73 @@ private let valid = FakeHTTP.Answer(status: 200, body: #"{"code":200,"message":"
         try? await Task.sleep(for: .milliseconds(100))
         let nowPlaying = setup.http.submits.filter { json($0)["listen_type"] as? String == "playing_now" }
         #expect(nowPlaying.count == 1)
+    }
+
+    @Test func aListenCountedJustBeforeQuittingIsKept() async {
+        let setup = Setup(http: FakeHTTP([valid]))
+        let c = setup.controller()
+        _ = await c.connect(token: "made-up")
+        await c.settle()
+        play(c, setup, lowSun, to: 130, start: 0)
+        // Quit at once: nothing queued has run.
+        c.saveNow()
+        #expect(c.waiting == 1)
+        let saved = ListeningFile(url: setup.folder.appendingPathComponent("listening.json")).load()
+        #expect(saved?.play?.counted == true)
+        #expect(saved?.ledger.pending.map(\.track.title) == ["Low Sun"], "saved with the play that counted it")
+        await c.settle()
+        #expect(setup.http.submits.count == 1, "and sent once")
+    }
+
+    @Test func nothingIsWrittenWhilePaused() async throws {
+        let setup = Setup()
+        let c = setup.controller()
+        c.setHistory(true)
+        play(c, setup, lowSun, to: 20, start: 0)
+        c.observe(snapshot(lowSun, 20, .paused, at: 22), catalogID: nil, artwork: nil)
+        await c.settle()
+        let url = setup.folder.appendingPathComponent("listening.json")
+        try FileManager.default.removeItem(at: url)
+        for t in stride(from: 24.0, through: 624, by: 2) {
+            setup.clock.t = t
+            c.observe(snapshot(lowSun, 20, .paused, at: t), catalogID: nil, artwork: nil)
+        }
+        await c.settle()
+        #expect(!FileManager.default.fileExists(atPath: url.path), "ten minutes paused: no write")
+        play(c, setup, lowSun, from: 20, to: 100, start: 626)
+        await c.settle()
+        #expect(FileManager.default.fileExists(atPath: url.path), "playing: kept")
+    }
+
+    @Test func aSlowSendHoldsUpNothingElse() async {
+        let slow = FakeHTTP.Answer(status: 200, body: #"{"status":"ok"}"#, waits: .seconds(2))
+        let setup = Setup(http: FakeHTTP([valid, slow]))
+        let c = setup.controller()
+        _ = await c.connect(token: "made-up")
+        c.setHistory(true)
+        let kept = setup.folder.appendingPathComponent("History", isDirectory: true).path
+        play(c, setup, lowSun, to: 130, start: 0)
+        #expect(await until { setup.http.submits.count == 1 }, "its send has started")
+        #expect(await until { FileManager.default.fileExists(atPath: kept) }, "and it's in the history")
+        c.setHistory(false)
+        #expect(await until { !FileManager.default.fileExists(atPath: kept) }, "deleted without waiting for the send")
+        let started = Date()
+        await c.disconnect()
+        #expect(Date().timeIntervalSince(started) < 1, "Disconnect doesn't wait for it either")
+        #expect(setup.tokens.load() == nil)
+        await c.settle()
+        #expect(setup.http.submits.count == 1)
+        #expect(c.service == .off, "a send finishing late changes nothing")
+    }
+
+    /// Real time, for what runs apart: true once `condition` holds.
+    private func until(_ condition: () -> Bool, within seconds: Double = 1) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return condition()
     }
 
     /// A long day: thousands of songs, most skipped, with the history on.

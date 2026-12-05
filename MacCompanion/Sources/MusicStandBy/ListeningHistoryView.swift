@@ -23,7 +23,10 @@ struct ListeningHistoryView: View {
 
     static let daysAtATime = 60
 
-    init(entries: [ListeningHistory.Entry]?, historyOn: Bool, now: Date = Date(), query: String = "",
+    /// `groupNow`: grouped as it's made, for the render harness. The live
+    /// window leaves it to the task, off the main thread: this runs on
+    /// every redraw of the window that holds it.
+    init(entries: [ListeningHistory.Entry]?, historyOn: Bool, now: Date = Date(), query: String = "", groupNow: Bool = false,
          cover: @escaping (String) -> NSImage? = { _ in nil },
          open: @escaping (ListeningHistory.Entry) -> Void = { _ in },
          showSettings: @escaping () -> Void = {}) {
@@ -34,7 +37,7 @@ struct ListeningHistoryView: View {
         self.open = open
         self.showSettings = showSettings
         _query = State(initialValue: query)
-        _days = State(initialValue: entries.map { Self.days($0, matching: query, now: now) } ?? [])
+        _days = State(initialValue: groupNow ? entries.map { Self.days($0, matching: query, now: now) } ?? [] : [])
     }
 
     /// What the list is worked out from: these entries, and this search.

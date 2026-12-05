@@ -85,24 +85,25 @@ public actor ListeningHistory {
 
     /// Every listen kept, oldest first. Listens past `retention` are dropped
     /// from the file, with any cover no listen uses any more. A line that
-    /// can't be read (a write cut short) is skipped.
+    /// can't be read is skipped but kept: it may be a later version's, after
+    /// going back to this one (review, 6 December 2026).
     public func load(now: Date, retention: Retention) -> [Entry] {
         guard let data = try? Data(contentsOf: fileURL) else { return [] }
         var entries: [Entry] = []
-        var unreadable = 0
+        var unreadable: [Data] = []
         for line in data.split(separator: 0x0A, omittingEmptySubsequences: true) {
             if let entry = try? Self.decoder.decode(Entry.self, from: Data(line)) {
                 entries.append(entry)
             } else {
-                unreadable += 1
+                unreadable.append(Data(line))
             }
         }
         let kept = retention.interval.map { interval in
             let oldest = now.addingTimeInterval(-interval)
             return entries.filter { $0.startedAt >= oldest }
         } ?? entries
-        if kept.count != entries.count || unreadable > 0 {
-            rewrite(kept)
+        if kept.count != entries.count {
+            rewrite(kept, keeping: unreadable)
         }
         return kept.sorted { $0.startedAt < $1.startedAt }
     }
@@ -128,8 +129,12 @@ public actor ListeningHistory {
 
     // MARK: Private
 
-    private func rewrite(_ entries: [Entry]) {
+    private func rewrite(_ entries: [Entry], keeping unreadable: [Data]) {
         var data = Data()
+        for line in unreadable {
+            data.append(line)
+            data.append(0x0A)
+        }
         for entry in entries {
             guard let line = try? Self.encoder.encode(entry) else { continue }
             data.append(line)

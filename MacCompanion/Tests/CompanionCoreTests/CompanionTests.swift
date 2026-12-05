@@ -432,6 +432,41 @@ import StandByProtocol
         #expect(r.music.selectedOutputs == ["Study HomePod"])
     }
 
+    /// Listening (6 December 2026) hears each read while something is on,
+    /// and is told before Continue on Mac starts Music.
+    final class RecordingListener: ListeningObserver {
+        var reads: [MusicSnapshot] = []
+        var handovers: [Date] = []
+        func observe(_ snapshot: MusicSnapshot, catalogID: String?, artwork: ProcessedArtwork?) { reads.append(snapshot) }
+        func handoverBegins(at date: Date) { handovers.append(date) }
+    }
+
+    @Test func listeningHearsEachReadAndEachHandover() async {
+        let r = await rig()
+        let listener = RecordingListener()
+        r.companion.listening = listener
+        r.companion.refresh()
+        await eventually { !listener.reads.isEmpty }
+        #expect(listener.reads.last?.track != nil)
+        let id = await r.relay.simulate(.playStation(seededBy: "1000000001"))
+        await eventually { await r.relay.ack(for: id) != nil }
+        #expect(listener.handovers.count == 1)
+    }
+
+    @Test func listeningIsCalledOnlyWhileSomethingIsOn() async {
+        let r = await rig()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("listening-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let c = ListeningController(folder: folder, tokens: MemoryListeningTokenStore(), http: FakeHTTP(),
+                                    defaults: UserDefaults(suiteName: "CompanionTests-\(UUID().uuidString)")!, appVersion: "test")
+        c.attach(to: r.companion)
+        #expect(r.companion.listening == nil, "off: never called")
+        c.setHistory(true)
+        #expect(r.companion.listening === c)
+        c.setHistory(false)
+        #expect(r.companion.listening == nil)
+    }
+
     @Test func playStationOpensTheSongsStationInMusic() async throws {
         let r = await rig()
         let id = await r.relay.simulate(.playStation(seededBy: "1730817069"))

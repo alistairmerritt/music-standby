@@ -115,6 +115,9 @@ public struct ListenTracker: Sendable {
         guard let track = o.track else { return [] }
         if let since = handoverSince {
             let waited = o.at.timeIntervalSince(since)
+            // A read taken before the handover began, arriving late, says
+            // nothing about it: it mustn't end the wait (review, 6 December).
+            if waited < 0 { return [] }
             if waited > Self.handoverExpiry {
                 handoverSince = nil
             } else if o.position <= Self.startWindow, waited < Self.handoverWait {

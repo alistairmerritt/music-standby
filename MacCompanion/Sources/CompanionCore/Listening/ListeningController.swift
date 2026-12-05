@@ -87,8 +87,15 @@ public final class ListeningController: ListeningObserver {
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var lastSaved: Date?
     @ObservationIgnored private var lastPruned: Date?
+    /// Counting, the history and turning things off, in order. Nothing on
+    /// it waits for the network.
     @ObservationIgnored private var work: Task<Void, Never>?
+    /// Sending, apart: a slow or hung request holds up nothing else.
+    @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var retry: Task<Void, Never>?
+    /// Listens counted here and not yet handed to the submitter: kept when
+    /// its copy of the ledger arrives, so none is lost in between.
+    @ObservationIgnored private var unrecorded: [Listen] = []
     @ObservationIgnored private weak var companion: Companion?
     @ObservationIgnored private var lastNowPlaying: (trackID: String, at: Date)?
     /// The song now playing's artwork, for its cover in the history.
@@ -101,13 +108,16 @@ public final class ListeningController: ListeningObserver {
     static let nowPlayingAgainAfter: TimeInterval = 300
     /// Listens past the time kept are dropped at launch, then this often.
     static let pruneEvery: TimeInterval = 86_400
+    /// Writes `listening.json` off the main thread, in order. Shared, so a
+    /// controller made later (a relaunch, in tests) reads what was written.
+    static let disk = DispatchQueue(label: "com.alistairmerritt.MusicStandBy.listening", qos: .utility)
 
     public init(folder: URL, tokens: any ListeningTokenStore, http: any ListeningHTTP, defaults: UserDefaults = .standard,
                 appVersion: String, now: @escaping @Sendable () -> Date = Date.init) {
         let settings = (defaults.data(forKey: Self.settingsKey)).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? Settings()
         let file = ListeningFile(url: folder.appendingPathComponent("listening.json"))
         let isActive = settings.historyOn || settings.listenBrainzUser != nil
-        let contents = isActive ? file.load() : nil
+        let contents = isActive ? Self.disk.sync { file.load() } : nil
         self.settings = settings
         self.file = file
         self.history = ListeningHistory(folder: folder.appendingPathComponent("History", isDirectory: true))
@@ -119,7 +129,7 @@ public final class ListeningController: ListeningObserver {
         ledger = contents?.ledger ?? ListenLedger()
         tracker = ListenTracker(restoring: contents?.play)
         waiting = ledger.pending.count
-        if !isActive { try? file.erase() }
+        if !isActive { Self.disk.sync { try? file.erase() } }
         // Off is gone: turning the history off deletes it in the background,
         // so a quit straight after could leave it. It goes now instead.
         let historyFolder = history.folder
@@ -130,7 +140,7 @@ public final class ListeningController: ListeningObserver {
         if settings.listenBrainzUser != nil {
             if let token = tokens.load() {
                 startService(token: token)
-                enqueue { [weak self] in await self?.flush() }
+                sendSoon()
             } else {
                 service = .needsToken
             }
@@ -219,7 +229,13 @@ public final class ListeningController: ListeningObserver {
         case .unreachable: return .unreachable
         case .valid(let name):
             do { try tokens.save(token) } catch { return .couldNotSave }
-            if let submitter { ledger = await submitter.ledger }
+            if let old = submitter {
+                // Nothing more goes with the old token, not even the rest
+                // of a catch-up under way.
+                await old.stop()
+                adopt(await old.ledger)
+            }
+            retry?.cancel()
             // Listens waiting were for the account connected before; another
             // account doesn't get them.
             if let previous = settings.listenBrainzUser, previous != name { ledger.dropPending() }
@@ -227,7 +243,7 @@ public final class ListeningController: ListeningObserver {
             persist()
             startService(token: token)
             activityChanged()
-            enqueue { [weak self] in await self?.flush() }
+            sendSoon()
             return .connected
         }
     }
@@ -236,9 +252,13 @@ public final class ListeningController: ListeningObserver {
     /// dropped: they were for that account.
     public func disconnect() async {
         retry?.cancel()
-        if let submitter { ledger = await submitter.ledger }
+        let old = submitter
         submitter = nil
         serviceGeneration += 1
+        // Stops a catch-up under way: nothing more is sent once Disconnect
+        // is confirmed. Every listen counted is in `ledger` already.
+        await old?.stop()
+        unrecorded = []
         ledger.dropPending()
         tokens.delete()
         settings.listenBrainzUser = nil
@@ -247,16 +267,23 @@ public final class ListeningController: ListeningObserver {
         activityChanged()
     }
 
-    /// Quitting: the play in progress is saved, so a relaunch carries it on.
+    /// Quitting: the play in progress is saved, so a relaunch carries it
+    /// on. Returns once it's written.
     public func saveNow() {
         saveIfDue(force: true)
+        Self.disk.sync {}
     }
 
-    /// For tests: waits for counting, saving and sending under way.
+    /// For tests: waits for counting, sending and saving under way.
     func settle() async {
-        while let current = work {
-            await current.value
-            if work == current { break }
+        while true {
+            let counting = work, sent = sending
+            await counting?.value
+            await sent?.value
+            if work == counting, sending == sent { break }
+        }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            Self.disk.async { done.resume() }
         }
     }
 
@@ -267,8 +294,11 @@ public final class ListeningController: ListeningObserver {
             // Nothing on: nothing kept about what's playing either.
             tracker = ListenTracker()
             ledger = ListenLedger()
+            unrecorded = []
             lastSaved = nil
-            try? file.erase()
+            // In order after any save queued, and gone once this returns.
+            let file = self.file
+            Self.disk.sync { try? file.erase() }
         } else {
             saveIfDue(force: true)
         }
@@ -291,33 +321,40 @@ public final class ListeningController: ListeningObserver {
 
     private func submitterChanged(_ ledger: ListenLedger, generation: Int) {
         guard generation == serviceGeneration else { return }
-        self.ledger = ledger
+        adopt(ledger)
         saveIfDue(force: true)
     }
 
+    /// The submitter's copy of the ledger, with the listens counted since
+    /// that it hasn't been given yet.
+    private func adopt(_ submitted: ListenLedger) {
+        var merged = submitted
+        for listen in unrecorded { merged.add(listen) }
+        ledger = merged
+    }
+
     private func count(_ listen: Listen) {
+        // Recorded now, before the play is saved as counted: a quit straight
+        // after can't lose it (review, 6 December 2026). Kept to the last 14
+        // days; with an account whose token is missing, listens wait for a
+        // new one.
+        ledger.prune(now: now())
+        guard ledger.add(listen, queue: settings.listenBrainzUser != nil) else { return }
+        if submitter != nil { unrecorded.append(listen) }
         let keepsHistory = settings.historyOn
         let art = cover?.trackID == listen.track.trackID ? cover?.artwork : nil
         enqueue { [weak self] in
             guard let self else { return }
-            let added: Bool
             if let submitter {
-                added = await submitter.record(listen)
-            } else {
-                // The submitter prunes its own; without one, this keeps the
-                // record of what was counted to the last 14 days. With an
-                // account whose token is missing, listens wait for a new one.
-                ledger.prune(now: now())
-                added = ledger.add(listen, queue: settings.listenBrainzUser != nil)
-                saveIfDue(force: true)
+                await submitter.record(listen)
+                sendSoon()
             }
-            guard added else { return }
+            unrecorded.removeAll { $0.id == listen.id }
             if keepsHistory, settings.historyOn {
                 try? await history.append(ListeningHistory.Entry(listen, artworkID: art?.artworkID), artwork: art?.image)
                 historyChanges += 1
                 pruneHistoryIfDue()
             }
-            await flush()
         }
     }
 
@@ -350,7 +387,7 @@ public final class ListeningController: ListeningObserver {
         retry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
-            self?.enqueue { [weak self] in await self?.flush() }
+            self?.sendSoon()
         }
     }
 
@@ -367,16 +404,32 @@ public final class ListeningController: ListeningObserver {
         }
     }
 
+    /// Forced on every change that matters. Otherwise only while a song
+    /// plays, to keep its progress: paused, nothing is written.
     private func saveIfDue(force: Bool) {
         guard isActive else { return }
         let time = now()
-        if !force, let lastSaved, time.timeIntervalSince(lastSaved) < Self.saveEvery { return }
+        if !force {
+            guard tracker.play?.wasPlaying == true else { return }
+            if let lastSaved, time.timeIntervalSince(lastSaved) < Self.saveEvery { return }
+        }
         lastSaved = time
-        try? file.save(ListeningFile.Contents(ledger: ledger, play: tracker.play))
+        let contents = ListeningFile.Contents(ledger: ledger, play: tracker.play)
+        let file = self.file
+        Self.disk.async { try? file.save(contents) }
     }
 
-    /// One thing at a time, in order: a listen is counted before the next
-    /// one, and sending never overlaps itself.
+    /// Sends what's waiting, after any send under way.
+    private func sendSoon() {
+        let previous = sending
+        sending = Task { @MainActor [weak self] in
+            await previous?.value
+            await self?.flush()
+        }
+    }
+
+    /// One thing at a time, in order: a listen is recorded before the next
+    /// one, and the history is erased after any listen added before.
     private func enqueue(_ job: @escaping @MainActor () async -> Void) {
         let previous = work
         work = Task { @MainActor in

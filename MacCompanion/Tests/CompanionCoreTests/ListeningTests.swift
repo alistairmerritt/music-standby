@@ -314,6 +314,21 @@ private func nowPlayings(_ events: [ListenTracker.Event]) -> Int {
         #expect(tracker.play?.heard == 0)
     }
 
+    @Test func aLateReadFromBeforeTheHandoverDoesntEndIt() {
+        var tracker = ListenTracker()
+        _ = playThrough(&tracker, fourMinutes, to: 50)
+        _ = tracker.observe(.init(at: at(52), state: .paused, position: 50, track: fourMinutes))
+        tracker.handoverBegins(at: at(131))
+        // A read taken just before Continue on Mac, arriving just after.
+        _ = tracker.observe(.init(at: at(130), state: .paused, position: 50, track: fourMinutes))
+        var events = tracker.observe(.init(at: at(131.5), state: .playing, position: 0.4, track: fourMinutes))
+        #expect(events.isEmpty, "still waiting for the seek")
+        events += tracker.observe(.init(at: at(132), state: .playing, position: 130, track: fourMinutes))
+        #expect(listens(events).isEmpty)
+        #expect(tracker.play?.startedAt == at(0), "the same play, not a replay")
+        #expect(tracker.play?.heard == 50, "the iPhone's 80 s weren't heard here")
+    }
+
     @Test func aRelaunchDoesntCountTheTimeItWasntRunning() {
         var first = ListenTracker()
         _ = playThrough(&first, fourMinutes, to: 60)
@@ -649,6 +664,22 @@ private final class TestClock: @unchecked Sendable {
         await s.flush()
         #expect(await s.ledger.pending.count == 3)
         #expect(await s.status == .waiting(until: clock.now().addingTimeInterval(60)))
+    }
+
+    @Test func stoppingEndsACatchUpUnderWay() async {
+        let all = listens(3)
+        let service = FakeService(batchLimit: 1)
+        let clock = TestClock()
+        let s = submitter(service, clock)
+        for listen in all { await s.record(listen) }
+        // Disconnect, while the first of three goes.
+        await service.onFirstSubmit { await s.stop() }
+        await s.flush()
+        #expect(await service.batches.count == 1, "only the request already under way")
+        await s.flush()
+        await s.nowPlaying(all[0].track)
+        #expect(await service.batches.count == 1)
+        #expect(await service.nowPlayingCount == 0)
     }
 
     @Test func aListenQueuedWhileSendingIsSentToo() async {

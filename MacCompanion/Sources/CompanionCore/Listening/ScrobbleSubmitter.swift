@@ -57,6 +57,9 @@ public actor ScrobbleSubmitter {
     private var suspects: Set<String> = []
     private var acceptedSinceRefusal = false
     private var isFlushing = false
+    /// Set on disconnecting, or a new token: nothing more is sent, not even
+    /// the rest of a flush under way (review, 6 December 2026).
+    private var stopped = false
 
     /// Waits after failures: 1, 2, 4… minutes, up to an hour.
     static func backoff(failures: Int) -> TimeInterval {
@@ -79,8 +82,13 @@ public actor ScrobbleSubmitter {
         return added
     }
 
+    /// Sends nothing more. A request already under way finishes.
+    public func stop() {
+        stopped = true
+    }
+
     public func nowPlaying(_ track: ListenTrack) async {
-        guard status != .needsSignIn else { return }
+        guard !stopped, status != .needsSignIn else { return }
         do {
             try await provider.nowPlaying(track)
         } catch ScrobbleError.signInAgain {
@@ -107,12 +115,12 @@ public actor ScrobbleSubmitter {
     /// service fails. Only one at a time: a call while one is running
     /// returns at once, and the running one picks up what was queued since.
     public func flush() async {
-        guard !isFlushing, status != .needsSignIn else { return }
+        guard !isFlushing, !stopped, status != .needsSignIn else { return }
         if case .waiting(let until) = status, now() < until { return }
         isFlushing = true
         defer { isFlushing = false }
         ledger.prune(now: now())
-        while true {
+        while !stopped {
             let waiting = ledger.pending.filter { !suspects.contains($0.id) }
             guard !waiting.isEmpty else { break }
             let batch = Array(waiting.prefix(singlesLeft > 0 ? 1 : max(1, provider.batchLimit)))
