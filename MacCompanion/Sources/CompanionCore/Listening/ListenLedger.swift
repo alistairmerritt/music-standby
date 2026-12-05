@@ -1,23 +1,16 @@
 import Foundation
 
-/// The listens waiting to be sent, and what's needed so none is sent twice
-/// (5 December 2026). Saved as one file with the play in progress
-/// (`ListeningFile`), so a relaunch, a crash or a night offline loses nothing.
-///
-/// Optionally keeps a private history of what was listened to, on this Mac
-/// only, for as long as the user chooses. Off unless turned on.
+/// The listens waiting to be sent, and what's needed so none is counted
+/// twice (5 December 2026). Saved as one small file with the play in
+/// progress (`ListeningFile`), so a relaunch, a crash or a night offline
+/// loses nothing. The private history is kept apart (`ListeningHistory`),
+/// so it neither grows this file nor depends on a service.
 public struct ListenLedger: Codable, Equatable, Sendable {
-    /// Waiting to be sent, oldest first.
+    /// Waiting to be sent, oldest first. Empty unless a service is connected.
     public private(set) var pending: [Listen] = []
-    /// Every listen queued in the last `keepFor`, by ID, for spotting a second
-    /// copy of the same play. Not the history: only IDs and times.
+    /// Every listen counted in the last `keepFor`, by ID, for spotting a
+    /// second copy of the same play. Only IDs, songs' IDs and times.
     private(set) var seen: [String: Seen] = [:]
-    /// Listens kept on this Mac for `historyRetention`; empty when that's nil.
-    public private(set) var history: [Listen] = []
-    /// How long to keep `history`. Nil keeps none (the default).
-    public var historyRetention: TimeInterval? {
-        didSet { if historyRetention == nil { history = [] } }
-    }
 
     struct Seen: Codable, Equatable, Sendable {
         var trackID: String
@@ -33,22 +26,21 @@ public struct ListenLedger: Codable, Equatable, Sendable {
     /// music a day for 14 days). The oldest go first.
     public static let mostPending = 3_000
 
-    public init(historyRetention: TimeInterval? = nil) {
-        self.historyRetention = historyRetention
-    }
+    public init() {}
 
-    /// Queues a listen. False when it's the same play as one already queued.
+    /// Counts a listen, queued to send when `queue` (a service is
+    /// connected). False when it's the same play as one already counted.
     @discardableResult
-    public mutating func add(_ listen: Listen) -> Bool {
+    public mutating func add(_ listen: Listen, queue: Bool = true) -> Bool {
         guard seen[listen.id] == nil else { return false }
         let near = seen.values.contains {
             $0.trackID == listen.track.trackID && abs($0.startedAt.timeIntervalSince(listen.startedAt)) < Self.sameStartWithin
         }
         guard !near else { return false }
         seen[listen.id] = Seen(trackID: listen.track.trackID, startedAt: listen.startedAt)
+        guard queue else { return true }
         Self.insert(listen, into: &pending)
         if pending.count > Self.mostPending { pending.removeFirst(pending.count - Self.mostPending) }
-        if historyRetention != nil { Self.insert(listen, into: &history) }
         return true
     }
 
@@ -70,20 +62,17 @@ public struct ListenLedger: Codable, Equatable, Sendable {
         pending.removeAll { ids.contains($0.id) }
     }
 
-    /// Drops what no service would take any more, and history past its time.
+    /// Drops what no service would take any more.
     public mutating func prune(now: Date) {
         let oldest = now.addingTimeInterval(-Self.keepFor)
         pending.removeAll { $0.startedAt < oldest }
         seen = seen.filter { $0.value.startedAt >= oldest }
-        if let historyRetention {
-            let kept = now.addingTimeInterval(-historyRetention)
-            history.removeAll { $0.startedAt < kept }
-        }
     }
 
-    /// Forgets the history now, as Clear History would. The queue is kept.
-    public mutating func clearHistory() {
-        history = []
+    /// Disconnect: nothing waits to go to a service that's gone. What was
+    /// counted stays counted, so reconnecting doesn't send it again.
+    public mutating func dropPending() {
+        pending = []
     }
 }
 
@@ -117,7 +106,7 @@ public struct ListeningFile: Sendable {
         try Self.encoder.encode(contents).write(to: url, options: .atomic)
     }
 
-    /// Removes the file: Disconnect, or turning listening off.
+    /// Removes the file: turning listening off altogether.
     public func erase() throws {
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         try FileManager.default.removeItem(at: url)

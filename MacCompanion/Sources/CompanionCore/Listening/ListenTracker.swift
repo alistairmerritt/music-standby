@@ -13,6 +13,12 @@ import StandByProtocol
 /// stays counted if the song is then skipped. Going back to the start of a
 /// counted song (Repeat One, or playing it again) begins a new play; going
 /// back before it counted carries on the same one.
+///
+/// Only what this Mac saw counts (review, 6 December 2026): not the part
+/// of a song the iPhone played between Continue on iPhone and Continue on
+/// Mac, and not time while Second Chair wasn't running. Either would be a
+/// guess from how far the song moved, which a seek or a pause unseen
+/// would make wrong.
 public struct ListenTracker: Sendable {
     public struct Observation: Equatable, Sendable {
         public var at: Date
@@ -70,17 +76,23 @@ public struct ListenTracker: Sendable {
     /// When Continue on Mac began, until a read shows it landed.
     private var handoverSince: Date?
 
+    /// A saved play carries on after a relaunch (so it isn't counted twice),
+    /// but as paused: the time Second Chair wasn't running isn't heard.
     public init(rule: ListenRule = .standard, staleAfter: TimeInterval = 6 * 3600, restoring play: Play? = nil) {
         self.rule = rule
         self.staleAfter = staleAfter
-        self.play = play
+        self.play = play.map {
+            var restored = $0
+            restored.wasPlaying = false
+            return restored
+        }
     }
 
-    /// Continue on Mac: the iPhone played this music since the Mac's last
-    /// read and is handing it back. The time between counts as heard though
-    /// the Mac was paused, never more than the time that passed. The iPhone
-    /// reports nothing itself (iOS suspends it), so this is the only way its
-    /// part is counted. Call it before Music is told to play.
+    /// Continue on Mac: the iPhone is handing music back. Music starts the
+    /// song from the beginning, then seeks to where the iPhone was, so reads
+    /// near the start are skipped until the seek lands: they're neither a
+    /// replay nor where the music is. What the iPhone played isn't counted.
+    /// Call it before Music is told to play.
     public mutating func handoverBegins(at date: Date) {
         handoverSince = date
     }
@@ -101,7 +113,6 @@ public struct ListenTracker: Sendable {
             break
         }
         guard let track = o.track else { return [] }
-        var phonePlayedSinceLast = false
         if let since = handoverSince {
             let waited = o.at.timeIntervalSince(since)
             if waited > Self.handoverExpiry {
@@ -111,8 +122,14 @@ public struct ListenTracker: Sendable {
                 // iPhone's point: neither a replay nor where the music is.
                 return []
             } else {
-                phonePlayedSinceLast = true
                 handoverSince = nil
+                // The music moved on the iPhone, unseen here: carry on the
+                // play, if it's the same song, from where it is now.
+                if var current = play, current.track.trackID == track.trackID {
+                    current.wasPlaying = false
+                    current.lastPosition = o.position
+                    play = current
+                }
             }
         }
         let isPlaying = o.state == .playing
@@ -120,7 +137,7 @@ public struct ListenTracker: Sendable {
 
         let previous = play.flatMap { o.at.timeIntervalSince($0.lastAt) > staleAfter ? nil : $0 }
         let gap = previous.map { max(0, o.at.timeIntervalSince($0.lastAt)) }
-        let credited = previous.map { $0.wasPlaying || phonePlayedSinceLast } ?? phonePlayedSinceLast
+        let credited = previous?.wasPlaying ?? false
 
         if var current = previous, current.track.trackID == track.trackID {
             let moved = o.position - current.lastPosition

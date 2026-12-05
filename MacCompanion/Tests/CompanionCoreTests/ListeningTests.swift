@@ -240,17 +240,21 @@ private func nowPlayings(_ events: [ListenTracker.Event]) -> Int {
         #expect(second.play?.startedAt == at(8 * 3600))
     }
 
-    @Test func continueOnMacCountsWhatTheIPhonePlayed() {
+    @Test func continueOnMacCountsOnlyWhatTheMacHears() {
         var tracker = ListenTracker()
         _ = playThrough(&tracker, fourMinutes, to: 50)
         // Continue on iPhone: the Mac pauses at 50.
         _ = tracker.observe(.init(at: at(52), state: .paused, position: 50, track: fourMinutes))
-        // 80 s later, Continue on Mac at 130: the iPhone played 80 s. Music
-        // starts the song, then seeks, so the first read is near the start.
+        // 80 s later, Continue on Mac at 130. Music starts the song, then
+        // seeks, so the first read is near the start.
         tracker.handoverBegins(at: at(131))
         var events = tracker.observe(.init(at: at(131.5), state: .playing, position: 0.4, track: fourMinutes))
         #expect(events.isEmpty, "before the seek: skipped")
         events += tracker.observe(.init(at: at(132), state: .playing, position: 130, track: fourMinutes))
+        #expect(listens(events).isEmpty, "the iPhone's 80 s weren't heard here")
+        #expect(tracker.play?.heard == 50)
+        // 70 s more on the Mac makes the 120 s it needs.
+        events += playThrough(&tracker, fourMinutes, from: 132, to: 202, start: 134)
         #expect(listens(events).count == 1)
         #expect(listens(events).first?.startedAt == at(0))
     }
@@ -274,7 +278,9 @@ private func nowPlayings(_ events: [ListenTracker.Event]) -> Int {
         // The iPhone was 2 s in: Music has nothing to seek to.
         #expect(tracker.observe(.init(at: at(101), state: .playing, position: 3, track: fourMinutes)).isEmpty)
         _ = tracker.observe(.init(at: at(111), state: .playing, position: 13, track: fourMinutes))
-        #expect(tracker.play?.heard == 13, "the iPhone's seconds and the Mac's, no more")
+        #expect(tracker.play?.heard == 0, "what the iPhone played isn't counted")
+        _ = tracker.observe(.init(at: at(113), state: .playing, position: 15, track: fourMinutes))
+        #expect(tracker.play?.heard == 2, "what the Mac plays is")
     }
 
     @Test func aHandoverThatNeverLandedIsForgotten() {
@@ -287,24 +293,35 @@ private func nowPlayings(_ events: [ListenTracker.Event]) -> Int {
         #expect((tracker.play?.heard ?? 0) <= 50.001)
     }
 
-    @Test func continueOnMacOfAnotherSongCountsItsPosition() {
+    @Test func continueOnMacOfAnotherSongStartsFromNothing() {
         var tracker = ListenTracker()
         _ = playThrough(&tracker, fourMinutes, to: 50)
         _ = tracker.observe(.init(at: at(52), state: .paused, position: 50, track: fourMinutes))
         // The iPhone moved on to another song and played 250 s of it over 300 s.
         tracker.handoverBegins(at: at(351))
         let events = tracker.observe(.init(at: at(352), state: .playing, position: 250, track: tenMinutes))
-        #expect(listens(events).map(\.track) == [tenMinutes])
-        #expect(listens(events).first?.startedAt == at(102))
+        #expect(listens(events).isEmpty, "none of it was heard here")
+        #expect(tracker.play?.heard == 0)
+        #expect(tracker.play?.startedAt == at(102))
     }
 
-    @Test func theIPhoneCantClaimMoreThanTheTimeThatPassed() {
+    @Test func theIPhoneClaimsNothing() {
         var tracker = ListenTracker()
         _ = tracker.observe(.init(at: at(0), state: .paused, position: 0, track: tenMinutes))
-        // Handed back 30 s later at 300 s in: at most 30 s were heard.
+        // Handed back 30 s later at 300 s in.
         tracker.handoverBegins(at: at(29))
         _ = tracker.observe(.init(at: at(30), state: .playing, position: 300, track: tenMinutes))
-        #expect(tracker.play?.heard == 30)
+        #expect(tracker.play?.heard == 0)
+    }
+
+    @Test func aRelaunchDoesntCountTheTimeItWasntRunning() {
+        var first = ListenTracker()
+        _ = playThrough(&first, fourMinutes, to: 60)
+        // Quit at 60 s in; relaunched 100 s later, the song 100 s further on.
+        var second = ListenTracker(restoring: first.play)
+        let events = second.observe(.init(at: at(160), state: .playing, position: 160, track: fourMinutes))
+        #expect(listens(events).isEmpty)
+        #expect(second.play?.heard == 60)
     }
 
     @Test func withoutAHandoverThePausedMacCountsNothing() {
@@ -384,25 +401,22 @@ private func nowPlayings(_ events: [ListenTracker.Event]) -> Int {
         #expect(ledger.pending.first?.startedAt == at(5 * 300))
     }
 
-    @Test func noHistoryUnlessTurnedOn() {
+    @Test func withoutAServiceNothingIsQueuedButRepeatsAreStillCaught() {
         var ledger = ListenLedger()
-        ledger.add(listen(at: 0))
-        #expect(ledger.history.isEmpty)
+        let first = ledger.add(listen(at: 0), queue: false)
+        #expect(first)
+        #expect(ledger.pending.isEmpty)
+        let again = ledger.add(listen(at: 0), queue: true)
+        #expect(!again, "the same play, counted already")
     }
 
-    @Test func historyIsKeptForItsTimeAndCanBeCleared() {
-        var ledger = ListenLedger(historyRetention: 30 * 86_400)
+    @Test func disconnectingDropsWhatWaitsButNotWhatWasCounted() {
+        var ledger = ListenLedger()
         ledger.add(listen(at: 0))
-        ledger.add(listen(tenMinutes, at: 20 * 86_400))
-        ledger.remove(Set(ledger.pending.map(\.id)))
-        #expect(ledger.history.count == 2, "sending doesn't touch the history")
-        ledger.prune(now: at(31 * 86_400))
-        #expect(ledger.history.map(\.track) == [tenMinutes])
-        ledger.clearHistory()
-        #expect(ledger.history.isEmpty)
-        ledger.add(listen(at: 25 * 86_400))
-        ledger.historyRetention = nil
-        #expect(ledger.history.isEmpty, "turning it off forgets it")
+        ledger.dropPending()
+        #expect(ledger.pending.isEmpty)
+        let again = ledger.add(listen(at: 0))
+        #expect(!again, "reconnecting doesn't send it again")
     }
 
     @Test func theFileKeepsTheQueueAndThePlay() throws {
@@ -414,7 +428,7 @@ private func nowPlayings(_ events: [ListenTracker.Event]) -> Int {
         #expect(file.load() == nil)
         var tracker = ListenTracker()
         _ = playThrough(&tracker, fourMinutes, to: 20)
-        var ledger = ListenLedger(historyRetention: 86_400)
+        var ledger = ListenLedger()
         ledger.add(listen(tenMinutes, at: 0))
         let contents = ListeningFile.Contents(ledger: ledger, play: tracker.play)
         try file.save(contents)

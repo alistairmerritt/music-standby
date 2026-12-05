@@ -141,6 +141,9 @@ public final class Companion {
     }
 
     @ObservationIgnored private let artworkLookup: (any CatalogArtworkLookup)?
+    /// Listening history and ListenBrainz (6 December 2026). Nil unless one
+    /// is turned on: then nothing about listening runs at all.
+    @ObservationIgnored public weak var listening: (any ListeningObserver)?
     @ObservationIgnored private var catalogArtwork: [String: CatalogEntry] = [:]
     /// Music's remote protocol, once the companion is paired with Music: the
     /// catalogue ID and Up Next. Nil leaves both out of the state.
@@ -520,6 +523,8 @@ public final class Companion {
             case .selectOutput:
                 outcome = await controller.selectOutput(command.outputID ?? "")
             case .playStation:
+                // Continue on Mac: Music starts from the top, then seeks.
+                listening?.handoverBegins(at: now())
                 let started = await playPlaylistOrStation(command)
                 outcome = started.outcome
                 start = started
@@ -644,6 +649,11 @@ public final class Companion {
         }
         let artworkID = await artworkID(for: snapshot)
         let queue = await remoteQueue(for: snapshot)
+        if let listening {
+            let trackID = snapshot.track?.trackID
+            let catalogID = queue?.catalogID ?? (message?.track?.id == trackID ? message?.track?.catalogID : nil)
+            listening.observe(snapshot, catalogID: catalogID, artwork: artworkID != nil && artwork?.artworkID == artworkID ? artwork : nil)
+        }
         guard let message = publisher.ingest(snapshot, artworkID: artworkID, queue: queue, musicConnection: await musicConnection()) else {
             // A queue read slower than `remoteWait` (5 December 2026): its Up
             // Next goes out at the same revision, as an edit's does.
