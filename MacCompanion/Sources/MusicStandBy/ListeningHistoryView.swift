@@ -133,6 +133,7 @@ struct ListeningHistoryView: View {
                                 }
                             }
                             .onTapGesture(count: 2) { open(row.entry) }
+                            .accessibilityAction(named: "Open in Apple Music") { open(row.entry) }
                     }
                 }
             }

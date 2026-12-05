@@ -52,8 +52,8 @@ enum ListeningRender {
     }
 
     private static func settingsView(_ settings: ListeningController.Settings, _ service: ListeningController.Service,
-                                     problem: String? = nil) -> AnyView {
-        AnyView(ListeningSettingsView(model: ListeningSettingsModel(settings: settings, service: service),
+                                     waiting: Int = 0, problem: String? = nil) -> AnyView {
+        AnyView(ListeningSettingsView(model: ListeningSettingsModel(settings: settings, service: service, waiting: waiting),
                                       actions: ListeningSettingsActions(), problem: problem))
     }
 
@@ -116,8 +116,8 @@ enum ListeningRender {
             ("l03-settings-wrong-token", settingsView(settings(), .off, problem: "ListenBrainz doesn’t recognise that token."), nil),
             ("l04-settings-connected", settingsView(settings(history: true, user: "fenlights"), .upToDate), nil),
             ("l05-settings-waiting", settingsView(settings(user: "fenlights", nowPlaying: true),
-                                                  .waiting(count: 3, until: now.addingTimeInterval(600))), nil),
-            ("l06-settings-needs-token", settingsView(settings(user: "fenlights"), .needsToken), nil),
+                                                  .waiting(count: 3, until: now.addingTimeInterval(600)), waiting: 3), nil),
+            ("l06-settings-needs-token", settingsView(settings(user: "fenlights"), .needsToken, waiting: 2), nil),
             ("l07-history", historyView(entries), historySize),
             ("l08-history-search", historyView(entries, query: "fen"), historySize),
             ("l09-history-search-none", historyView(entries, query: "Marigold"), historySize),

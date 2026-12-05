@@ -1,8 +1,8 @@
 import Foundation
 
-/// A listening service: Last.fm, ListenBrainz, or another later
-/// (5 December 2026). None is built yet; each waits on an account, a key
-/// and terms that are the app owner's to agree to.
+/// A listening service (5 December 2026). ListenBrainz is built
+/// (`ListenBrainz`, 6 December 2026); Last.fm waits on its terms, which are
+/// the app owner's to agree to.
 public protocol ScrobbleProvider: Sendable {
     /// For the status line and logs.
     var name: String { get }

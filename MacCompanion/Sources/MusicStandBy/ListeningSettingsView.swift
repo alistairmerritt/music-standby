@@ -7,6 +7,8 @@ import SwiftUI
 struct ListeningSettingsModel {
     var settings: ListeningController.Settings
     var service: ListeningController.Service
+    /// Songs counted for the account and not yet sent.
+    var waiting = 0
 }
 
 struct ListeningSettingsActions {
@@ -31,6 +33,8 @@ struct ListeningSettingsView: View {
     @State private var confirmingHistoryOff = false
     @State private var confirmingClear = false
     @State private var confirmingDisconnect = false
+    /// A shorter Keep Songs For, until confirmed: it deletes older songs.
+    @State private var shorterRetention: ListeningHistory.Retention?
 
     init(model: ListeningSettingsModel, actions: ListeningSettingsActions, problem: String? = nil) {
         self.model = model
@@ -50,7 +54,18 @@ struct ListeningSettingsView: View {
             Button("Turn Off and Delete", role: .destructive) { actions.setHistory(false) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The history kept on this Mac is deleted.")
+            Text("Every song in your history is deleted from this Mac. This can’t be undone.")
+        }
+        .alert("Delete Older Songs?", isPresented: Binding(get: { shorterRetention != nil }, set: { if !$0 { shorterRetention = nil } })) {
+            Button("Delete", role: .destructive) {
+                if let shorterRetention { actions.setRetention(shorterRetention) }
+                shorterRetention = nil
+            }
+            Button("Cancel", role: .cancel) { shorterRetention = nil }
+        } message: {
+            Text(shorterRetention == .month
+                 ? "Songs heard more than a month ago are deleted from this Mac. This can’t be undone."
+                 : "Songs heard more than a year ago are deleted from this Mac. This can’t be undone.")
         }
         .alert("Clear Listening History?", isPresented: $confirmingClear) {
             Button("Clear History", role: .destructive, action: actions.clearHistory)
@@ -77,7 +92,13 @@ struct ListeningSettingsView: View {
                 Text("A private journal of the songs this Mac plays.")
             }
             if model.settings.historyOn {
-                Picker("Keep Songs For", selection: Binding(get: { model.settings.retention }, set: { actions.setRetention($0) })) {
+                Picker("Keep Songs For", selection: Binding(get: { model.settings.retention }, set: { chosen in
+                    if Self.keepsLess(chosen, than: model.settings.retention) {
+                        shorterRetention = chosen
+                    } else {
+                        actions.setRetention(chosen)
+                    }
+                })) {
                     Text("A Month").tag(ListeningHistory.Retention.month)
                     Text("A Year").tag(ListeningHistory.Retention.year)
                     Text("Always").tag(ListeningHistory.Retention.forever)
@@ -91,7 +112,7 @@ struct ListeningSettingsView: View {
         } header: {
             Text("History")
         } footer: {
-            Text("Kept only on this Mac, with no account. Nothing in it is sent anywhere.")
+            Text("Kept on this Mac, with no account. Nothing in it is sent anywhere.")
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -106,14 +127,14 @@ struct ListeningSettingsView: View {
                 LabeledContent("Account", value: name)
                 LabeledContent("Status") { status }
                 if model.service == .needsToken {
-                    Text("ListenBrainz no longer accepts this Mac’s token. Paste a new one to keep sending.")
+                    Text(needsTokenText)
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     tokenEntry
                 }
                 Toggle(isOn: Binding(get: { model.settings.sendsNowPlaying }, set: { actions.setSendsNowPlaying($0) })) {
                     Text("Show What’s Playing Now")
-                    Text("Your profile shows each song as it starts.")
+                    Text("Anyone can see each song on your profile as it starts.")
                 }
                 HStack {
                     Spacer()
@@ -127,7 +148,7 @@ struct ListeningSettingsView: View {
         } header: {
             Text("ListenBrainz")
         } footer: {
-            Text("A song is sent once you’ve heard half of it, or four minutes: its title, artist, album and length, and its Apple Music link when it has one. Only songs played on this Mac are sent, not those on your iPhone. Your listens on ListenBrainz are public.")
+            Text("Once you’ve heard half a song, or four minutes of it, ListenBrainz gets its title, artist, album, length and when you played it, its Apple Music link if it has one, and that Second Chair sent it. Songs played on your iPhone aren’t sent. Your listens on ListenBrainz are public.")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -139,7 +160,6 @@ struct ListeningSettingsView: View {
             SecureField("User Token", text: $token, prompt: Text("User token"))
                 .textFieldStyle(.roundedBorder)
                 .labelsHidden()
-                .textContentType(.password)
                 .onSubmit(connect)
                 .disabled(connecting)
             HStack {
@@ -165,7 +185,9 @@ struct ListeningSettingsView: View {
             case .off, .upToDate: Text("Up to date")
             case .sending: Text("Sending…")
             case .waiting(let count, let until): Text(Self.waiting(count: count, until: until))
-            case .needsToken: Text("Needs a new token").foregroundStyle(.orange)
+            case .needsToken:
+                Label("Needs a new token", systemImage: "exclamationmark.triangle.fill")
+                    .symbolRenderingMode(.multicolor)
             }
         }
         .foregroundStyle(.secondary)
@@ -179,10 +201,25 @@ struct ListeningSettingsView: View {
 
     private var disconnectMessage: String {
         let removed = "Your token is removed from this Mac. Listens already sent stay on ListenBrainz."
-        if case .waiting(let count, _) = model.service, count > 0 {
-            return (count == 1 ? "1 song not sent yet won’t be sent. " : "\(count) songs not sent yet won’t be sent. ") + removed
+        switch model.waiting {
+        case 0: return removed
+        case 1: return "1 song not sent yet won’t be sent. " + removed
+        default: return "\(model.waiting) songs not sent yet won’t be sent. " + removed
         }
-        return removed
+    }
+
+    private var needsTokenText: String {
+        let lead = "ListenBrainz no longer accepts this Mac’s token."
+        switch model.waiting {
+        case 0: return "\(lead) Paste a new one to keep sending."
+        case 1: return "\(lead) Paste a new one for this account to send the song waiting."
+        default: return "\(lead) Paste a new one for this account to send the \(model.waiting) songs waiting."
+        }
+    }
+
+    static func keepsLess(_ new: ListeningHistory.Retention, than old: ListeningHistory.Retention) -> Bool {
+        func days(_ retention: ListeningHistory.Retention) -> Double { retention.interval ?? .infinity }
+        return days(new) < days(old)
     }
 
     private func connect() {
@@ -210,7 +247,7 @@ struct ListeningSettingsWindow: View {
 
     var body: some View {
         ListeningSettingsView(
-            model: ListeningSettingsModel(settings: controller.settings, service: controller.service),
+            model: ListeningSettingsModel(settings: controller.settings, service: controller.service, waiting: controller.waiting),
             actions: ListeningSettingsActions(
                 setHistory: { controller.setHistory($0) },
                 setRetention: { controller.setRetention($0) },

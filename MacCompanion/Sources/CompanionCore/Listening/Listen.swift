@@ -1,9 +1,9 @@
 import Foundation
 
-// Listening (5 December 2026): the foundation for scrobbling, kept apart
-// from playback sync. Nothing in the app uses it yet: `Companion` doesn't
-// create a tracker, so no listen is counted, saved or sent anywhere. Which
-// service, and its account and terms, are still to be decided.
+// Listening (5 December 2026): what's counted for the private history and
+// ListenBrainz, kept apart from playback sync. Both are off by default, and
+// while both are off `Companion.listening` is nil: no listen is counted,
+// saved or sent (`ListeningController`, 6 December 2026).
 //
 // The Mac counts listens because it's the one part that watches Music the
 // whole time. The iPhone can't: iOS suspends the app while Apple Music

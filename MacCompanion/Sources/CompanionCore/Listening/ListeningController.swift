@@ -30,6 +30,16 @@ public final class ListeningController: ListeningObserver {
         public var sendsNowPlaying = false
 
         public init() {}
+
+        /// Each field as saved, or its default: a field added later, or one
+        /// that can't be read, never turns the rest off.
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            historyOn = (try? container.decodeIfPresent(Bool.self, forKey: .historyOn)) ?? false
+            retention = (try? container.decodeIfPresent(ListeningHistory.Retention.self, forKey: .retention)) ?? .year
+            listenBrainzUser = (try? container.decodeIfPresent(String.self, forKey: .listenBrainzUser)) ?? nil
+            sendsNowPlaying = (try? container.decodeIfPresent(Bool.self, forKey: .sendsNowPlaying)) ?? false
+        }
     }
 
     /// ListenBrainz, as Settings shows it.
@@ -52,6 +62,9 @@ public final class ListeningController: ListeningObserver {
 
     public private(set) var settings: Settings
     public private(set) var service: Service = .off
+    /// Listens counted for the account and not yet sent, in any state:
+    /// Settings names them wherever they could be lost.
+    public private(set) var waiting = 0
     /// Counts changes to the history, so an open window shows them.
     public private(set) var historyChanges = 0
 
@@ -59,7 +72,9 @@ public final class ListeningController: ListeningObserver {
 
     @ObservationIgnored public let history: ListeningHistory
     @ObservationIgnored private var tracker: ListenTracker
-    @ObservationIgnored private var ledger: ListenLedger
+    @ObservationIgnored private var ledger: ListenLedger {
+        didSet { if waiting != ledger.pending.count { waiting = ledger.pending.count } }
+    }
     @ObservationIgnored private var submitter: ScrobbleSubmitter?
     /// Which submitter's changes count: one replaced or disconnected may
     /// still finish a request.
@@ -103,7 +118,14 @@ public final class ListeningController: ListeningObserver {
         self.now = now
         ledger = contents?.ledger ?? ListenLedger()
         tracker = ListenTracker(restoring: contents?.play)
+        waiting = ledger.pending.count
         if !isActive { try? file.erase() }
+        // Off is gone: turning the history off deletes it in the background,
+        // so a quit straight after could leave it. It goes now instead.
+        let historyFolder = history.folder
+        if !settings.historyOn, FileManager.default.fileExists(atPath: historyFolder.path) {
+            try? FileManager.default.removeItem(at: historyFolder)
+        }
         pruneHistoryIfDue(force: true)
         if settings.listenBrainzUser != nil {
             if let token = tokens.load() {

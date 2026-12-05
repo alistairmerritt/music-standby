@@ -344,6 +344,32 @@ private let valid = FakeHTTP.Answer(status: 200, body: #"{"code":200,"message":"
         #expect((try? String(contentsOf: file, encoding: .utf8))?.isEmpty ?? true)
     }
 
+    @Test func aHistoryTurnedOffJustBeforeQuittingIsGoneAtLaunch() async throws {
+        let setup = Setup()
+        let c = setup.controller()
+        c.setHistory(true)
+        play(c, setup, lowSun, to: 130, start: 0)
+        await c.settle()
+        c.setHistory(false)
+        // As if the app quit before the deletion ran.
+        let history = setup.folder.appendingPathComponent("History", isDirectory: true)
+        try FileManager.default.createDirectory(at: history, withIntermediateDirectories: true)
+        try Data("{}\n".utf8).write(to: history.appendingPathComponent("history.jsonl"))
+        _ = setup.controller()
+        #expect(!FileManager.default.fileExists(atPath: history.path))
+    }
+
+    @Test func savedSettingsMissingAFieldKeepTheRest() {
+        let setup = Setup()
+        setup.defaults.set(Data(#"{"historyOn":true,"listenBrainzUser":"fenlights","retention":"someday"}"#.utf8),
+                           forKey: "listening.settings")
+        let c = setup.controller()
+        #expect(c.settings.historyOn)
+        #expect(c.settings.listenBrainzUser == "fenlights")
+        #expect(c.settings.retention == .year, "one it can't read is its default")
+        #expect(!c.settings.sendsNowPlaying)
+    }
+
     @Test func aConnectedServiceGetsEachListenOnce() async {
         let setup = Setup(http: FakeHTTP([valid]))
         let c = setup.controller()
@@ -390,6 +416,7 @@ private let valid = FakeHTTP.Answer(status: 200, body: #"{"code":200,"message":"
         play(c, setup, smallHours, to: 110, start: 300)
         await c.settle()
         #expect(setup.http.submits.count == 1, "nothing more is sent until a new token")
+        #expect(c.waiting == 2, "Settings says what would be lost")
         setup.http.then(valid)
         #expect(await c.connect(token: "made-up-2") == .connected)
         await c.settle()

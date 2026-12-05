@@ -17,7 +17,7 @@ final class ListeningWindows: NSObject, NSWindowDelegate {
     }
 
     func showSettings() {
-        settings = show(settings, title: "Listening", autosave: "Listening", resizable: false) { [unowned self] in
+        settings = show(settings, title: "Listening Settings", autosave: "Listening", resizable: false) { [unowned self] in
             AnyView(ListeningSettingsWindow(controller: controller, showHistory: { [weak self] in self?.showHistory() }))
         }
     }
