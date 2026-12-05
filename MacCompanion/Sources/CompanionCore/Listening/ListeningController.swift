@@ -71,6 +71,7 @@ public final class ListeningController: ListeningObserver {
     @ObservationIgnored private let appVersion: String
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var lastSaved: Date?
+    @ObservationIgnored private var lastPruned: Date?
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private weak var companion: Companion?
@@ -83,6 +84,8 @@ public final class ListeningController: ListeningObserver {
     static let saveEvery: TimeInterval = 60
     /// A song resumed within this long isn't shown as playing now again.
     static let nowPlayingAgainAfter: TimeInterval = 300
+    /// Listens past the time kept are dropped at launch, then this often.
+    static let pruneEvery: TimeInterval = 86_400
 
     public init(folder: URL, tokens: any ListeningTokenStore, http: any ListeningHTTP, defaults: UserDefaults = .standard,
                 appVersion: String, now: @escaping @Sendable () -> Date = Date.init) {
@@ -101,6 +104,7 @@ public final class ListeningController: ListeningObserver {
         ledger = contents?.ledger ?? ListenLedger()
         tracker = ListenTracker(restoring: contents?.play)
         if !isActive { try? file.erase() }
+        pruneHistoryIfDue(force: true)
         if settings.listenBrainzUser != nil {
             if let token = tokens.load() {
                 startService(token: token)
@@ -164,6 +168,7 @@ public final class ListeningController: ListeningObserver {
         guard settings.retention != retention else { return }
         settings.retention = retention
         persist()
+        pruneHistoryIfDue(force: true)
         historyChanges += 1
     }
 
@@ -288,6 +293,7 @@ public final class ListeningController: ListeningObserver {
             if keepsHistory, settings.historyOn {
                 try? await history.append(ListeningHistory.Entry(listen, artworkID: art?.artworkID), artwork: art?.image)
                 historyChanges += 1
+                pruneHistoryIfDue()
             }
             await flush()
         }
@@ -323,6 +329,19 @@ public final class ListeningController: ListeningObserver {
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
             self?.enqueue { [weak self] in await self?.flush() }
+        }
+    }
+
+    /// Keep Songs For holds without the history being opened: listens past
+    /// it are dropped at launch, on changing it, and once a day.
+    private func pruneHistoryIfDue(force: Bool = false) {
+        guard settings.historyOn, settings.retention.interval != nil else { return }
+        let time = now()
+        if !force, let lastPruned, time.timeIntervalSince(lastPruned) < Self.pruneEvery { return }
+        lastPruned = time
+        let retention = settings.retention
+        enqueue { [weak self] in
+            await self?.history.prune(now: time, retention: retention)
         }
     }
 

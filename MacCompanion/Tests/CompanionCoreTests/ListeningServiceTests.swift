@@ -315,6 +315,35 @@ private let valid = FakeHTTP.Answer(status: 200, body: #"{"code":200,"message":"
         #expect(await c.loadHistory().isEmpty)
     }
 
+    @Test func oldListensGoEvenIfTheHistoryIsNeverOpened() async throws {
+        let setup = Setup()
+        let c = setup.controller()
+        c.setHistory(true)
+        c.setRetention(.month)
+        play(c, setup, lowSun, to: 130, start: 0)
+        await c.settle()
+        play(c, setup, smallHours, to: 110, start: 40 * 86_400)
+        await c.settle()
+        let file = setup.folder.appendingPathComponent("History/history.jsonl")
+        let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        #expect(lines.count == 1, "the month-old listen went on the next day's song")
+        #expect(lines.first?.contains("Small Hours") == true)
+    }
+
+    @Test func aRelaunchDropsWhatsPastItsTime() async throws {
+        let setup = Setup()
+        let c = setup.controller()
+        c.setHistory(true)
+        c.setRetention(.month)
+        play(c, setup, lowSun, to: 130, start: 0)
+        await c.settle()
+        setup.clock.t = 40 * 86_400
+        let relaunched = setup.controller()
+        await relaunched.settle()
+        let file = setup.folder.appendingPathComponent("History/history.jsonl")
+        #expect((try? String(contentsOf: file, encoding: .utf8))?.isEmpty ?? true)
+    }
+
     @Test func aConnectedServiceGetsEachListenOnce() async {
         let setup = Setup(http: FakeHTTP([valid]))
         let c = setup.controller()

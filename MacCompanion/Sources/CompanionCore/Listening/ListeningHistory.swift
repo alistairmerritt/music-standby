@@ -107,6 +107,13 @@ public actor ListeningHistory {
         return kept.sorted { $0.startedAt < $1.startedAt }
     }
 
+    /// Drops listens past `retention`, as `load` does, without handing them
+    /// back: so the time chosen holds whether or not the history is opened.
+    public func prune(now: Date, retention: Retention) {
+        guard retention.interval != nil else { return }
+        _ = load(now: now, retention: retention)
+    }
+
     /// The cover for a listen, if one was saved.
     public nonisolated func coverURL(for artworkID: String) -> URL? {
         let url = folder.appendingPathComponent("Artwork", isDirectory: true).appendingPathComponent("\(artworkID).jpg")
