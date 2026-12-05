@@ -90,6 +90,10 @@ struct HomeView: View {
         }
         .animation(.smooth(duration: 0.35), value: songActions.confirmation)
         .sensoryFeedback(.success, trigger: songActions.confirmation) { _, new in new != nil }
+        // Said aloud too: VoiceOver doesn't read the capsule on its own.
+        .onChange(of: songActions.confirmation) { _, new in
+            if let new { AccessibilityNotification.Announcement(new).post() }
+        }
         .alert("Couldn’t Add to Library", isPresented: addFailed) {
             Button("OK") { songActions.dismissFailure() }
         } message: {
