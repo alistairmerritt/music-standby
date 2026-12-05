@@ -11,9 +11,11 @@ struct MusicStandByApp: App {
     @State private var relay: RelayAccount?
     @State private var musicRemote: MusicRemoteAccount
     @State private var launchAtLogin = LaunchAtLogin()
+    @State private var listening: ListeningWindows
 
     init() {
         if let folder = MenuRender.folder { MenuRender.run(into: folder) }
+        if let folder = ListeningRender.folder { ListeningRender.run(into: folder) }
         // The build's own relay (MSBRelayHost in Info.plist), unless `relayURL`
         // in defaults names another; see RelayEndpoint. Neither: the mock.
         let relay = RelayEndpoint.current().map {
@@ -45,18 +47,36 @@ struct MusicStandByApp: App {
         companion.remote = reader(musicRemote.client)
         musicRemote.onClientChange = { [weak companion] client in companion?.remote = reader(client) }
         companion.askLibrary = { addFailed, item in await LibraryDialog.ask(addFailed: addFailed, item: item) }
+        // The history and ListenBrainz: both off until turned on in the
+        // Listening window, and until then the companion never calls them.
+        let listening = ListeningController(folder: Self.listeningFolder, tokens: KeychainListeningTokenStore(),
+                                            http: URLSessionListeningHTTP(), appVersion: Self.shortVersion)
+        listening.attach(to: companion)
         companion.start()
         AppDelegate.companion = companion
+        AppDelegate.listening = listening
         // The Continue from iPhone Shortcuts action works on this companion.
         AppDependencyManager.shared.add(dependency: companion)
         _companion = State(initialValue: companion)
         _relay = State(initialValue: relay)
         _musicRemote = State(initialValue: musicRemote)
+        _listening = State(initialValue: ListeningWindows(controller: listening))
+    }
+
+    /// ~/Library/Application Support/<bundle ID>/Listening
+    private static var listeningFolder: URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.alistairmerritt.MusicStandBy", isDirectory: true)
+            .appendingPathComponent("Listening", isDirectory: true)
+    }
+
+    private static var shortVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     }
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(companion: companion, relay: relay, musicRemote: musicRemote, launchAtLogin: launchAtLogin)
+            MenuContent(companion: companion, relay: relay, musicRemote: musicRemote, launchAtLogin: launchAtLogin, listening: listening)
         } label: {
             // While Continue from iPhone is under way, including while its
             // library dialog is open, so it doesn't look stuck once the
@@ -74,8 +94,11 @@ struct MusicStandByApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static var companion: Companion?
+    static var listening: ListeningController?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // The song playing now, so a relaunch carries on counting it.
+        Self.listening?.saveNow()
         guard let companion = Self.companion else { return .terminateNow }
         Task {
             await companion.stop()

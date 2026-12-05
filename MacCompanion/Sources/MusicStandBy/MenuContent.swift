@@ -10,6 +10,7 @@ struct MenuContent: View {
     let relay: RelayAccount?
     let musicRemote: MusicRemoteAccount
     let launchAtLogin: LaunchAtLogin
+    let listening: ListeningWindows
 
     @State private var confirmingUnpair = false
     @State private var musicJustConnected = false
@@ -57,7 +58,8 @@ struct MenuContent: View {
             hasRelay: relay != nil,
             launchAtLogin: launchAtLogin.isEnabled,
             musicLink: musicLink,
-            version: Self.version
+            version: Self.version,
+            listeningHistoryOn: listening.controller.settings.historyOn
         )
     }
 
@@ -156,6 +158,8 @@ struct MenuContent: View {
             dismissContinueListening: { continueListeningDismissed = true },
             setLaunchAtLogin: { launchAtLogin.set($0) },
             dismissLaunchTip: { launchTipDismissed = true },
+            showListeningHistory: { listening.showHistory() },
+            showListeningSettings: { listening.showSettings() },
             quit: { NSApp.terminate(nil) }
         )
     }

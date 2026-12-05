@@ -1,0 +1,223 @@
+import AppKit
+import CompanionCore
+import SwiftUI
+
+/// What the Listening settings show (6 December 2026), apart from the
+/// controller, so the render harness can draw each state.
+struct ListeningSettingsModel {
+    var settings: ListeningController.Settings
+    var service: ListeningController.Service
+}
+
+struct ListeningSettingsActions {
+    var setHistory: (Bool) -> Void = { _ in }
+    var setRetention: (ListeningHistory.Retention) -> Void = { _ in }
+    var setSendsNowPlaying: (Bool) -> Void = { _ in }
+    var clearHistory: () -> Void = {}
+    var showHistory: () -> Void = {}
+    var connect: (String) async -> ListeningController.ConnectResult = { _ in .unreachable }
+    var disconnect: () -> Void = {}
+}
+
+/// The Listening window: the private history and ListenBrainz, each off
+/// until turned on here, each saying what it keeps and where.
+struct ListeningSettingsView: View {
+    let model: ListeningSettingsModel
+    let actions: ListeningSettingsActions
+
+    @State private var token = ""
+    @State private var connecting = false
+    @State private var problem: String?
+    @State private var confirmingHistoryOff = false
+    @State private var confirmingClear = false
+    @State private var confirmingDisconnect = false
+
+    init(model: ListeningSettingsModel, actions: ListeningSettingsActions, problem: String? = nil) {
+        self.model = model
+        self.actions = actions
+        _problem = State(initialValue: problem)
+    }
+
+    var body: some View {
+        Form {
+            historySection
+            listenBrainzSection
+        }
+        .formStyle(.grouped)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
+        .alert("Turn Off Listening History?", isPresented: $confirmingHistoryOff) {
+            Button("Turn Off and Delete", role: .destructive) { actions.setHistory(false) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The history kept on this Mac is deleted.")
+        }
+        .alert("Clear Listening History?", isPresented: $confirmingClear) {
+            Button("Clear History", role: .destructive, action: actions.clearHistory)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Every song in it is deleted from this Mac. This can’t be undone.")
+        }
+        .alert("Disconnect from ListenBrainz?", isPresented: $confirmingDisconnect) {
+            Button("Disconnect", role: .destructive, action: actions.disconnect)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(disconnectMessage)
+        }
+    }
+
+    // MARK: History
+
+    private var historySection: some View {
+        Section {
+            Toggle(isOn: Binding(get: { model.settings.historyOn }, set: { on in
+                if on { actions.setHistory(true) } else { confirmingHistoryOff = true }
+            })) {
+                Text("Keep a Listening History")
+                Text("A private journal of the songs this Mac plays.")
+            }
+            if model.settings.historyOn {
+                Picker("Keep Songs For", selection: Binding(get: { model.settings.retention }, set: { actions.setRetention($0) })) {
+                    Text("A Month").tag(ListeningHistory.Retention.month)
+                    Text("A Year").tag(ListeningHistory.Retention.year)
+                    Text("Always").tag(ListeningHistory.Retention.forever)
+                }
+                HStack {
+                    Button("Show History", action: actions.showHistory)
+                    Spacer()
+                    Button("Clear History…") { confirmingClear = true }
+                }
+            }
+        } header: {
+            Text("History")
+        } footer: {
+            Text("Kept only on this Mac, with no account. Nothing in it is sent anywhere.")
+                .font(.callout).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: ListenBrainz
+
+    @ViewBuilder
+    private var listenBrainzSection: some View {
+        Section {
+            if let name = model.settings.listenBrainzUser {
+                LabeledContent("Account", value: name)
+                LabeledContent("Status") { status }
+                if model.service == .needsToken {
+                    Text("ListenBrainz no longer accepts this Mac’s token. Paste a new one to keep sending.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    tokenEntry
+                }
+                Toggle(isOn: Binding(get: { model.settings.sendsNowPlaying }, set: { actions.setSendsNowPlaying($0) })) {
+                    Text("Show What’s Playing Now")
+                    Text("Your profile shows each song as it starts.")
+                }
+                HStack {
+                    Spacer()
+                    Button("Disconnect…") { confirmingDisconnect = true }
+                }
+            } else {
+                Text("Send the songs this Mac plays to your ListenBrainz profile. Paste the user token from your ListenBrainz settings.")
+                    .fixedSize(horizontal: false, vertical: true)
+                tokenEntry
+            }
+        } header: {
+            Text("ListenBrainz")
+        } footer: {
+            Text("A song is sent once you’ve heard half of it, or four minutes: its title, artist, album and length, and its Apple Music link when it has one. Only songs played on this Mac are sent, not those on your iPhone. Your listens on ListenBrainz are public.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var tokenEntry: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SecureField("User Token", text: $token, prompt: Text("User token"))
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
+                .textContentType(.password)
+                .onSubmit(connect)
+                .disabled(connecting)
+            HStack {
+                Link("Find Your Token", destination: ListenBrainz.tokenPage)
+                Spacer()
+                if connecting { ProgressView().controlSize(.small) }
+                Button("Connect", action: connect)
+                    .disabled(connecting || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .symbolRenderingMode(.multicolor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var status: some View {
+        Group {
+            switch model.service {
+            case .off, .upToDate: Text("Up to date")
+            case .sending: Text("Sending…")
+            case .waiting(let count, let until): Text(Self.waiting(count: count, until: until))
+            case .needsToken: Text("Needs a new token").foregroundStyle(.orange)
+            }
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    static func waiting(count: Int, until: Date?, now: Date = Date()) -> String {
+        let songs = count == 1 ? "1 song waiting" : "\(count) songs waiting"
+        guard let until, until > now else { return songs }
+        return "\(songs), trying again at \(until.formatted(date: .omitted, time: .shortened))"
+    }
+
+    private var disconnectMessage: String {
+        let removed = "Your token is removed from this Mac. Listens already sent stay on ListenBrainz."
+        if case .waiting(let count, _) = model.service, count > 0 {
+            return (count == 1 ? "1 song not sent yet won’t be sent. " : "\(count) songs not sent yet won’t be sent. ") + removed
+        }
+        return removed
+    }
+
+    private func connect() {
+        let entered = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !entered.isEmpty, !connecting else { return }
+        connecting = true
+        problem = nil
+        Task {
+            let result = await actions.connect(entered)
+            connecting = false
+            switch result {
+            case .connected: token = ""
+            case .invalid: problem = "ListenBrainz doesn’t recognise that token."
+            case .unreachable: problem = "ListenBrainz can’t be reached. Check your connection and try again."
+            case .couldNotSave: problem = "The token couldn’t be saved in your keychain."
+            }
+        }
+    }
+}
+
+/// The live window, on the controller.
+struct ListeningSettingsWindow: View {
+    let controller: ListeningController
+    let showHistory: () -> Void
+
+    var body: some View {
+        ListeningSettingsView(
+            model: ListeningSettingsModel(settings: controller.settings, service: controller.service),
+            actions: ListeningSettingsActions(
+                setHistory: { controller.setHistory($0) },
+                setRetention: { controller.setRetention($0) },
+                setSendsNowPlaying: { controller.setSendsNowPlaying($0) },
+                clearHistory: { Task { await controller.clearHistory() } },
+                showHistory: showHistory,
+                connect: { await controller.connect(token: $0) },
+                disconnect: { Task { await controller.disconnect() } }))
+    }
+}

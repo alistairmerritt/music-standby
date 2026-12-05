@@ -195,6 +195,46 @@ private let valid = FakeHTTP.Answer(status: 200, body: #"{"code":200,"message":"
     }
 }
 
+@Suite struct ListeningJournalTests {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    private func entry(_ track: ListenTrack, _ t: Double) -> ListeningHistory.Entry {
+        ListeningHistory.Entry(Listen(track: track, startedAt: at(t), heard: 120), artworkID: nil)
+    }
+
+    @Test func newestFirstADayEachAndRepeatsShownOnce() {
+        // at(0) is 15 January 2027, 08:00 UTC.
+        let entries = [entry(lowSun, -86_400), entry(lowSun, 0), entry(lowSun, 300), entry(smallHours, 600), entry(lowSun, 900)]
+        let days = ListeningJournal.days(entries, calendar: calendar)
+        #expect(days.count == 2)
+        #expect(days[0].rows.map(\.entry.title) == ["Low Sun", "Small Hours", "Low Sun"])
+        #expect(days[0].rows.map(\.plays) == [1, 1, 2], "in a row: once, at its latest play")
+        #expect(days[0].rows[2].entry.startedAt == at(300))
+        #expect(days[1].rows.map(\.plays) == [1], "another day isn't the same run")
+    }
+
+    @Test func searchMatchesTitleArtistOrAlbumIgnoringCaseAndAccents() {
+        let accented = ListenTrack(trackID: "C3", title: "Café Lights", artist: "Polly Atlas", album: "Concourse", duration: 200)
+        let entries = [entry(lowSun, 0), entry(smallHours, 300), entry(accented, 600)]
+        #expect(ListeningJournal.days(entries, matching: "WINDOWS", calendar: calendar).flatMap(\.rows).map(\.entry.title) == ["Small Hours"])
+        #expect(ListeningJournal.days(entries, matching: "cafe", calendar: calendar).flatMap(\.rows).map(\.entry.title) == ["Café Lights"])
+        #expect(ListeningJournal.days(entries, matching: "  ", calendar: calendar).flatMap(\.rows).count == 3)
+        #expect(ListeningJournal.days(entries, matching: "breakwater hotel", calendar: calendar).isEmpty)
+    }
+
+    @Test func onlyAppleMusicSongsOpenInMusic() {
+        #expect(ListeningJournal.appleMusicURL(for: entry(lowSun, 0), region: "GB")?.absoluteString
+                == "music://music.apple.com/gb/song/1000000001")
+        #expect(ListeningJournal.appleMusicURL(for: entry(smallHours, 0)) == nil, "one's own file")
+        let odd = ListenTrack(trackID: "D4", title: "Ticket Hall", artist: "Polly Atlas", album: "Concourse", duration: 200, catalogID: "l.abc")
+        #expect(ListeningJournal.appleMusicURL(for: entry(odd, 0)) == nil, "only a catalogue ID")
+    }
+}
+
 @MainActor
 @Suite(.serialized) struct ListeningControllerTests {
     final class Clock: @unchecked Sendable {
