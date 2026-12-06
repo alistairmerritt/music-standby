@@ -581,6 +581,51 @@ private let valid = FakeHTTP.Answer(status: 200, body: #"{"code":200,"message":"
         #expect(c.service == .off, "a send ending late changes nothing")
     }
 
+    @Test func aSendUnderWayShowsAsSending() async {
+        // Settings says "Sending…", and Disconnect's warning depends on it
+        // (review, 6 December 2026).
+        let slow = FakeHTTP.Answer(status: 200, body: #"{"status":"ok"}"#, waits: .seconds(1))
+        let setup = Setup(http: FakeHTTP([valid, slow]))
+        let c = setup.controller()
+        _ = await c.connect(token: "made-up")
+        #expect(c.service == .upToDate)
+        play(c, setup, lowSun, to: 130, start: 0)
+        #expect(await until { setup.http.submits.count == 1 }, "its send has started")
+        #expect(c.service == .sending)
+        #expect(await until({ c.service == .upToDate }, within: 3), "and once it's answered")
+        #expect(c.waiting == 0)
+    }
+
+    @Test func aRetryWaitingItsTimeIsntSending() async {
+        let setup = Setup(http: FakeHTTP([valid, .init(status: 503)]))
+        let c = setup.controller()
+        _ = await c.connect(token: "made-up")
+        play(c, setup, lowSun, to: 130, start: 0)
+        #expect(await until { if case .waiting(1, _?) = c.service { true } else { false } })
+        // Counted at 162 s, before the retry at 180 s.
+        let short = ListenTrack(trackID: "C3", title: "Paper Boats", artist: "Fen Lights", album: "Lit Windows", duration: 62)
+        play(c, setup, short, to: 40, start: 130)
+        await c.settle()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(setup.http.submits.count == 1, "nothing sent before its time")
+        if case .waiting(2, _?) = c.service {} else { Issue.record("still waiting, not sending: \(c.service)") }
+    }
+
+    @Test func disconnectingTurnsOffWhatsPlayingNow() async {
+        let setup = Setup(http: FakeHTTP([valid, valid]))
+        let c = setup.controller()
+        _ = await c.connect(token: "made-up")
+        c.setSendsNowPlaying(true)
+        await c.disconnect()
+        #expect(!c.settings.sendsNowPlaying, "it was asked for that account")
+        #expect(!setup.controller().settings.sendsNowPlaying, "and saved")
+        _ = await c.connect(token: "another")
+        play(c, setup, smallHours, to: 10, start: 100)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(!setup.http.submits.contains { json($0)["listen_type"] as? String == "playing_now" },
+                "another account starts with it off")
+    }
+
     @Test func quittingWaitsForTheHistoryButNotTheNetwork() async {
         let slow = FakeHTTP.Answer(status: 200, body: #"{"status":"ok"}"#, waits: .seconds(2))
         let setup = Setup(http: FakeHTTP([valid, slow]))

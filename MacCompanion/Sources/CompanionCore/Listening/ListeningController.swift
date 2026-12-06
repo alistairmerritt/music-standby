@@ -300,6 +300,9 @@ public final class ListeningController: ListeningObserver {
         ledger.dropPending()
         tokens.delete()
         settings.listenBrainzUser = nil
+        // Asked for that account: another one starts with it off, as at
+        // first (review, 6 December 2026).
+        settings.sendsNowPlaying = false
         persist()
         service = .off
         activityChanged()
@@ -428,6 +431,13 @@ public final class ListeningController: ListeningObserver {
     private func flush() async {
         guard let submitter else { return }
         let generation = serviceGeneration
+        // "Sending…" while a request is out, so Settings shows it and
+        // Disconnect warns that a listen on its way may still arrive
+        // (review, 6 December 2026). Not with a token to replace, or before
+        // a retry's time: then nothing goes.
+        if !ledger.pending.isEmpty, service != .needsToken {
+            if case .waiting(_, let until?) = service, until > now() {} else { service = .sending }
+        }
         await submitter.flush()
         guard generation == serviceGeneration else { return }
         let count = await submitter.ledger.pending.count
