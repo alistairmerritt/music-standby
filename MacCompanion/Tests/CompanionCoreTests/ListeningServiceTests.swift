@@ -25,6 +25,8 @@ final class FakeHTTP: ListeningHTTP, @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [Answer]
     private(set) var requests: [URLRequest] = []
+    /// Submissions that got their answer, rather than being cancelled first.
+    private(set) var answeredSubmits = 0
     var fallback = Answer(status: 200, body: #"{"status":"ok"}"#)
 
     init(_ answers: [Answer] = []) { self.answers = answers }
@@ -39,7 +41,11 @@ final class FakeHTTP: ListeningHTTP, @unchecked Sendable {
             requests.append(request)
             return answers.isEmpty ? fallback : answers.removeFirst()
         }
-        if answer.waits > .zero { try? await Task.sleep(for: answer.waits) }
+        // Like URLSession, a cancelled request ends with an error.
+        if answer.waits > .zero {
+            do { try await Task.sleep(for: answer.waits) } catch { throw URLError(.cancelled) }
+        }
+        if request.url?.path == "/1/submit-listens" { lock.withLock { answeredSubmits += 1 } }
         if answer.fails { throw URLError(.notConnectedToInternet) }
         let response = HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: "HTTP/2", headerFields: answer.headers)!
         return (Data(answer.body.utf8), response)
@@ -571,7 +577,33 @@ private let valid = FakeHTTP.Answer(status: 200, body: #"{"code":200,"message":"
         #expect(setup.tokens.load() == nil)
         await c.settle()
         #expect(setup.http.submits.count == 1)
-        #expect(c.service == .off, "a send finishing late changes nothing")
+        #expect(setup.http.answeredSubmits == 0, "the send under way was cancelled")
+        #expect(c.service == .off, "a send ending late changes nothing")
+    }
+
+    @Test func quittingWaitsForTheHistoryButNotTheNetwork() async {
+        let slow = FakeHTTP.Answer(status: 200, body: #"{"status":"ok"}"#, waits: .seconds(2))
+        let setup = Setup(http: FakeHTTP([valid, slow]))
+        let c = setup.controller()
+        _ = await c.connect(token: "made-up")
+        c.setHistory(true)
+        play(c, setup, lowSun, to: 130, start: 0)
+        let started = Date()
+        await c.finish()
+        #expect(Date().timeIntervalSince(started) < 1)
+        let file = setup.folder.appendingPathComponent("History/history.jsonl")
+        #expect(FileManager.default.fileExists(atPath: file.path), "the song just counted has its row")
+        await c.settle()
+    }
+
+    @Test func clearingTheHistoryClearsASongCountedJustBefore() async {
+        let setup = Setup()
+        let c = setup.controller()
+        c.setHistory(true)
+        play(c, setup, lowSun, to: 130, start: 0)
+        await c.clearHistory()
+        await c.settle()
+        #expect(await c.loadHistory().isEmpty)
     }
 
     /// Real time, for what runs apart: true once `condition` holds.

@@ -70,7 +70,9 @@ public struct ListenLedger: Codable, Equatable, Sendable {
     }
 
     /// Disconnect: nothing waits to go to a service that's gone. What was
-    /// counted stays counted, so reconnecting doesn't send it again.
+    /// counted stays counted while the history keeps listening on, so
+    /// reconnecting doesn't send it again. With everything off, nothing is
+    /// kept at all, this included.
     public mutating func dropPending() {
         pending = []
     }

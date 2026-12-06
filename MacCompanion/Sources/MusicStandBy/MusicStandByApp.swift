@@ -100,7 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The song playing now, so a relaunch carries on counting it.
         Self.listening?.saveNow()
         guard let companion = Self.companion else { return .terminateNow }
+        let listening = Self.listening
         Task {
+            // A song counted just now reaches the history too.
+            await listening?.finish()
             await companion.stop()
             sender.reply(toApplicationShouldTerminate: true)
         }

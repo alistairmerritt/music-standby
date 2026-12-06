@@ -215,9 +215,15 @@ public final class ListeningController: ListeningObserver {
         return await history.load(now: now(), retention: settings.retention)
     }
 
+    /// After any listen being added: one counted a moment before isn't
+    /// added back afterwards.
     public func clearHistory() async {
-        try? await history.erase()
-        historyChanges += 1
+        enqueue { [weak self] in
+            guard let self else { return }
+            try? await history.erase()
+            historyChanges += 1
+        }
+        await finish()
     }
 
     /// Checks the token with ListenBrainz, keeps it in the Keychain and
@@ -272,6 +278,16 @@ public final class ListeningController: ListeningObserver {
     public func saveNow() {
         saveIfDue(force: true)
         Self.disk.sync {}
+    }
+
+    /// Quitting: waits for a listen being recorded, and its history row,
+    /// then saves. Nothing here waits for the network.
+    public func finish() async {
+        while let current = work {
+            await current.value
+            if work == current { break }
+        }
+        saveNow()
     }
 
     /// For tests: waits for counting, sending and saving under way.

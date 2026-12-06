@@ -201,10 +201,12 @@ struct ListeningSettingsView: View {
 
     private var disconnectMessage: String {
         let removed = "Your token is removed from this Mac. Listens already sent stay on ListenBrainz."
+        // A send under way is cancelled, but ListenBrainz may have it already.
+        let underway = model.service == .sending ? ", though any on their way now may still arrive" : ""
         switch model.waiting {
         case 0: return removed
-        case 1: return "1 song not sent yet won’t be sent. " + removed
-        default: return "\(model.waiting) songs not sent yet won’t be sent. " + removed
+        case 1: return "1 song not sent yet won’t be sent\(underway). " + removed
+        default: return "\(model.waiting) songs not sent yet won’t be sent\(underway). " + removed
         }
     }
 

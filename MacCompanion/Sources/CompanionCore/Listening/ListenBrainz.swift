@@ -152,7 +152,7 @@ public struct ListenBrainz: ScrobbleProvider {
     }
 
     static func userAgent(_ appVersion: String) -> String {
-        "SecondChair/\(appVersion) ( https://madewithmerritt.com/second-chair/ )"
+        "SecondChair/\(appVersion) ( https://madewithmerritt.com/?contact=1 )"
     }
 
     static func isSendable(_ track: ListenTrack) -> Bool {

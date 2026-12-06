@@ -60,6 +60,8 @@ public actor ScrobbleSubmitter {
     /// Set on disconnecting, or a new token: nothing more is sent, not even
     /// the rest of a flush under way (review, 6 December 2026).
     private var stopped = false
+    /// The request under way, so stopping can cancel it.
+    private var inFlight: Task<Set<String>, any Error>?
 
     /// Waits after failures: 1, 2, 4… minutes, up to an hour.
     static func backoff(failures: Int) -> TimeInterval {
@@ -82,9 +84,11 @@ public actor ScrobbleSubmitter {
         return added
     }
 
-    /// Sends nothing more. A request already under way finishes.
+    /// Sends nothing more, and cancels a request under way. One the service
+    /// has already received may still count there: nothing can take it back.
     public func stop() {
         stopped = true
+        inFlight?.cancel()
     }
 
     public func nowPlaying(_ track: ListenTrack) async {
@@ -127,7 +131,11 @@ public actor ScrobbleSubmitter {
             status = .sending
             let outcome: ScrobbleError?
             do {
-                _ = try await provider.submit(batch)
+                let provider = provider
+                let request = Task { try await provider.submit(batch) }
+                inFlight = request
+                defer { inFlight = nil }
+                _ = try await request.value
                 outcome = nil
             } catch let error as ScrobbleError {
                 outcome = error
