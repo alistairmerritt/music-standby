@@ -25,14 +25,15 @@ struct SongMenu: View {
                 // Library sits under it too, so it can't be read as adding
                 // the playlist or album.
                 Section(actions.trackTitle ?? "Apple Music") {
-                    // These open Apple Music here, so they say so, with
-                    // iOS's open-another-app symbol: nothing about them
-                    // works the Mac (6 December 2026, evening).
+                    // These open Apple Music here, so their names say so:
+                    // nothing about them works the Mac. The symbols are
+                    // Apple Music's own for an album and an artist
+                    // (6 December 2026, night).
                     if let url = actions.songURL {
-                        Button("View Album in Apple Music", systemImage: "arrow.up.forward.app") { openURL(url) }
+                        Button("View Album in Apple Music", systemImage: "square.stack") { openURL(url) }
                     }
                     if let url = actions.artistURL {
-                        Button("View Artist in Apple Music", systemImage: "arrow.up.forward.app") { openURL(url) }
+                        Button("View Artist in Apple Music", systemImage: "music.microphone") { openURL(url) }
                     }
                     libraryItem
                 }
