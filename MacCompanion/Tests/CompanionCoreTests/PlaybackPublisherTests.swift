@@ -5,8 +5,8 @@ import StandByProtocol
 
 /// Playback state transitions, as the relay will see them.
 @Suite struct PlaybackPublisherTests {
-    private let edge = MusicTrack(title: "Losing My Edge", artist: "LCD Soundsystem", album: "LCD Soundsystem", duration: 473.114, persistentID: "542CEB17C137B39E", artworkCount: 1)
-    private let next = MusicTrack(title: "Idontknow", artist: "Jamie xx", album: "Idontknow", duration: 240.5, persistentID: "542CEB17C137B3A5")
+    private let edge = MusicTrack(title: "Glasshouse Avenue", artist: "The Marram Grass", album: "The Marram Grass", duration: 473.114, persistentID: "542CEB17C137B39E", artworkCount: 1)
+    private let next = MusicTrack(title: "Notquiteyet", artist: "Ivo Marsh", album: "Notquiteyet", duration: 240.5, persistentID: "542CEB17C137B3A5")
 
     private func snap(_ state: PlaybackState, _ position: Double = 0, at t: Double = 1000, track: MusicTrack?? = .none) -> MusicSnapshot {
         let resolved: MusicTrack? = switch track {

@@ -73,8 +73,8 @@ import Testing
     static func trackProperties(without missing: Set<String> = []) -> NSAppleEventDescriptor {
         let record = NSAppleEventDescriptor.record()
         let fields: [(StaticString, NSAppleEventDescriptor)] = [
-            ("pcls", type("cURT")), ("pnam", text("Losing My Edge")), ("pArt", text("LCD Soundsystem")),
-            ("pAlb", text("LCD Soundsystem")), ("pAlA", text("")), ("pDur", NSAppleEventDescriptor(double: 473.11400634765625)),
+            ("pcls", type("cURT")), ("pnam", text("Glasshouse Avenue")), ("pArt", text("The Marram Grass")),
+            ("pAlb", text("The Marram Grass")), ("pAlA", text("")), ("pDur", NSAppleEventDescriptor(double: 473.11400634765625)),
             ("pPIS", text("542CEB17C137B39E")), ("pDID", NSAppleEventDescriptor(int32: 86657)),
             ("pGen", text("Dance")), ("pTrN", NSAppleEventDescriptor(int32: 1)),
         ]
@@ -88,7 +88,7 @@ import Testing
     static func airPlayDevices() -> NSAppleEventDescriptor {
         let list = NSAppleEventDescriptor.list()
         let devices: [(String, StaticString, Bool, Bool, String?)] = [
-            ("Alistair's MacBook Pro", "kAPC", true, true, nil),
+            ("Remy's MacBook Pro", "kAPC", true, true, nil),
             ("Living Room", "kAPH", false, true, "e4:6e:91:c0:a6:d2"),
             ("Bedroom Apple TV", "kAPT", false, false, "12:89:91:41:fe:be"),
         ]
@@ -105,7 +105,7 @@ import Testing
         return list
     }
 
-    static let deviceFields = ["Alistair's MacBook Pro", "computer", "true", "true", "missing value"].joined(separator: MusicScript.outputFieldSeparator)
+    static let deviceFields = ["Remy's MacBook Pro", "computer", "true", "true", "missing value"].joined(separator: MusicScript.outputFieldSeparator)
         + MusicScript.outputSeparator
         + ["Living Room", "HomePod", "false", "true", "e4:6e:91:c0:a6:d2"].joined(separator: MusicScript.outputFieldSeparator)
         + MusicScript.outputSeparator
@@ -132,7 +132,7 @@ import Testing
         let events = Events()
         playing(events)
         let output = events.runner().run(.snapshot)
-        let expected = ["playing", "251.04", "Losing My Edge", "LCD Soundsystem", "LCD Soundsystem", "",
+        let expected = ["playing", "251.04", "Glasshouse Avenue", "The Marram Grass", "The Marram Grass", "",
                         "473.114006347656", "542CEB17C137B39E", "86657", "URL track", "1", "65", Self.deviceFields].joined(separator: sep)
         #expect(output == .value(.text(expected)))
         #expect(events.paths == ["pPlS of app", "pPos of app", "pALL of pTrk of app", "pTrk of app"] + tail)
@@ -144,7 +144,7 @@ import Testing
         #expect(parsed.track?.trackClass == "URL track")
         #expect(parsed.volume == 65)
         #expect(parsed.outputs == [
-            AudioOutput(id: "name:Alistair's MacBook Pro", name: "Alistair's MacBook Pro", kind: .computer, isSelected: true),
+            AudioOutput(id: "name:Remy's MacBook Pro", name: "Remy's MacBook Pro", kind: .computer, isSelected: true),
             AudioOutput(id: "12:89:91:41:fe:be", name: "Bedroom Apple TV", kind: .appleTV, isSelected: false, isAvailable: false),
             AudioOutput(id: "e4:6e:91:c0:a6:d2", name: "Living Room", kind: .homePod, isSelected: false),
         ])   // the Mac first, then by name, whatever Music's order (23 November 2026)
@@ -317,14 +317,14 @@ import Testing
         #expect(list?.numberOfItems == 1)
         #expect(Events.path(list?.atIndex(1)) == "cAPD[2] of app", "the HomePod is second in Music's list")
         #expect(events.sent[0].waited && !events.sent[1].waited, "the switch is sent without waiting: a HomePod can take over 5 s to connect")
-        #expect(events.runner().run(.selectOutput("name:Alistair's MacBook Pro")) == .value(.text("ok")))
+        #expect(events.runner().run(.selectOutput("name:Remy's MacBook Pro")) == .value(.text("ok")))
         #expect(Events.path(events.sent[3].data?.atIndex(1)) == "cAPD[1] of app")
     }
 
     @Test func openLocationIsOneGURLEventWithTheLink() {
         let events = Events()
         events.replies["GURL/GURL"] = .result(nil)
-        let url = "music://music.apple.com/au/station/ra.1730817069"
+        let url = "music://music.apple.com/au/station/ra.1000017069"
         #expect(events.runner().run(.openLocation(url)) == .value(.text("ok")))
         #expect(events.sent.map(\.event) == ["GURL/GURL"])
         #expect(events.sent.first?.waited == true, "an error from Music should reach the ack")

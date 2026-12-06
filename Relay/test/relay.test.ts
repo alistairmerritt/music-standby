@@ -81,14 +81,14 @@ describe("pairing", () => {
     expect(await (await poll()).json()).toEqual({ status: "pending" });
 
     const request = await mac.next("pair-request");
-    expect(request.request.phone.name).toBe("Alistair's iPhone");
+    expect(request.request.phone.name).toBe("Remy's iPhone");
     mac.send({ type: "pair-decision", claimID: claim.claimID, approved: true });
     await new Promise((r) => setTimeout(r, 50));
 
     const approved = await (await poll()).json<{ status: string; phoneToken: string }>();
     expect(approved.status).toBe("approved");
     expect(approved.phoneToken).toMatch(/^msb1\.phone\.[0-9a-f]{32}\.[A-Za-z0-9_-]{43}$/);
-    expect((await mac.next("paired")).phone.name).toBe("Alistair's iPhone");
+    expect((await mac.next("paired")).phone.name).toBe("Remy's iPhone");
     // Handed over once.
     expect((await poll()).status).toBe(410);
     expect((await call("GET", "/v1/session", { token: approved.phoneToken })).status).toBe(200);
@@ -166,7 +166,7 @@ describe("pairing", () => {
     const { code } = await (await call("POST", "/v1/pairing/code", { token: macToken })).json<{ code: string }>();
     await call("POST", "/v1/pairing/claim", { body: { code, phone: phoneDevice } });
     const mac = await MacSocket.connect(macToken);
-    expect((await mac.next("pair-request")).request.phone.name).toBe("Alistair's iPhone");
+    expect((await mac.next("pair-request")).request.phone.name).toBe("Remy's iPhone");
   });
 
   it("unpairing revokes both credentials and closes the Mac socket", async () => {
@@ -380,7 +380,7 @@ describe("commands", () => {
     const { mac, phoneToken, sessionID } = await playingSetup();
     const id = newCommandID();
     const command = {
-      id, kind: "playStation", issuedAt: new Date().toISOString(), position: 61.5, catalogID: "270246724", title: "Song Sixty",
+      id, kind: "playStation", issuedAt: new Date().toISOString(), position: 61.5, catalogID: "100000724", title: "Song Sixty",
       playlist: { name: "Road Trip", cloudID: "pl.u-Zx9yW8vU7tS6r", count: 123, index: 59, shuffled: true },
     };
     const pending = call("POST", "/v1/commands", { token: phoneToken, body: { command, sessionID }, headers: { "Idempotency-Key": id } });
@@ -405,9 +405,9 @@ describe("commands", () => {
   it("forwards Continue on Mac's station, library shuffle, repeat and new library playlist as the phone sent them (17 November 2026)", async () => {
     const { mac, phoneToken, sessionID } = await playingSetup();
     const commands = [
-      { station: { id: "ra.985484166", name: "Made-Up Radio" }, repeatMode: "all" },
+      { station: { id: "ra.100004166", name: "Made-Up Radio" }, repeatMode: "all" },
       { shuffledLibrary: true, repeatMode: "one" },
-      { playlist: { name: "Today", cloudID: "pl.f4d106fed2bd", count: 50, index: 5, addedToLibrary: true } },
+      { playlist: { name: "Today", cloudID: "pl.5e6f7a8b9c0d", count: 50, index: 5, addedToLibrary: true } },
       { positionIsPaused: true },
     ];
     for (const [n, extra] of commands.entries()) {
@@ -523,13 +523,13 @@ describe("catalogue ID and Up Next", () => {
     const { mac, phoneToken } = await playingSetup();
     const before = (await pushes(phoneToken)).length;
     const state = playback({
-      track: { id: "pid:71F8D70086B0C8D9-5242a41bbfa0", title: "Late Night Tales", artist: "Jon Hopkins", album: "Late Night Tales", duration: 4337.5, catalogID: "1102360418" },
+      track: { id: "pid:71F8D70086B0C8D9-5242a41bbfa0", title: "Slow Ferry Home", artist: "Isla Penrose", album: "Slow Ferry Home", duration: 4337.5, catalogID: "1000000418" },
       upNext: [
-        { catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", duration: 312.3 },
+        { catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312.3 },
         { title: "Uploaded demo", artist: "Me", duration: 0 },
       ],
       playlist: { name: "Road Trip", count: 123, index: 39 },
-      album: { title: "Late Night Tales", artist: "Jon Hopkins", count: 20, index: 3, shuffled: true },
+      album: { title: "Slow Ferry Home", artist: "Isla Penrose", count: 20, index: 3, shuffled: true },
       shuffledLibrary: true,
       fromAppleMusic: true,
       repeatMode: "all",
@@ -537,7 +537,7 @@ describe("catalogue ID and Up Next", () => {
     });
     mac.send({ type: "state", message: state });
     const s = await waitForRevision(phoneToken, state.revision);
-    expect(s.playback.track.catalogID).toBe("1102360418");
+    expect(s.playback.track.catalogID).toBe("1000000418");
     expect(s.playback.upNext).toEqual(state.upNext);
     expect(s.playback.playlist).toEqual(state.playlist);
     for (const key of ["album", "shuffledLibrary", "fromAppleMusic", "repeatMode", "shuffled"] as const) {
@@ -860,7 +860,7 @@ describe("connection loss", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect((await session(phoneToken)).macConnected).toBe(false);
     const again = await MacSocket.connect(macToken);
-    expect((await again.next("paired")).phone.name).toBe("Alistair's iPhone");
+    expect((await again.next("paired")).phone.name).toBe("Remy's iPhone");
     again.send({ type: "state", message: state });
     await new Promise((r) => setTimeout(r, 50));
     const s = await session(phoneToken);
@@ -1345,7 +1345,7 @@ describe("live activity (experiment)", () => {
   const startToken = "a1".repeat(32);
   const alertToken = "ef".repeat(32);
   const activityToken = "b2".repeat(32);
-  const lowSun = { id: "pid:0000000000000001", title: "Low Sun", artist: "Drift Hotel", album: "Golden Hour", duration: 214, artworkID: "c".repeat(64) };
+  const lowSun = { id: "pid:0000000000000001", title: "Low Sun", artist: "Drift Hotel", album: "Breakwater", duration: 214, artworkID: "c".repeat(64) };
   const smallHours = { id: "pid:0000000000000002", title: "Small Hours", artist: "Fen Lights", album: "Lit Windows", duration: 252 };
   const activityPushes = async (phoneToken: string) => (await pushes(phoneToken)).filter((p) => String(p.event).startsWith("activity-"));
 
@@ -1393,7 +1393,7 @@ describe("live activity (experiment)", () => {
     expect(aps["input-push-token"]).toBe(1);
     expect(aps["stale-date"]).toBe(aps.timestamp + 30 * 60);
     expect(aps["content-state"]).toMatchObject({
-      title: "Low Sun", artist: "Drift Hotel", album: "Golden Hour", artworkID: "c".repeat(64),
+      title: "Low Sun", artist: "Drift Hotel", album: "Breakwater", artworkID: "c".repeat(64),
       isPlaying: true, elapsed: 40, duration: 214, canGoNext: true,
     });
     expect(typeof aps["content-state"].capturedAt).toBe("number");
@@ -1492,7 +1492,7 @@ describe("live activity (experiment)", () => {
     expect((await call("POST", "/v1/activity/start", { token: phoneToken, body: {} })).status).toBe(204);
     const sent = await activityPushes(phoneToken);
     expect(sent.map((p) => p.event)).toEqual(["activity-start"]);
-    expect(sent[0].payload.aps["content-state"].title).toBe("Losing My Edge");
+    expect(sent[0].payload.aps["content-state"].title).toBe("Glasshouse Avenue");
     expect((await pushes(phoneToken)).filter((p) => p.event === "reminder")).toHaveLength(0);
   });
 
@@ -1508,7 +1508,7 @@ describe("live activity (experiment)", () => {
     expect(response.status).toBe(200);
     const grant = (await response.json()) as { attributes: { activityID: string; macName: string }; content: { title: string } };
     expect(grant.attributes.macName).toBe("Studio Mac");
-    expect(grant.content.title).toBe("Losing My Edge");
+    expect(grant.content.title).toBe("Glasshouse Avenue");
     expect(await activityPushes(phoneToken)).toHaveLength(0);   // nothing pushed: the phone starts it
     const { activityID } = grant.attributes;
     expect((await call("PUT", "/v1/tokens/activity", { token: phoneToken, body: { activityID, token: activityToken } })).status).toBe(204);

@@ -51,7 +51,7 @@ enum MenuRender {
     }
 
     private static func track(_ state: PlaybackState) -> MenuModel.Music {
-        .track(.init(title: "Burn the Heather", artist: "The Lounge Society", album: "Silk for the Starving",
+        .track(.init(title: "Low Sun", artist: "Drift Hotel", album: "Breakwater",
                      artwork: artwork, state: state, duration: 209, elapsed: { _ in 48 }))
     }
 

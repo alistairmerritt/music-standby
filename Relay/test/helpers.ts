@@ -23,7 +23,7 @@ export async function call(
 }
 
 export const macDevice = { id: "6F9619FF-8B86-D011-B42D-00C04FC964FF", name: "Studio Mac", kind: "mac", appVersion: "test" };
-export const phoneDevice = { id: "A3D1C2B4-0E5F-4A6B-9C7D-8E9F0A1B2C3D", name: "Alistair's iPhone", kind: "iphone" };
+export const phoneDevice = { id: "A3D1C2B4-0E5F-4A6B-9C7D-8E9F0A1B2C3D", name: "Remy's iPhone", kind: "iphone" };
 
 let address = 0;
 export async function createMac(): Promise<{ pairingID: string; macToken: string }> {
@@ -127,7 +127,7 @@ export function playback(overrides: Partial<PlaybackMessage> = {}): PlaybackMess
     isPlaying: true,
     elapsedTime: 12.5,
     capturedAt: new Date().toISOString(),
-    track: { id: "pid:542CEB17C137B39E", title: "Losing My Edge", artist: "LCD Soundsystem", album: "LCD Soundsystem", duration: 473.114 },
+    track: { id: "pid:542CEB17C137B39E", title: "Glasshouse Avenue", artist: "The Marram Grass", album: "The Marram Grass", duration: 473.114 },
     canGoNext: true,
     canGoPrevious: true,
     listeningSessionID: "0C7E4A52-3D2B-4F3E-9A61-6B1F2E8D9C10",

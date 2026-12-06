@@ -86,17 +86,17 @@ import Testing
 
     @Test func continuesOnThePhoneFromTheRelaysStateAndPausesTheMac() async throws {
         var song = track()
-        song.catalogID = "1102360418"
+        song.catalogID = "1000000418"
         var playing = message(state: .playing, track: song)
         playing.elapsedTime = 30
-        playing.upNext = [QueuedTrack(catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", duration: 312)]
+        playing.upNext = [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312)]
         let relay = FakeRelay(state(playback: playing))
         let twelveSecondsLater = playing.capturedAt.addingTimeInterval(12)
         let remote = MacRemote(client: relay, now: { twelveSecondsLater })
         try await remote.read()
         let phone = FakePhoneMusic()
         #expect(await remote.handover().continueOnPhone(with: phone) == .continued)
-        #expect(phone.asked.first?.ids == ["1102360418", "1102359994"])
+        #expect(phone.asked.first?.ids == ["1000000418", "1000000994"])
         #expect(phone.asked.first?.position == 42, "the Mac's position, run on to now")
         #expect(await relay.sent.map(\.command.kind) == [.pause])
         #expect(await relay.sent.first?.sessionID == "s1")
@@ -105,12 +105,12 @@ import Testing
 
     @Test func continuesOnTheMacOnceTheRelaySaysItPlays() async throws {
         var song = track()
-        song.catalogID = "1102359994"
+        song.catalogID = "1000000994"
         let relay = FakeRelay(state(playback: message(state: .paused, track: song)))
         let remote = MacRemote(client: relay, sleep: { _ in })
         try await remote.read()
         let phone = FakePhoneMusic()
-        phone.current = PhoneNowPlaying(catalogID: "1102359994", position: 61, isPlaying: true)
+        phone.current = PhoneNowPlaying(catalogID: "1000000994", position: 61, isPlaying: true)
         // The relay's next read shows the Mac playing it.
         await relay.setNext(state(playback: message(revision: 2, state: .playing, track: song)))
         #expect(await remote.handover().sendBackToMac(with: phone) == .sentBack)
@@ -200,7 +200,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
 @Suite struct ContinueOnPhoneAgainTests {
     let memory = HandoverMemory.defaults(UserDefaults(suiteName: "handover-\(UUID().uuidString)")!)
 
-    private func mac(_ state: PlaybackState, at elapsed: TimeInterval, song catalogID: String = "1102360418", revision: UInt64 = 1) -> SessionState {
+    private func mac(_ state: PlaybackState, at elapsed: TimeInterval, song catalogID: String = "1000000418", revision: UInt64 = 1) -> SessionState {
         var song = track()
         song.catalogID = catalogID
         var playback = message(revision: revision, state: state, track: song)
@@ -225,7 +225,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
         let phone = FakePhoneMusic()
         try await continueOnce(phone)
         // The phone played on into the queue and paused when the car stopped.
-        phone.current = PhoneNowPlaying(catalogID: "1102359994", position: 95, isPlaying: false)
+        phone.current = PhoneNowPlaying(catalogID: "1000000994", position: 95, isPlaying: false)
         let relay = FakeRelay(mac(.paused, at: 42.4, revision: 2))
         let nextDay = try await remote(relay, after: 86_400)
         #expect(await nextDay.handover().continueOnPhone(with: phone) == .resumedHere)
@@ -237,7 +237,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
     @Test func aPhoneAlreadyPlayingIsLeftAlone() async throws {
         let phone = FakePhoneMusic()
         try await continueOnce(phone)
-        phone.current = PhoneNowPlaying(catalogID: "1102359994", position: 95, isPlaying: true)
+        phone.current = PhoneNowPlaying(catalogID: "1000000994", position: 95, isPlaying: true)
         let relay = FakeRelay(mac(.paused, at: 42, revision: 2))
         #expect(try await remote(relay, after: 600).handover().continueOnPhone(with: phone) == .alreadyPlayingHere)
         #expect(phone.resumes == 0 && phone.asked.count == 1)
@@ -248,12 +248,12 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
         let movedOn = [
             mac(.playing, at: 60, revision: 2),                       // playing again
             mac(.paused, at: 150, revision: 2),                       // played on, then paused
-            mac(.paused, at: 42, song: "1102359746", revision: 2),    // another song
+            mac(.paused, at: 42, song: "1000000746", revision: 2),    // another song
         ]
         for state in movedOn {
             let phone = FakePhoneMusic()
             try await continueOnce(phone)
-            phone.current = PhoneNowPlaying(catalogID: "1102359994", position: 95, isPlaying: false)
+            phone.current = PhoneNowPlaying(catalogID: "1000000994", position: 95, isPlaying: false)
             let later = try await remote(FakeRelay(state), after: 600)
             #expect(await later.handover().continueOnPhone(with: phone) == .continued)
             #expect(phone.asked.count == 2 && phone.resumes == 0)
@@ -272,7 +272,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
     @Test func continuingOnTheMacForgetsIt() async throws {
         let phone = FakePhoneMusic()
         try await continueOnce(phone)
-        phone.current = PhoneNowPlaying(catalogID: "1102360418", position: 61, isPlaying: true)
+        phone.current = PhoneNowPlaying(catalogID: "1000000418", position: 61, isPlaying: true)
         let relay = FakeRelay(mac(.paused, at: 42, revision: 2))
         await relay.setNext(mac(.playing, at: 61, revision: 3))
         #expect(try await remote(relay, after: 60).handover().sendBackToMac(with: phone) == .sentBack)
@@ -287,7 +287,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
 @Suite struct ContinueWithAStationTests {
     private func mac(upNext ids: [String?]) -> FakeRelay {
         var song = track()
-        song.catalogID = "1102360418"
+        song.catalogID = "1000000418"
         var playback = message(state: .playing, track: song)
         playback.upNext = ids.enumerated().map { QueuedTrack(catalogID: $1, title: "Next \($0)", artist: "Artist", duration: 200) }
         return FakeRelay(SessionState(sessionID: "s1", mac: PairedMac(id: "a", name: "Studio Mac"), macConnected: true, playback: playback, attributes: nil))
@@ -300,11 +300,11 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
     }
 
     @Test func aMacOnAStationIsFollowedByAStationFromTheSong() async throws {
-        let relay = mac(upNext: ["1102359994"])   // what a station lists
+        let relay = mac(upNext: ["1000000994"])   // what a station lists
         let phone = FakePhoneMusic()
         #expect(try await continueHere(relay, phone) == .continued)
-        #expect(phone.asked.first?.ids == ["1102360418", "1102359994"])
-        #expect(phone.stationSeeds == ["1102360418"], "the station is made from the song that was playing")
+        #expect(phone.asked.first?.ids == ["1000000418", "1000000994"])
+        #expect(phone.stationSeeds == ["1000000418"], "the station is made from the song that was playing")
         #expect(await relay.sent.map(\.command.kind) == [.pause], "the Mac pauses as before")
     }
 
@@ -312,7 +312,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
     /// November 2026): the relay's last state plays here, nothing is sent.
     @Test func aSleepingMacsLastSongPlaysHereWithoutAskingIt() async throws {
         var song = track()
-        song.catalogID = "1102360418"
+        song.catalogID = "1000000418"
         let playback = message(state: .paused, track: song)
         let relay = FakeRelay(SessionState(sessionID: "s1", mac: PairedMac(id: "a", name: "Studio Mac"), macConnected: false,
                                            macAway: .asleep, playback: playback, attributes: nil))
@@ -320,7 +320,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
         let remote = MacRemote(client: relay, sleep: { _ in })
         try await remote.read()
         #expect(await remote.handover().continueOnPhone(with: phone, within: 15) == .continuedWithoutMac(.asleep))
-        #expect(phone.asked.first?.ids.first == "1102360418")
+        #expect(phone.asked.first?.ids.first == "1000000418")
         #expect(await relay.sent.isEmpty)
     }
 
@@ -329,11 +329,11 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
     /// isn't asked without the Mac, so the phone finds the rest itself.
     @Test func aSleepingMacsNextSongsAreFoundHereToo() async throws {
         var song = track()
-        song.catalogID = "1102360418"
+        song.catalogID = "1000000418"
         var playback = message(state: .paused, track: song)
         playback.fromAppleMusic = true
         playback.upNext = [QueuedTrack(catalogID: nil, title: "Outside One", artist: "Band", duration: 200),
-                           QueuedTrack(catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", duration: 312)]
+                           QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312)]
         let relay = FakeRelay(SessionState(sessionID: "s1", mac: PairedMac(id: "a", name: "Studio Mac"), macConnected: false,
                                            macAway: .asleep, playback: playback, attributes: nil))
         let phone = FakePhoneMusic()
@@ -342,14 +342,14 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
         try await remote.read()
         #expect(await remote.handover().continueOnPhone(with: phone, within: 15) == .continuedWithoutMac(.asleep))
         #expect(phone.appleMusicAsked.isEmpty)
-        #expect(phone.asked.first?.ids == ["1102360418", "901", "1102359994"])
+        #expect(phone.asked.first?.ids == ["1000000418", "901", "1000000994"])
         #expect(await relay.sent.isEmpty)
     }
 
     @Test func songsWithoutACatalogueIDDontCountAsToCome() async throws {
         let phone = FakePhoneMusic()
-        _ = try await continueHere(mac(upNext: ["1102359994", nil, nil, nil]), phone)
-        #expect(phone.stationSeeds == ["1102360418"])
+        _ = try await continueHere(mac(upNext: ["1000000994", nil, nil, nil]), phone)
+        #expect(phone.stationSeeds == ["1000000418"])
     }
 
     @Test func aFullUpNextNeedsNoStation() async throws {
@@ -388,7 +388,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
     /// The Mac paused on the song it handed over, revision 1.
     private func pausedMac() -> FakeRelay {
         var song = track("t1")
-        song.catalogID = "1102360418"
+        song.catalogID = "1000000418"
         return FakeRelay(mac(message(revision: 1, state: .paused, track: song)))
     }
 

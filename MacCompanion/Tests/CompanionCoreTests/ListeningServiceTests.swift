@@ -245,10 +245,10 @@ private let valid = FakeHTTP.Answer(status: 200, body: #"{"code":200,"message":"
     }
 
     @Test func searchMatchesTitleArtistOrAlbumIgnoringCaseAndAccents() {
-        let accented = ListenTrack(trackID: "C3", title: "Café Lights", artist: "Polly Atlas", album: "Concourse", duration: 200)
+        let accented = ListenTrack(trackID: "C3", title: "Departures Café", artist: "Polly Atlas", album: "Concourse", duration: 200)
         let entries = [entry(lowSun, 0), entry(smallHours, 300), entry(accented, 600)]
         #expect(ListeningJournal.days(entries, matching: "WINDOWS", calendar: calendar).flatMap(\.rows).map(\.entry.title) == ["Small Hours"])
-        #expect(ListeningJournal.days(entries, matching: "cafe", calendar: calendar).flatMap(\.rows).map(\.entry.title) == ["Café Lights"])
+        #expect(ListeningJournal.days(entries, matching: "cafe", calendar: calendar).flatMap(\.rows).map(\.entry.title) == ["Departures Café"])
         #expect(ListeningJournal.days(entries, matching: "  ", calendar: calendar).flatMap(\.rows).count == 3)
         #expect(ListeningJournal.days(entries, matching: "breakwater hotel", calendar: calendar).isEmpty)
     }

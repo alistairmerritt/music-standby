@@ -4,7 +4,7 @@ import StandByProtocol
 @testable import CompanionCore
 
 @Suite struct ReadErrorHoldTests {
-    private let song = MusicTrack(title: "Losing My Edge", artist: "LCD Soundsystem", album: "LCD Soundsystem", duration: 473.114, persistentID: "542CEB17C137B39E")
+    private let song = MusicTrack(title: "Glasshouse Avenue", artist: "The Marram Grass", album: "The Marram Grass", duration: 473.114, persistentID: "542CEB17C137B39E")
 
     private func read(_ state: PlaybackState, at t: Double) -> MusicSnapshot {
         MusicSnapshot(state: state, capturedAt: Date(timeIntervalSince1970: t),
