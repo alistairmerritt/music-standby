@@ -3,7 +3,7 @@ import Testing
 @testable import StandByProtocol
 
 private func message(revision: UInt64 = 1, state: PlaybackState = .playing, elapsed: TimeInterval = 10,
-                     at seconds: TimeInterval = 1000, track: TrackMetadata? = Fixture.losingMyEdge,
+                     at seconds: TimeInterval = 1000, track: TrackMetadata? = Fixture.glasshouseAvenue,
                      session: UUID? = Fixture.sessionID) -> PlaybackMessage {
     PlaybackMessage(revision: revision, state: state, elapsedTime: elapsed, capturedAt: Date(timeIntervalSince1970: seconds),
                     track: track, canGoNext: track != nil, canGoPrevious: track != nil, listeningSessionID: session)
@@ -78,7 +78,7 @@ private func message(revision: UInt64 = 1, state: PlaybackState = .playing, elap
 
     @Test func legacyInitialiserDerivesState() {
         let date = Date(timeIntervalSince1970: 0)
-        let t = Fixture.losingMyEdge
+        let t = Fixture.glasshouseAvenue
         #expect(PlaybackMessage(revision: 1, isPlaying: true, elapsedTime: 0, capturedAt: date, track: t, canGoNext: true, canGoPrevious: true).state == .playing)
         #expect(PlaybackMessage(revision: 1, isPlaying: false, elapsedTime: 0, capturedAt: date, track: t, canGoNext: true, canGoPrevious: true).state == .paused)
         #expect(PlaybackMessage(revision: 1, isPlaying: false, elapsedTime: 0, capturedAt: date, track: nil, canGoNext: false, canGoPrevious: false).state == .stopped)
@@ -140,7 +140,7 @@ private func message(revision: UInt64 = 1, state: PlaybackState = .playing, elap
     @Test func stateTrackAndSessionChangesAreVisible() {
         let first = message()
         #expect(message(revision: 2, state: .paused).hasVisibleChange(from: first))
-        var other = Fixture.losingMyEdge
+        var other = Fixture.glasshouseAvenue
         other.id = "pid:542CEB17C137B3A5"
         #expect(message(revision: 2, track: other).hasVisibleChange(from: first))
         #expect(message(revision: 2, session: UUID()).hasVisibleChange(from: first))
@@ -148,7 +148,7 @@ private func message(revision: UInt64 = 1, state: PlaybackState = .playing, elap
     }
 
     @Test func volumeAndOutputsRoundTripAndAreOmittedWhenUnknown() throws {
-        let outputs = [AudioOutput(id: "name:Alistair's MacBook Pro", name: "Alistair's MacBook Pro", kind: .computer, isSelected: true),
+        let outputs = [AudioOutput(id: "name:Remy's MacBook Pro", name: "Remy's MacBook Pro", kind: .computer, isSelected: true),
                        AudioOutput(id: "e4:6e:91:c0:a6:d2", name: "Living Room", kind: .homePod, isSelected: false)]
         var m = message()
         m.volume = 0.65
@@ -166,13 +166,13 @@ private func message(revision: UInt64 = 1, state: PlaybackState = .playing, elap
     }
 
     @Test func catalogueIDAndUpNextRoundTripAndAreOmittedWhenUnknown() throws {
-        var track = Fixture.losingMyEdge
-        track.catalogID = "1102360418"
+        var track = Fixture.glasshouseAvenue
+        track.catalogID = "1000000418"
         var m = message(track: track)
-        m.upNext = [QueuedTrack(catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", duration: 312.3),
+        m.upNext = [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312.3),
                     QueuedTrack(catalogID: nil, title: "Uploaded demo", artist: "Me", duration: 0)]
         let decoded = try StandByWire.makeDecoder().decode(PlaybackMessage.self, from: StandByWire.makeEncoder().encode(m))
-        #expect(decoded.track?.catalogID == "1102360418")
+        #expect(decoded.track?.catalogID == "1000000418")
         #expect(decoded.upNext == m.upNext)
         let plain = try #require(try JSONSerialization.jsonObject(with: StandByWire.makeEncoder().encode(message())) as? [String: Any])
         let plainTrack = try #require(plain["track"] as? [String: Any])
@@ -190,7 +190,7 @@ private func message(revision: UInt64 = 1, state: PlaybackState = .playing, elap
         reordered.upNext = [QueuedTrack(catalogID: "2", title: "C", artist: "D", duration: 2)] + (first.upNext ?? [])
         #expect(!reordered.hasVisibleChange(from: first), "a queue edit alone would cost the phone a push")
         var identified = message(revision: 2)
-        identified.track?.catalogID = "1102360418"
+        identified.track?.catalogID = "1000000418"
         #expect(identified.hasVisibleChange(from: first))
     }
 
@@ -228,18 +228,18 @@ private func message(revision: UInt64 = 1, state: PlaybackState = .playing, elap
 
     /// Music reuses one persistent ID across an autoplay queue.
     @Test func songsSharingAPersistentIDStayApart() {
-        let a = TrackID.make(persistentID: "3C97D19625454E5C", title: "Elsewhere", artist: "Hazlett", album: "The Happiest Times I Ever Ruined", duration: 201)
-        let b = TrackID.make(persistentID: "3C97D19625454E5C", title: "Come Back To You", artist: "Vera", album: "Vera", duration: 188)
+        let a = TrackID.make(persistentID: "3C97D19625454E5C", title: "Far Pier", artist: "Tobin Ashe", album: "The Kindest Rooms I Ever Left", duration: 201)
+        let b = TrackID.make(persistentID: "3C97D19625454E5C", title: "Wait at the Gate", artist: "Wenna", album: "Wenna", duration: 188)
         #expect(a != b)
     }
 
     @Test func trackIDFallsBackToAStableHash() {
-        let a = TrackID.make(persistentID: nil, title: "Losing My Edge", artist: "LCD Soundsystem", album: "LCD Soundsystem", duration: 473.114)
-        let b = TrackID.make(persistentID: "  ", title: "Losing My Edge", artist: "LCD Soundsystem", album: "LCD Soundsystem", duration: 473.0)
+        let a = TrackID.make(persistentID: nil, title: "Glasshouse Avenue", artist: "The Marram Grass", album: "The Marram Grass", duration: 473.114)
+        let b = TrackID.make(persistentID: "  ", title: "Glasshouse Avenue", artist: "The Marram Grass", album: "The Marram Grass", duration: 473.0)
         #expect(a == b)
         #expect(a.hasPrefix("key:"))
         #expect(a.count == 4 + 32)
-        #expect(a != TrackID.make(persistentID: nil, title: "Losing My Edge", artist: "LCD Soundsystem", album: "LCD Soundsystem", duration: 480))
+        #expect(a != TrackID.make(persistentID: nil, title: "Glasshouse Avenue", artist: "The Marram Grass", album: "The Marram Grass", duration: 480))
     }
 
     @Test func fallbackKeyMatchesThePrototype() {

@@ -141,6 +141,9 @@ public final class Companion {
     }
 
     @ObservationIgnored private let artworkLookup: (any CatalogArtworkLookup)?
+    /// Listening history and ListenBrainz (6 December 2026). Nil unless one
+    /// is turned on: then nothing about listening runs at all.
+    @ObservationIgnored public weak var listening: (any ListeningObserver)?
     @ObservationIgnored private var catalogArtwork: [String: CatalogEntry] = [:]
     /// Music's remote protocol, once the companion is paired with Music: the
     /// catalogue ID and Up Next. Nil leaves both out of the state.
@@ -431,12 +434,12 @@ public final class Companion {
         case .pairRequest(let request):
             pairRequests.removeAll { $0.claimID == request.claimID }
             pairRequests.append(request)
-            record("\(request.phone.name) asks to pair")
+            record("\(request.phone.name) asks to pair", logged: "a phone asks to pair")
             if autoApprovePairing { decidePairing(request.claimID, approved: true) }
         case .paired(let phone):
             pairedPhone = phone
             pairRequests.removeAll()
-            record("paired with \(phone.name)")
+            record("paired with \(phone.name)", logged: "paired with a phone")
         case .revoked(let reason):
             pairedPhone = nil
             pairRequests.removeAll()
@@ -520,6 +523,8 @@ public final class Companion {
             case .selectOutput:
                 outcome = await controller.selectOutput(command.outputID ?? "")
             case .playStation:
+                // Continue on Mac: Music starts from the top, then seeks.
+                listening?.handoverBegins(at: now())
                 let started = await playPlaylistOrStation(command)
                 outcome = started.outcome
                 start = started
@@ -630,7 +635,8 @@ public final class Companion {
         }
         holdingErrors = false
         if self.snapshot?.state != snapshot.state || self.snapshot?.track != snapshot.track {
-            record("music \(snapshot.state.rawValue)\(snapshot.track.map { ": \($0.title) — \($0.artist)" } ?? "") [\(trigger.rawValue)]")
+            record("music \(snapshot.state.rawValue)\(snapshot.track.map { ": \($0.title) — \($0.artist)" } ?? "") [\(trigger.rawValue)]",
+                   logged: "music \(snapshot.state.rawValue)\(snapshot.track == nil ? "" : ": <song>") [\(trigger.rawValue)]")
         }
         let wasPlaying = self.snapshot?.state == .playing
         self.snapshot = snapshot
@@ -644,7 +650,20 @@ public final class Companion {
         }
         let artworkID = await artworkID(for: snapshot)
         let queue = await remoteQueue(for: snapshot)
-        guard let message = publisher.ingest(snapshot, artworkID: artworkID, queue: queue, musicConnection: await musicConnection()) else { return }
+        if let listening {
+            let trackID = snapshot.track?.trackID
+            let catalogID = queue?.catalogID ?? (message?.track?.id == trackID ? message?.track?.catalogID : nil)
+            listening.observe(snapshot, catalogID: catalogID, artwork: artworkID != nil && artwork?.artworkID == artworkID ? artwork : nil)
+        }
+        guard let message = publisher.ingest(snapshot, artworkID: artworkID, queue: queue, musicConnection: await musicConnection()) else {
+            // A queue read slower than `remoteWait` (5 December 2026): its Up
+            // Next goes out at the same revision, as an edit's does.
+            if let queue, let trackID = snapshot.track?.trackID, let late = publisher.refreshingUpNext(from: queue, trackID: trackID) {
+                self.message = late
+                await send(.state(late))
+            }
+            return
+        }
         store.lastRevision = message.revision
         store.saveListeningSession(message.listeningSessionID, now: now())
         self.message = message
@@ -682,9 +701,11 @@ public final class Companion {
         return nil
     }
 
-    /// The same song's queue again, in the background: kept, and the phone
-    /// told, only when shuffle, repeat or the source changed. Up Next alone
-    /// changing (a reorder) isn't worth a push.
+    /// The same song's queue again, in the background. A change of shuffle,
+    /// repeat or the source is a new state, pushed to the phone. Up Next
+    /// alone changing (an edit, a reorder, Autoplay adding songs) isn't worth
+    /// a push: since 5 December 2026 it goes to the relay at the same
+    /// revision, which stores it without pushing (`resendUpNext`).
     private func rereadRemote(key: String, track: MusicTrack, remote: any MusicRemoteReading) {
         guard let current = remoteRead?.task else { return }
         rereading = true
@@ -694,11 +715,26 @@ public final class Companion {
             let fresh = await remote.queue(current: track)
             guard let self else { return }
             self.rereading = false
-            guard self.remoteRead?.key == key, let fresh, let before, fresh.context != before.context else { return }
-            self.remoteRead = (key, Task { fresh })
-            Self.queueLog.log("read again: from \(fresh.sourceSummary, privacy: .public); repeat \(fresh.repeatMode?.rawValue ?? "-", privacy: .public)")
-            self.refresh()
+            guard self.remoteRead?.key == key, let fresh, let before else { return }
+            if fresh.context != before.context {
+                self.remoteRead = (key, Task { fresh })
+                Self.queueLog.log("read again: from \(fresh.sourceSummary, privacy: .public); repeat \(fresh.repeatMode?.rawValue ?? "-", privacy: .public)")
+                self.refresh()
+            } else if fresh.upNext != before.upNext {
+                self.remoteRead = (key, Task { fresh })
+                Self.queueLog.log("read again: Up Next changed, \(fresh.upNext.count, privacy: .public) songs")
+                let trackID = track.trackID
+                self.enqueue { [weak self] in await self?.resendUpNext(fresh, trackID: trackID) }
+            }
         }
+    }
+
+    /// The last state again with a fresher Up Next, at its own revision: the
+    /// relay keeps it without a push (see `PlaybackPublisher.refreshingUpNext`).
+    private func resendUpNext(_ queue: RemoteQueue, trackID: String) async {
+        guard let message = publisher.refreshingUpNext(from: queue, trackID: trackID) else { return }
+        self.message = message
+        await send(.state(message))
     }
 
     /// What Continue on Mac started, for the steps once Music plays it.
@@ -1156,19 +1192,21 @@ public final class Companion {
         switch outcome {
         case .failure(let error):
             catalogArtwork[key] = .missing(retryAt: now().addingTimeInterval(Self.catalogRetryAfterFailure))
-            record("catalogue artwork lookup failed for \(title): \(error)")
+            record("catalogue artwork lookup failed for \(title): \(error)", logged: "catalogue artwork lookup failed: \(Self.brief(error))")
         case .success(nil):
             catalogArtwork[key] = .missing(retryAt: now().addingTimeInterval(Self.catalogRetryAfterNoMatch))
-            record("no catalogue artwork matches \(title)")
+            record("no catalogue artwork matches \(title)", logged: "no catalogue artwork matches <song>")
         case .success(.some(let bytes)):
             guard let processed else {
                 catalogArtwork[key] = .missing(retryAt: now().addingTimeInterval(Self.catalogRetryAfterNoMatch))
-                record("catalogue artwork for \(title) could not be decoded (\(bytes.count) bytes)")
+                record("catalogue artwork for \(title) could not be decoded (\(bytes.count) bytes)",
+                       logged: "catalogue artwork for <song> could not be decoded (\(bytes.count) bytes)")
                 return
             }
             catalogArtwork[key] = .found(processed)
             artworkByID[processed.artworkID] = processed
-            record("catalogue artwork \(processed.artworkID.prefix(12))… for \(title): \(bytes.count) bytes → \(processed.descriptor.byteCount) byte JPEG")
+            record("catalogue artwork \(processed.artworkID.prefix(12))… for \(title): \(bytes.count) bytes → \(processed.descriptor.byteCount) byte JPEG",
+                   logged: "catalogue artwork \(processed.artworkID.prefix(12))… for <song>: \(bytes.count) bytes → \(processed.descriptor.byteCount) byte JPEG")
             if snapshot?.track?.trackID == key { monitor.requestRead(.poll) }
         }
     }
@@ -1183,7 +1221,7 @@ public final class Companion {
             uploadedArtwork.insert(id)
             await send(.artwork(art.descriptor))
         } catch {
-            record("artwork upload failed: \(error)")
+            record("artwork upload failed: \(error)", logged: "artwork upload failed: \(Self.brief(error))")
         }
     }
 
@@ -1210,7 +1248,8 @@ public final class Companion {
             uploadedArtwork.insert(id)
             await send(.artwork(descriptor))
         case .some(let error?):
-            record("artwork upload failed: \(error)")
+            // Its text can carry the relay's address: left out of the system log.
+            record("artwork upload failed: \(error)", logged: "artwork upload failed")
         case nil:
             record("artwork upload still going after \(Self.uploadAheadLimit); sending the state anyway")
         }
@@ -1240,7 +1279,7 @@ public final class Companion {
         do {
             try await transport.send(frame)
         } catch {
-            record("not sent (\(error)): \(frame.summary)")
+            record("not sent (\(error)): \(frame.summary)", logged: "not sent (\(Self.brief(error))): \(frame.summary.prefix { $0 != " " })")
         }
     }
 
@@ -1253,7 +1292,8 @@ public final class Companion {
             record("relay refused this Mac's credential (\(code)); registering again")
             onCredentialsRejected?()
         }
-        record("connection \(status.phase.rawValue)\(status.peerName.map { " to \($0)" } ?? "")")
+        record("connection \(status.phase.rawValue)\(status.peerName.map { " to \($0)" } ?? "")",
+               logged: "connection \(status.phase.rawValue)")
     }
 
     // MARK: Serial chain
@@ -1292,10 +1332,29 @@ public final class Companion {
 
     private func recordHandBack(_ text: String) {
         Self.handBackLog.log("\(text, privacy: .public)")
-        record(text)
+        remember(text)
     }
 
-    private func record(_ text: String) {
+    /// Every event also goes to macOS's own log, for diagnosing everyday use
+    /// (6 December 2026): `log stream --predicate 'category == "events"'`.
+    /// Song titles, the phone's name and the relay's address stay out of it:
+    /// an event that names one passes `logged`, the same text without it. macOS drops these lines after
+    /// hours to days; nothing is kept by the app beyond the last 100 in memory.
+    private static let eventLog = Logger(subsystem: "com.alistairmerritt.MusicStandBy.Mac", category: "events")
+
+    private func record(_ text: String, logged: String? = nil) {
+        Self.eventLog.log("\(logged ?? text, privacy: .public)")
+        remember(text)
+    }
+
+    /// An error's domain and code: its full text can carry a URL, with a
+    /// search term or the relay's address in it.
+    private static func brief(_ error: any Error) -> String {
+        let error = error as NSError
+        return "\(error.domain) \(error.code)"
+    }
+
+    private func remember(_ text: String) {
         eventCount += 1
         let event = CompanionEvent(id: eventCount, date: now(), text: text)
         events.append(event)

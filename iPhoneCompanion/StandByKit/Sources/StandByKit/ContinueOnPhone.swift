@@ -28,7 +28,8 @@ public protocol PhoneMusicPlaying: AnyObject {
     /// and the song's place in it, for Continue on Mac: a playlist Apple
     /// Music lists as recently played, or else `remembered` (the one
     /// Continue on iPhone last started here), that has the song, at the
-    /// place Music's queue says unless shuffling; or else, unshuffled, the
+    /// place Music's queue says unless shuffling (the queue counts songs
+    /// Apple Music no longer has; `PlaylistQueue`); or else, unshuffled, the
     /// library playlist with the song at that place, as recently played
     /// lags a playlist started here by about a minute. Nil when it can't be
     /// told.

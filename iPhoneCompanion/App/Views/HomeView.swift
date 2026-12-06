@@ -17,6 +17,10 @@ struct HomeView: View {
     @Environment(\.openURL) private var openURL
     @State private var showsSettings = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
+    /// The song menu's Apple Music side, and Up Next (5 December 2026).
+    @State private var songActions = SongActions()
+    @State private var showsUpNext = false
 
     var body: some View {
         ScrollView {
@@ -27,7 +31,9 @@ struct HomeView: View {
                     Task { await model.reconnect() }
                 }
 
-                NowPlayingPanel(attributes: attributes, mode: nowPlayingMode)
+                NowPlayingPanel(attributes: attributes, mode: nowPlayingMode, songActions: songActions,
+                                // The Mac's queue isn't what plays while the iPhone has its song.
+                                showUpNext: nowPlayingMode == .onIPhone ? nil : { showsUpNext = true })
 
                 VStack(spacing: 14) {
                     if isDemoLayout {
@@ -65,7 +71,7 @@ struct HomeView: View {
                 .animation(.easeInOut(duration: 0.8), value: backgroundMuted)
                 .modifier(HandoffBackgroundRipple())
         }
-        .environment(\.colorScheme, showsArtworkBackground && model.artwork != nil && HomeBackground.style != .none ? .dark : colorScheme)
+        .environment(\.colorScheme, homeScheme)
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationTitle("Second Chair")
         .toolbar {
@@ -74,8 +80,58 @@ struct HomeView: View {
             }
         }
         .navigationDestination(isPresented: $showsSettings) { SettingsView() }
+        // In Home's scheme, as its other sheets are: not a white sheet over
+        // the dark player.
+        .sheet(isPresented: $showsUpNext) {
+            // The sheet's own presentation, bars included; nil follows the system.
+            UpNextSheet().preferredColorScheme(homeScheme == .dark ? .dark : nil)
+        }
+        .overlay(alignment: .bottom) {
+            if let confirmation = songActions.confirmation {
+                ConfirmationCapsule(text: confirmation)
+                    .padding(.bottom, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.35), value: songActions.confirmation)
+        .sensoryFeedback(.success, trigger: songActions.confirmation) { _, new in new != nil }
+        // Said aloud too: VoiceOver doesn't read the capsule on its own.
+        .onChange(of: songActions.confirmation) { _, new in
+            if let new { AccessibilityNotification.Announcement(new).post() }
+        }
+        .alert(LibraryChoiceSheet.failedTitle, isPresented: addFailed) {
+            Button("OK") { songActions.dismissFailure() }
+        } message: {
+            Text(addFailureText)
+        }
+        // Once per song, and again on coming back, so an add made in Apple
+        // Music shows. Not for the demo's invented songs, and not while
+        // songs are skipped past: only once one has played a moment.
+        .task(id: SongKey(model.macTrack, model.macUpNext?.source)) {
+            #if DEBUG
+            if model.isDemo, ProcessInfo.processInfo.arguments.contains("-screenshotSongMenu"), let track = model.macTrack {
+                songActions.showDemo(trackID: track.id, title: track.title)
+            }
+            #endif
+            guard !model.isDemo else { return }
+            // The last song's items go at once; the lookup waits.
+            songActions.songChanged(to: model.macTrack)
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            await songActions.follow(model.macTrack, source: model.macUpNext?.source)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, !model.isDemo else { return }
+            Task { await songActions.follow(model.macTrack, source: model.macUpNext?.source) }
+        }
         #if DEBUG
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-screenshotSettings") { showsSettings = true } }
+        .task {
+            // -screenshotUpNext: the Up Next sheet, once the demo Mac has sent its queue.
+            guard ProcessInfo.processInfo.arguments.contains("-screenshotUpNext") else { return }
+            try? await Task.sleep(for: .seconds(2))
+            showsUpNext = true
+        }
         #endif
         .task {
             // Apple Music here has no change notice worth the wiring; once a
@@ -103,9 +159,48 @@ struct HomeView: View {
 
     // MARK: State
 
+    /// What the song menu's lookup depends on.
+    private struct SongKey: Equatable {
+        var trackID: String?
+        var catalogID: String?
+        var source: MacUpNext.Source?
+        init(_ track: TrackMetadata?, _ source: MacUpNext.Source?) {
+            trackID = track?.id
+            catalogID = track?.catalogID
+            self.source = source
+        }
+    }
+
+    private var addFailed: Binding<Bool> {
+        Binding(get: { songActions.failure != nil },
+                set: { if !$0 { songActions.dismissFailure() } })
+    }
+
+    /// Why an add failed, in a person's words. The usual cause, seen on 28
+    /// November 2026, is Sync Library being off on this iPhone.
+    private var addFailureText: String {
+        guard let reason = songActions.failure else { return "" }
+        // Named when another song plays now, so it isn't read as about that one.
+        if let song = songActions.failedSong { return "\u{201C}\(song)\u{201D} wasn’t added. " + addFailureAdvice(reason) }
+        return addFailureAdvice(reason)
+    }
+
+    private func addFailureAdvice(_ reason: String) -> String {
+        if reason.localizedCaseInsensitiveContains("capabilit") || reason.localizedCaseInsensitiveContains("not enabled") {
+            return "Turn on Sync Library in Settings › Apps › Music, then try again."
+        }
+        return "Check your connection and try again."
+    }
+
     /// Same song, same playing or paused: only the position differs.
     private static func sameMusic(_ a: PhoneNowPlaying?, _ b: PhoneNowPlaying?) -> Bool {
         a?.isPlaying == b?.isPlaying && a?.catalogID == b?.catalogID && a?.title == b?.title
+    }
+
+    /// Dark over the song's artwork, as Apple Music's player is; otherwise
+    /// the system's. The Up Next sheet takes it too.
+    private var homeScheme: ColorScheme {
+        showsArtworkBackground && model.artwork != nil && HomeBackground.style != .none ? .dark : colorScheme
     }
 
     /// The artwork goes behind Home whenever there's a song, greyed (below)

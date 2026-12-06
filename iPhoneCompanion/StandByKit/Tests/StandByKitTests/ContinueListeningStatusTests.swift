@@ -59,7 +59,7 @@ import Testing
         defer { task.cancel() }
         await h.connected()
         var song = track()
-        song.catalogID = "1102360418"
+        song.catalogID = "1000000418"
         await h.transport.emit(.playback(message(revision: 3, state: .playing, track: song)))
         await eventually("offered") { h.model.canContinueOnPhone }
         #expect(h.model.attributes == nil, "still nothing in Now Playing without a session")

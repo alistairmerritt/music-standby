@@ -179,7 +179,21 @@ public actor MockTransport: PlaybackTransport {
             canGoPrevious: true,
             volume: volume,
             outputs: outputs,
+            upNext: upNext,
             musicConnection: musicConnection
         )))
+    }
+
+    /// The songs after this one, in order, for the Up Next sheet: invented,
+    /// like the rest of the demo, and without catalogue IDs (5 December 2026).
+    private var upNext: [QueuedTrack] {
+        var following: [QueuedTrack] = []
+        var next = library.index(after: index)
+        while next != index {
+            let song = library.tracks[next]
+            following.append(QueuedTrack(catalogID: nil, title: song.title, artist: song.artist, album: song.album, duration: song.duration))
+            next = library.index(after: next)
+        }
+        return following
     }
 }

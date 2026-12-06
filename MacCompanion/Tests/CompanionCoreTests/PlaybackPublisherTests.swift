@@ -5,8 +5,8 @@ import StandByProtocol
 
 /// Playback state transitions, as the relay will see them.
 @Suite struct PlaybackPublisherTests {
-    private let edge = MusicTrack(title: "Losing My Edge", artist: "LCD Soundsystem", album: "LCD Soundsystem", duration: 473.114, persistentID: "542CEB17C137B39E", artworkCount: 1)
-    private let next = MusicTrack(title: "Idontknow", artist: "Jamie xx", album: "Idontknow", duration: 240.5, persistentID: "542CEB17C137B3A5")
+    private let edge = MusicTrack(title: "Glasshouse Avenue", artist: "The Marram Grass", album: "The Marram Grass", duration: 473.114, persistentID: "542CEB17C137B39E", artworkCount: 1)
+    private let next = MusicTrack(title: "Notquiteyet", artist: "Ivo Marsh", album: "Notquiteyet", duration: 240.5, persistentID: "542CEB17C137B3A5")
 
     private func snap(_ state: PlaybackState, _ position: Double = 0, at t: Double = 1000, track: MusicTrack?? = .none) -> MusicSnapshot {
         let resolved: MusicTrack? = switch track {
@@ -154,6 +154,64 @@ import StandByProtocol
         var p = publisher()
         _ = p.ingest(snap(.paused), artworkID: nil)
         #expect(p.ingest(snap(.paused), artworkID: "abc") != nil)
+    }
+
+    // MARK: Up Next re-sent at the same revision (5 December 2026)
+
+    private func queue(_ titles: [String]) -> RemoteQueue {
+        RemoteQueue(catalogID: "1", upNext: titles.map { QueuedTrack(catalogID: nil, title: $0, artist: "Fen Lights", duration: 200) })
+    }
+
+    @Test func aFresherUpNextKeepsTheRevisionAndEverythingElse() throws {
+        var p = publisher()
+        let first = try must(p.ingest(snap(.playing, 10), artworkID: "abc", queue: queue(["A", "B"])))
+        let trackID = try #require(first.track?.id)
+        let again = try must(p.refreshingUpNext(from: queue(["C", "A", "B"]), trackID: trackID))
+        #expect(again.revision == first.revision)
+        #expect(again.upNext?.map(\.title) == ["C", "A", "B"])
+        var expected = first
+        expected.upNext = again.upNext
+        #expect(again == expected, "only Up Next differs")
+        #expect(p.lastSent == again)
+        #expect(p.ingest(snap(.playing, 12, at: 1002), artworkID: "abc", queue: queue(["C", "A", "B"])) == nil, "still no visible change")
+    }
+
+    @Test func anUnchangedUpNextOrAnotherSongSendsNothing() throws {
+        var p = publisher()
+        let first = try must(p.ingest(snap(.playing, 10), artworkID: nil, queue: queue(["A"])))
+        #expect(p.refreshingUpNext(from: queue(["A"]), trackID: try #require(first.track?.id)) == nil)
+        #expect(p.refreshingUpNext(from: queue(["B"]), trackID: "pid:another") == nil)
+    }
+
+    @Test func aFirstReadThatCameLateFillsInUpNextOnly() throws {
+        var p = publisher()
+        let first = try must(p.ingest(snap(.playing, 10), artworkID: nil, queue: nil))
+        #expect(first.upNext == nil)
+        // A song without a catalogue ID: the late read changes nothing visible.
+        let late = RemoteQueue(catalogID: nil, upNext: [QueuedTrack(catalogID: nil, title: "A", artist: "Fen Lights", duration: 200)],
+                               repeatMode: .all)
+        let filled = try must(p.refreshingUpNext(from: late, trackID: try #require(first.track?.id)))
+        #expect(filled.revision == first.revision)
+        #expect(filled.upNext?.map(\.title) == ["A"])
+        #expect(filled.repeatMode == first.repeatMode, "the context stays as it was sent")
+        #expect(p.refreshingUpNext(from: late, trackID: try #require(first.track?.id)) == nil, "once")
+        // The next read of Music brings the same queue with its shuffle,
+        // repeat and source. Before Up Next was re-sent that was no change,
+        // and it still isn't: no new revision, so no push.
+        #expect(p.ingest(snap(.playing, 12, at: 1002), artworkID: nil, queue: late) == nil)
+        #expect(p.ingest(snap(.playing, 14, at: 1004), artworkID: nil, queue: late) == nil)
+    }
+
+    @Test func aContextChangeAfterARealReadIsStillANewRevision() throws {
+        var p = publisher()
+        let shuffledOff = RemoteQueue(catalogID: "1", upNext: [QueuedTrack(catalogID: nil, title: "A", artist: "Fen Lights", duration: 200)],
+                                      repeatMode: .off)
+        let first = try must(p.ingest(snap(.playing, 10), artworkID: nil, queue: shuffledOff))
+        var repeating = shuffledOff
+        repeating.repeatMode = .all
+        let next = try must(p.ingest(snap(.playing, 12, at: 1002), artworkID: nil, queue: repeating))
+        #expect(next.revision > first.revision)
+        #expect(next.repeatMode == .all)
     }
 }
 

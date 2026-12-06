@@ -8,12 +8,12 @@ private let aaHere = PlaylistPlace(name: "Road Trip", cloudID: "pl.u-Zx9yW8vU7tS
 
 private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = .playing) -> PlaybackMessage {
     var song = track()
-    song.catalogID = "1102360418"
+    song.catalogID = "1000000418"
     var m = message(state: state, track: song)
-    m.upNext = [QueuedTrack(catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", duration: 312),
-                QueuedTrack(catalogID: "1102359746", title: "Sleepers Beat Theme", artist: "Ben Lukas Boysen", duration: 277),
-                QueuedTrack(catalogID: "1102359555", title: "Third", artist: "Artist", duration: 200),
-                QueuedTrack(catalogID: "1102359444", title: "Fourth", artist: "Artist", duration: 200)]
+    m.upNext = [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312),
+                QueuedTrack(catalogID: "1000000746", title: "Allotment", artist: "The Small Holdings", duration: 277),
+                QueuedTrack(catalogID: "1000000555", title: "Third", artist: "Artist", duration: 200),
+                QueuedTrack(catalogID: "1000000444", title: "Fourth", artist: "Artist", duration: 200)]
     m.playlist = place
     return m
 }
@@ -36,7 +36,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let phone = FakePhoneMusic()
         phone.playsPlaylist = aaHere
         #expect(await h.model.continueOnPhone(with: phone) == .continued)
-        #expect(phone.playlistAsked.first?.id == "1102360418")
+        #expect(phone.playlistAsked.first?.id == "1000000418")
         #expect(phone.playlistAsked.first?.place == aa)
         #expect(phone.playlistAsked.first?.position == 42)
         #expect(phone.asked.isEmpty, "the playlist, not the Mac's next songs")
@@ -94,7 +94,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let phone = FakePhoneMusic()
         #expect(await h.model.continueOnPhone(with: phone) == .continued)
         #expect(phone.playlistAsked.count == 1)
-        #expect(phone.asked.first?.ids == ["1102360418", "1102359994", "1102359746", "1102359555", "1102359444"])
+        #expect(phone.asked.first?.ids == ["1000000418", "1000000994", "1000000746", "1000000555", "1000000444"])
         #expect(HandoverMemory.defaults(h.defaults).loadPlaylist() == nil, "an old playlist isn't kept")
         #expect(HandoverMemory.defaults(h.defaults).loadQueued() == phone.asked.first?.ids, "the queued songs are kept for the way back")
     }
@@ -116,7 +116,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let phone = FakePhoneMusic()
         phone.playsPlaylist = nearTheEnd
         #expect(await h.model.continueOnPhone(with: phone) == .continued)
-        #expect(phone.stationSeeds == ["1102360418"], "one song left, then the song's station")
+        #expect(phone.stationSeeds == ["1000000418"], "one song left, then the song's station")
     }
 
     @Test func anUnusablePlaceIsIgnored() async {
@@ -177,7 +177,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let phone = FakePhoneMusic()
         phone.playsAlbum = album
         #expect(await h.model.continueOnPhone(with: phone) == .continued)
-        #expect(phone.albumPlayAsked.map(\.id) == ["1102360418"])
+        #expect(phone.albumPlayAsked.map(\.id) == ["1000000418"])
         #expect(phone.asked.isEmpty && phone.playlistAsked.isEmpty)
         #expect(phone.repeatsSet.isEmpty, "the Mac sent no repeat")
         // Not here: the Mac's next songs.
@@ -197,7 +197,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let phone = FakePhoneMusic()
         phone.playsLibrary = true
         #expect(await h.model.continueOnPhone(with: phone) == .continued)
-        #expect(phone.libraryAsked == ["1102360418"])
+        #expect(phone.libraryAsked == ["1000000418"])
         #expect(phone.asked.isEmpty)
         #expect(phone.stationSeeds.isEmpty)
     }
@@ -210,7 +210,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let (h, task) = await ready(m)
         defer { task.cancel() }
         let phone = FakePhoneMusic()
-        phone.playsFromAppleMusic = .playlist(PlaylistPlace(name: "Today", cloudID: "pl.f4d106fed2bd", count: 50, index: 5, shuffled: true))
+        phone.playsFromAppleMusic = .playlist(PlaylistPlace(name: "Today", cloudID: "pl.5e6f7a8b9c0d", count: 50, index: 5, shuffled: true))
         #expect(await h.model.continueOnPhone(with: phone) == .continued)
         #expect(phone.appleMusicAsked.count == 1)
         #expect(phone.appleMusicAsked.first?.shuffled == true)
@@ -261,7 +261,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         phone.appends = 0
         #expect(await h.model.continueOnPhone(with: phone) == .continued)
         #expect(phone.appended.count == 1)
-        #expect(phone.stationSeeds == ["1102360418"], "two songs left, then the song's station")
+        #expect(phone.stationSeeds == ["1000000418"], "two songs left, then the song's station")
         #expect(h.model.log.contains { $0.message == "Continue on iPhone: couldn't add the Mac's songs after the album" })
     }
 
@@ -278,7 +278,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let (h2, task2) = await ready(nearTheEndOfAnAppleMusicAlbum())
         defer { task2.cancel() }
         let roomy = FakePhoneMusic()
-        roomy.playsFromAppleMusic = .playlist(PlaylistPlace(name: "Today", cloudID: "pl.f4d106fed2bd", count: 50, index: 5))
+        roomy.playsFromAppleMusic = .playlist(PlaylistPlace(name: "Today", cloudID: "pl.5e6f7a8b9c0d", count: 50, index: 5))
         #expect(await h2.model.continueOnPhone(with: roomy) == .continued)
         #expect(roomy.appended.isEmpty)
     }
@@ -305,7 +305,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         var m = message(state: .playing)   // "Song" by "Artist", 200 s, no catalogue ID: outside the Mac's library
         m.fromAppleMusic = true
         m.upNext = [QueuedTrack(catalogID: nil, title: "Outside One", artist: "Band", duration: 200),
-                    QueuedTrack(catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", duration: 312),
+                    QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312),
                     QueuedTrack(catalogID: nil, title: "Outside Two", artist: "Band & Friend", duration: 180),
                     QueuedTrack(catalogID: nil, title: "Nowhere", artist: "Band", duration: 150)]
         let (h, task) = await ready(m)
@@ -316,7 +316,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
                          CatalogCandidate(id: "902", title: "Outside Two", artist: "Band & Friend", duration: 181)]
         #expect(await h.model.continueOnPhone(with: phone) == .continued)
         #expect(phone.appleMusicAsked.first?.id == "777", "recently played is tried first")
-        #expect(phone.asked.first?.ids == ["777", "901", "1102359994", "902"],
+        #expect(phone.asked.first?.ids == ["777", "901", "1000000994", "902"],
                 "in the Mac's order, with what the phone found; one it can't find is left out")
         #expect(Set(phone.searches) == ["Song Artist", "Outside One Band", "Outside Two Band & Friend", "Nowhere Band"])
     }
@@ -329,7 +329,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let (h, task) = await ready(m)
         defer { task.cancel() }
         let phone = FakePhoneMusic()
-        phone.playsFromAppleMusic = .station(StationPlace(id: "ra.985484166", name: "Made-Up Radio"))
+        phone.playsFromAppleMusic = .station(StationPlace(id: "ra.100004166", name: "Made-Up Radio"))
         #expect(await h.model.continueOnPhone(with: phone) == .continued)
         #expect(phone.appleMusicAsked.first?.allowStation == true)
         #expect(phone.stationSeeds.isEmpty, "the Mac's station follows, not the song's")
@@ -340,7 +340,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let (h3, task3) = await ready(fresh)
         defer { task3.cancel() }
         let early = FakePhoneMusic()
-        early.playsFromAppleMusic = .station(StationPlace(id: "ra.985484166", name: "Made-Up Radio"))
+        early.playsFromAppleMusic = .station(StationPlace(id: "ra.100004166", name: "Made-Up Radio"))
         _ = await h3.model.continueOnPhone(with: early)
         #expect(early.appleMusicAsked.first?.allowStation == false)
 
@@ -348,8 +348,8 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         defer { task2.cancel() }
         let lagging = FakePhoneMusic()
         #expect(await h2.model.continueOnPhone(with: lagging) == .continued)
-        #expect(lagging.asked.first?.ids == ["1102360418", "1102359994"], "the Mac's next songs")
-        #expect(lagging.stationSeeds == ["1102360418"], "then the song's station")
+        #expect(lagging.asked.first?.ids == ["1000000418", "1000000994"], "the Mac's next songs")
+        #expect(lagging.stationSeeds == ["1000000418"], "then the song's station")
     }
 }
 
@@ -387,22 +387,22 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
 
     @Test func aSongOutsideTheMacsQueueGoesWithThePhonesPlaylist() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
-        await relay.setNext(macPlays("270246724"))
+        await relay.setNext(macPlays("100000724"))
         let here = PlaylistPlace(name: "Road Trip", cloudID: "pl.u-Zx9yW8vU7tS6r", count: 123, index: 59)
-        let phone = phone("270246724", playlist: here)
+        let phone = phone("100000724", playlist: here)
         #expect(try await handBack(relay, phone, remembering: aaHere) == .sentBack)
         let sent = await relay.sent.map(\.command)
         #expect(sent.map(\.kind) == [.playStation])
         #expect(sent.first?.playlist == here)
-        #expect(sent.first?.catalogID == "270246724" && sent.first?.position == 61 && sent.first?.title == "Song Sixty")
+        #expect(sent.first?.catalogID == "100000724" && sent.first?.position == 61 && sent.first?.title == "Song Sixty")
         #expect(phone.remembered == [aaHere], "the playlist Continue on iPhone started is offered too")
         #expect(phone.pauses == 1)
     }
 
     @Test func farIntoTheMacsQueueThePlaylistBeatsSkipping() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
-        await relay.setNext(macPlays("1102359444", title: "Fourth"))
-        let phone = phone("1102359444", playlist: PlaylistPlace(name: "Road Trip", count: 123, index: 43))
+        await relay.setNext(macPlays("1000000444", title: "Fourth"))
+        let phone = phone("1000000444", playlist: PlaylistPlace(name: "Road Trip", count: 123, index: 43))
         phone.current?.title = "Fourth"
         #expect(try await handBack(relay, phone) == .sentBack)
         #expect(await relay.sent.map(\.command.kind) == [.playStation], "one command instead of four skips")
@@ -410,11 +410,11 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
 
     @Test func aFewSongsOnTheMacSkipsAsBefore() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
-        var two = macPlays("1102359746", title: "Sleepers Beat Theme")
+        var two = macPlays("1000000746", title: "Allotment")
         two.playback?.revision = 2
         await relay.setNext(two)
-        let phone = phone("1102359746", playlist: aaHere)
-        phone.current?.title = "Sleepers Beat Theme"
+        let phone = phone("1000000746", playlist: aaHere)
+        phone.current?.title = "Allotment"
         #expect(try await handBack(relay, phone) == .sentBack)
         #expect(await relay.sent.map(\.command.kind) == [.next, .next, .seek, .play], "the Mac's queue is the same playlist")
     }
@@ -424,11 +424,11 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
     @Test func theSongInAnotherQueueOnTheMacStillGoesWithThePhonesPlaylist() async throws {
         var stationOnTheMac = playingFromAA(state: .paused)
         stationOnTheMac.playlist = nil
-        stationOnTheMac.track?.catalogID = "1510748185"
+        stationOnTheMac.track?.catalogID = "1000048185"
         let relay = FakeRelay(mac(stationOnTheMac))
-        await relay.setNext(macPlays("1510748185", title: "Song Three"))   // where the phone is: no seek from here
+        await relay.setNext(macPlays("1000048185", title: "Song Three"))   // where the phone is: no seek from here
         let sunday = PlaylistPlace(name: "Sunday", count: 6, index: 2)
-        let phone = phone("1510748185", playlist: sunday)
+        let phone = phone("1000048185", playlist: sunday)
         phone.current?.title = "Song Three"
         #expect(try await handBack(relay, phone) == .sentBack)
         let sent = await relay.sent.map(\.command)
@@ -442,8 +442,8 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
 
     @Test func withoutAPlaylistTheSongGoesWithItsAlbum() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
-        await relay.setNext(macPlays("270246724"))
-        let phone = phone("270246724", playlist: nil)
+        await relay.setNext(macPlays("100000724"))
+        let phone = phone("100000724", playlist: nil)
         phone.albumHere = Self.album
         #expect(try await handBack(relay, phone) == .sentBack)
         let sent = await relay.sent.map(\.command)
@@ -455,8 +455,8 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
     @Test func theRememberedAlbumIsOfferedOnTheWayBack() async throws {
         let album = AlbumPlace(title: "Made-Up Album", artist: "Made-Up Band", count: 10, index: 2, shuffled: true)
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
-        await relay.setNext(macPlays("270246724"))
-        let back = phone("270246724", playlist: nil)
+        await relay.setNext(macPlays("100000724"))
+        let back = phone("100000724", playlist: nil)
         back.albumHere = album
         #expect(try await handBack(relay, back, rememberingAlbum: album) == .sentBack)
         #expect(back.rememberedAlbums == [album], "the remembered album is offered")
@@ -464,22 +464,22 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
 
     @Test func aPausedPhoneSaysItsPositionIsntMovingOn() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
-        await relay.setNext(macPlays("270246724"))
-        let paused = phone("270246724", playlist: nil)
+        await relay.setNext(macPlays("100000724"))
+        let paused = phone("100000724", playlist: nil)
         paused.current?.isPlaying = false
         #expect(try await handBack(relay, paused) == .sentBack)
         #expect(await relay.sent.map(\.command).first?.positionIsPaused == true)
 
         let relay2 = FakeRelay(mac(playingFromAA(state: .paused)))
-        await relay2.setNext(macPlays("270246724"))
-        #expect(try await handBack(relay2, phone("270246724", playlist: nil)) == .sentBack)
+        await relay2.setNext(macPlays("100000724"))
+        #expect(try await handBack(relay2, phone("100000724", playlist: nil)) == .sentBack)
         #expect(await relay2.sent.map(\.command).first?.positionIsPaused == nil, "a playing phone leaves it out")
     }
 
     @Test func aPlaylistMeansTheAlbumIsntLookedUp() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
-        await relay.setNext(macPlays("270246724"))
-        let phone = phone("270246724", playlist: aaHere)
+        await relay.setNext(macPlays("100000724"))
+        let phone = phone("100000724", playlist: aaHere)
         phone.albumHere = Self.album
         #expect(try await handBack(relay, phone) == .sentBack)
         let sent = await relay.sent.map(\.command)
@@ -493,11 +493,11 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         var albumOnTheMac = playingFromAA(state: .paused)
         albumOnTheMac.playlist = nil
         let relay = FakeRelay(mac(albumOnTheMac))
-        var next = macPlays("1102359994", title: "Lady Divine")
+        var next = macPlays("1000000994", title: "Ticket Hall")
         next.playback?.track?.album = "Album"
         await relay.setNext(next)
-        let phone = phone("1102359994", playlist: nil)
-        phone.current?.title = "Lady Divine"
+        let phone = phone("1000000994", playlist: nil)
+        phone.current?.title = "Ticket Hall"
         phone.albumHere = Self.album
         #expect(try await handBack(relay, phone) == .sentBack)
         #expect(await relay.sent.map(\.command.kind) == [.next, .seek, .play], "the Mac's queue is the album")
@@ -531,12 +531,12 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         return (await handover.sendBackToMac(with: phone, from: source, askLibrary: ask), handover)
     }
 
-    private static let online = PlaylistPlace(name: "Today", cloudID: "pl.f4d106fed2bd", count: 50, index: 5)
+    private static let online = PlaylistPlace(name: "Today", cloudID: "pl.5e6f7a8b9c0d", count: 50, index: 5)
 
     @Test func anAppleMusicPlaylistIsAddedToTheLibraryForTheMac() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
-        await relay.setNext(macPlays("270246724"))
-        let phone = phone("270246724", playlist: nil)
+        await relay.setNext(macPlays("100000724"))
+        let phone = phone("100000724", playlist: nil)
         phone.appleMusicHere = .playlist(Self.online)
         phone.repeatHere = .one
         #expect(try await handBack(relay, phone, addsToLibrary: true) == .sentBack)
@@ -586,14 +586,14 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
     }
 
     private func onlinePlaylistPhone() -> FakePhoneMusic {
-        let phone = phone("270246724", playlist: nil)
+        let phone = phone("100000724", playlist: nil)
         phone.appleMusicHere = .playlist(Self.online)
         return phone
     }
 
     private func pausedMacThatPlays() async -> FakeRelay {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
-        await relay.setAfterCommand(macPlays("270246724"))
+        await relay.setAfterCommand(macPlays("100000724"))
         return relay
     }
 
@@ -649,19 +649,19 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
             #expect(person.questions.isEmpty, "asked for \(outcome)")
             #expect(outcome == .sentBack || outcome == .sentAsStation)
         }
-        try await neverAsked(phone("270246724", playlist: aaHere), await pausedMacThatPlays())
-        let album = phone("270246724", playlist: nil)
+        try await neverAsked(phone("100000724", playlist: aaHere), await pausedMacThatPlays())
+        let album = phone("100000724", playlist: nil)
         album.albumHere = Self.album
         try await neverAsked(album, await pausedMacThatPlays())
-        let station = phone("270246724", playlist: nil)
-        station.appleMusicHere = .station(StationPlace(id: "ra.985484166", name: "Made-Up Radio"))
+        let station = phone("100000724", playlist: nil)
+        station.appleMusicHere = .station(StationPlace(id: "ra.100004166", name: "Made-Up Radio"))
         let stationRelay = FakeRelay(mac(playingFromAA(state: .paused)))
         await stationRelay.setNext(macPlays("555", title: "Another Song"))
         try await neverAsked(station, stationRelay)
-        let shuffled = phone("270246724", playlist: nil)
+        let shuffled = phone("100000724", playlist: nil)
         shuffled.shufflingLibrary = true
         try await neverAsked(shuffled, await pausedMacThatPlays())
-        let plain = phone("270246724", playlist: nil)
+        let plain = phone("100000724", playlist: nil)
         try await neverAsked(plain, await pausedMacThatPlays())
     }
 
@@ -673,20 +673,20 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
             .playlist(PlaylistPlace(name: "Shared", cloudID: "pl.u-Someone", count: 30, index: 4)),
         ]
         for source in sources {
-            let asked = phone("270246724", playlist: nil)
+            let asked = phone("100000724", playlist: nil)
             asked.appleMusicHere = source
             let person = Person(.cancel)
             #expect(try await library(await pausedMacThatPlays(), asked, ask: person.asker).outcome == .cancelled)
             #expect(person.questions.count == 1, "Ask Every Time asks")
             // Play Song Station Instead (the switch off): the station, nothing added.
-            let station = phone("270246724", playlist: nil)
+            let station = phone("100000724", playlist: nil)
             station.appleMusicHere = source
             let relay = await pausedMacThatPlays()
             #expect(try await library(relay, station, preference: .station).outcome == .sentBack)
             let sent = await relay.sent.map(\.command).first
             #expect(sent?.playlist == nil && sent?.album == nil && station.added.isEmpty)
             // Add to Library (the switch on): as before, the album or playlist.
-            let added = phone("270246724", playlist: nil)
+            let added = phone("100000724", playlist: nil)
             added.appleMusicHere = source
             let addRelay = await pausedMacThatPlays()
             #expect(try await library(addRelay, added, preference: .add).outcome == .sentBack)
@@ -774,21 +774,21 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
             #expect(person.questions.isEmpty && phone.added.isEmpty, "\(preference): nothing asked, nothing added")
             let sent = await relay.sent.map(\.command).first
             #expect(sent?.playlist == Self.online, "\(preference): the playlist, not marked as just added, so the Mac doesn't wait for it")
-            #expect(phone.inLibraryChecks.map(\.1) == ["270246724"], "checked for this song")
+            #expect(phone.inLibraryChecks.map(\.1) == ["100000724"], "checked for this song")
         }
     }
 
     /// The check costs ordinary hand-overs nothing: it runs only for an
     /// Apple Music playlist or album the phone would otherwise ask about.
     @Test func ordinaryHandOversNeverCheckTheLibrary() async throws {
-        let libraryPlaylist = phone("270246724", playlist: aaHere)
+        let libraryPlaylist = phone("100000724", playlist: aaHere)
         _ = try await library(await pausedMacThatPlays(), libraryPlaylist)
-        let station = phone("270246724", playlist: nil)
-        station.appleMusicHere = .station(StationPlace(id: "ra.985484166", name: "Made-Up Radio"))
+        let station = phone("100000724", playlist: nil)
+        station.appleMusicHere = .station(StationPlace(id: "ra.100004166", name: "Made-Up Radio"))
         let stationRelay = FakeRelay(mac(playingFromAA(state: .paused)))
         await stationRelay.setNext(macPlays("555", title: "Another Song"))
         _ = try await library(stationRelay, station)
-        let plain = phone("270246724", playlist: nil)
+        let plain = phone("100000724", playlist: nil)
         _ = try await library(await pausedMacThatPlays(), plain)
         #expect(libraryPlaylist.inLibraryChecks.isEmpty && station.inLibraryChecks.isEmpty && plain.inLibraryChecks.isEmpty)
     }
@@ -895,8 +895,8 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
 
     @Test func withTheSettingOffAnAppleMusicPlaylistIsTheSongsStation() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
-        await relay.setNext(macPlays("270246724"))
-        let phone = phone("270246724", playlist: nil)
+        await relay.setNext(macPlays("100000724"))
+        let phone = phone("100000724", playlist: nil)
         phone.appleMusicHere = .album(AlbumPlace(title: "Made-Up Album", count: 10, index: 2), id: "1440000000")
         #expect(try await handBack(relay, phone, addsToLibrary: false) == .sentBack)
         #expect(phone.added.isEmpty)
@@ -907,8 +907,8 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
     @Test func thePhonesStationGoesToTheMac() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
         await relay.setNext(macPlays("555", title: "Another Song"))   // the station starts on its own song
-        let phone = phone("270246724", playlist: nil)
-        let radio = StationPlace(id: "ra.985484166", name: "Made-Up Radio")
+        let phone = phone("100000724", playlist: nil)
+        let radio = StationPlace(id: "ra.100004166", name: "Made-Up Radio")
         phone.appleMusicHere = .station(radio)
         #expect(try await handBack(relay, phone, addsToLibrary: true) == .sentAsStation)
         #expect(await relay.sent.map(\.command).first?.station == radio)
@@ -918,8 +918,8 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
 
     @Test func aShuffledLibrarySongGoesAsTheLibraryShuffled() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
-        await relay.setNext(macPlays("270246724"))
-        let phone = phone("270246724", playlist: nil)
+        await relay.setNext(macPlays("100000724"))
+        let phone = phone("100000724", playlist: nil)
         phone.shufflingLibrary = true
         #expect(try await handBack(relay, phone, addsToLibrary: true) == .sentBack)
         let sent = await relay.sent.map(\.command)
@@ -934,9 +934,9 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         onTheMac.playlist = nil
         onTheMac.fromAppleMusic = true
         let relay = FakeRelay(mac(onTheMac))
-        await relay.setNext(macPlays("1102359994", title: "Lady Divine"))
-        let phone = phone("1102359994", playlist: nil)
-        phone.current?.title = "Lady Divine"
+        await relay.setNext(macPlays("1000000994", title: "Ticket Hall"))
+        let phone = phone("1000000994", playlist: nil)
+        phone.current?.title = "Ticket Hall"
         phone.appleMusicHere = .playlist(Self.online)
         #expect(try await handBack(relay, phone, addsToLibrary: true) == .sentBack)
         #expect(await relay.sent.map(\.command.kind) == [.next, .seek, .play])
@@ -951,10 +951,10 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         await relay.setNext(macPlays("555", title: "Song Five"))
         let phone = phone("555", playlist: aaHere)
         phone.current?.title = "Song Five"
-        phone.appleMusicHere = .station(StationPlace(id: "ra.985484166", name: "Made-Up Radio"))
+        phone.appleMusicHere = .station(StationPlace(id: "ra.100004166", name: "Made-Up Radio"))
         phone.shufflingLibrary = true
         let clock = MutableClock()
-        let memory = HandoverMemory(load: { nil }, save: { _ in }, loadQueued: { ["1102360418", "555"] })
+        let memory = HandoverMemory(load: { nil }, save: { _ in }, loadQueued: { ["1000000418", "555"] })
         let remote = MacRemote(client: relay, now: { clock.now }, sleep: { clock.advance($0) }, memory: memory)
         try await remote.read()
         #expect(await remote.handover().sendBackToMac(with: phone) == .sentBack)
@@ -966,15 +966,15 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
 
     @Test func withoutAPlaylistItsTheStationOrSkipsAsBefore() async throws {
         let outside = FakeRelay(mac(playingFromAA(state: .paused)))
-        await outside.setNext(macPlays("270246724"))
-        #expect(try await handBack(outside, phone("270246724", playlist: nil)) == .sentBack)
+        await outside.setNext(macPlays("100000724"))
+        #expect(try await handBack(outside, phone("100000724", playlist: nil)) == .sentBack)
         let sent = await outside.sent.map(\.command)
         #expect(sent.map(\.kind) == [.playStation])
         #expect(sent.first?.playlist == nil)
 
         let inside = FakeRelay(mac(playingFromAA(state: .paused)))
-        await inside.setNext(macPlays("1102359444", title: "Fourth"))
-        let far = phone("1102359444", playlist: nil)
+        await inside.setNext(macPlays("1000000444", title: "Fourth"))
+        let far = phone("1000000444", playlist: nil)
         far.current?.title = "Fourth"
         #expect(try await handBack(inside, far) == .sentBack)
         #expect(await inside.sent.map(\.command.kind) == [.next, .next, .next, .next, .seek, .play])

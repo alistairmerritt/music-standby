@@ -87,10 +87,10 @@ private func attributes(revision: UInt64 = 1, isPlaying: Bool = true, elapsed: T
     /// their own dates, so this must decode whatever the system's decoder.
     static let relayPushAttributes = """
     {"canGoNext":true,"canGoPrevious":true,"elapsedTime":14,"id":"bc68e82f-4add-4ef8-bd21-37d326bcbb4c",
-     "isPlaying":true,"macName":"Alistair's MacBook Pro","revision":1794351143767,
+     "isPlaying":true,"macName":"Remy's MacBook Pro","revision":1794351143767,
      "timestamp":"2026-11-11T09:53:26.250Z",
-     "track":{"album":"Six Songs - EP","artist":"Tom Misch","artworkID":"a1b2","artworkURL":"https://relay.example/v1/artwork/p/s",
-              "duration":195.2,"id":"pid:542CEB17C137B39E","title":"Insecure"}}
+     "track":{"album":"Five Rooms - EP","artist":"Ollie Strand","artworkID":"a1b2","artworkURL":"https://relay.example/v1/artwork/p/s",
+              "duration":195.2,"id":"pid:542CEB17C137B39E","title":"Unsettled"}}
     """
 
     @Test(arguments: ["default", "iso8601", "wire"])
@@ -104,7 +104,7 @@ private func attributes(revision: UInt64 = 1, isPlaying: Bool = true, elapsed: T
         let decoded = try decoder.decode(MacPlaybackAttributes.self, from: Data(Self.relayPushAttributes.utf8))
         #expect(decoded.timestamp == StandByWire.parseDate("2026-11-11T09:53:26.250Z"))
         #expect(decoded.revision == 1794351143767)
-        #expect(decoded.track?.title == "Insecure")
+        #expect(decoded.track?.title == "Unsettled")
         #expect(decoded.track?.artworkURL?.absoluteString == "https://relay.example/v1/artwork/p/s")
     }
 
@@ -139,7 +139,7 @@ private func attributes(revision: UInt64 = 1, isPlaying: Bool = true, elapsed: T
             let userInfo = (failure as NSError).userInfo
             #expect(userInfo.values.allSatisfy { $0 is String })
         }
-        let missing = Self.relayPushAttributes.replacingOccurrences(of: "\"macName\":\"Alistair's MacBook Pro\",", with: "")
+        let missing = Self.relayPushAttributes.replacingOccurrences(of: "\"macName\":\"Remy's MacBook Pro\",", with: "")
         #expect(throws: AttributesDecodingFailure.self) { try JSONDecoder().decode(MacPlaybackAttributes.self, from: Data(missing.utf8)) }
     }
 

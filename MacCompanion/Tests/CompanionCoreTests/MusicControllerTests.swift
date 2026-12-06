@@ -62,7 +62,7 @@ import StandByProtocol
         #expect(snapshot.state == .playing)
         #expect(snapshot.position == 10)
         let track = try #require(snapshot.track)
-        #expect(track.title == "Losing My Edge")
+        #expect(track.title == "Glasshouse Avenue")
         #expect(track.duration == 473.114)
         #expect(track.trackID.hasPrefix("pid:542CEB17C137B39E-"))
         #expect(track.trackClass == "URL track")
@@ -85,7 +85,7 @@ import StandByProtocol
     private let date = Date(timeIntervalSince1970: 1000)
 
     @Test func parsesAFullRecord() {
-        let raw = ["playing", "251.04", "Losing My Edge", "LCD Soundsystem", "LCD Soundsystem", "", "473.114", "542CEB17C137B39E", "86657", "URL track", "1"].joined(separator: sep)
+        let raw = ["playing", "251.04", "Glasshouse Avenue", "The Marram Grass", "The Marram Grass", "", "473.114", "542CEB17C137B39E", "86657", "URL track", "1"].joined(separator: sep)
         let s = SnapshotParser.parse(raw, capturedAt: date)
         #expect(s.state == .playing)
         #expect(s.position == 251.04)
@@ -150,9 +150,9 @@ import StandByProtocol
     }
 
     @Test func aStationLinkIsBuiltOnlyFromADigitsOnlyID() {
-        #expect(MusicController.stationURL(seededBy: "1730817069", region: "AU") == "music://music.apple.com/au/station/ra.1730817069")
-        #expect(MusicController.stationURL(seededBy: "1730817069", region: nil) == "music://music.apple.com/us/station/ra.1730817069")
-        #expect(MusicController.stationURL(seededBy: "1730817069", region: "419") == "music://music.apple.com/us/station/ra.1730817069")
+        #expect(MusicController.stationURL(seededBy: "1000017069", region: "AU") == "music://music.apple.com/au/station/ra.1000017069")
+        #expect(MusicController.stationURL(seededBy: "1000017069", region: nil) == "music://music.apple.com/us/station/ra.1000017069")
+        #expect(MusicController.stationURL(seededBy: "1000017069", region: "419") == "music://music.apple.com/us/station/ra.1000017069")
         for bad in ["", "12a4", "1/../2", "ra.123", "123456789012345678901"] {
             #expect(MusicController.stationURL(seededBy: bad, region: "AU") == nil, "\(bad)")
         }

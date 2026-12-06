@@ -20,7 +20,7 @@ import Testing
 
     private func setup(phone: PhoneNowPlaying?, clock: MutableClock? = nil)
         -> (HandBackResponder, FakeRelay, Reports, FakePhoneMusic) {
-        let relay = FakeRelay(state(song("1102359994", state: .paused)))
+        let relay = FakeRelay(state(song("1000000994", state: .paused)))
         let reports = Reports()
         let music = FakePhoneMusic()
         music.current = phone
@@ -32,8 +32,8 @@ import Testing
     }
 
     @Test func aWakeHandsBackAndReportsEachStep() async {
-        let (responder, relay, reports, phone) = setup(phone: PhoneNowPlaying(catalogID: "1102359994", position: 61, isPlaying: true))
-        await relay.setNext(state(song("1102359994", state: .playing)))
+        let (responder, relay, reports, phone) = setup(phone: PhoneNowPlaying(catalogID: "1000000994", position: 61, isPlaying: true))
+        await relay.setNext(state(song("1000000994", state: .playing)))
         let request = HandBackRequest(requestID: UUID(), expiresAt: base.addingTimeInterval(120))
         #expect(await responder.respond(to: request, via: .wake, player: phone) == .done)
         #expect(await reports.all.map(\.status) == [.working, .done])
@@ -45,7 +45,7 @@ import Testing
     /// 28 November 2026: the Mac's dialog names what the phone plays.
     @Test func aLibraryQuestionGoesToTheMacWithItsName() async {
         let (responder, relay, reports, phone) = setup(phone: PhoneNowPlaying(catalogID: "555", position: 61, isPlaying: true, title: "Song"))
-        phone.appleMusicHere = .playlist(PlaylistPlace(name: "Today", cloudID: "pl.f4d106fed2bd", count: 50, index: 5))
+        phone.appleMusicHere = .playlist(PlaylistPlace(name: "Today", cloudID: "pl.5e6f7a8b9c0d", count: 50, index: 5))
         let request = HandBackRequest(requestID: UUID(), expiresAt: base.addingTimeInterval(120), library: .ask)
         #expect(await responder.respond(to: request, via: .wake, player: phone) == .needsLibraryChoice)
         let last = await reports.all.last
@@ -57,8 +57,8 @@ import Testing
 
     @Test func aLateWakeIsIgnoredButALateTapIsNot() async {
         let clock = MutableClock(base)
-        let (responder, relay, reports, phone) = setup(phone: PhoneNowPlaying(catalogID: "1102359994", position: 61, isPlaying: true), clock: clock)
-        await relay.setNext(state(song("1102359994", state: .playing)))
+        let (responder, relay, reports, phone) = setup(phone: PhoneNowPlaying(catalogID: "1000000994", position: 61, isPlaying: true), clock: clock)
+        await relay.setNext(state(song("1000000994", state: .playing)))
         let request = HandBackRequest(requestID: UUID(), expiresAt: base.addingTimeInterval(120))
         clock.advance(600)
         #expect(await responder.respond(to: request, via: .wake, player: phone) == nil)
@@ -67,8 +67,8 @@ import Testing
     }
 
     @Test func eachRequestIsActedOnOnce() async {
-        let (responder, relay, reports, phone) = setup(phone: PhoneNowPlaying(catalogID: "1102359994", position: 61, isPlaying: true))
-        await relay.setNext(state(song("1102359994", state: .playing)))
+        let (responder, relay, reports, phone) = setup(phone: PhoneNowPlaying(catalogID: "1000000994", position: 61, isPlaying: true))
+        await relay.setNext(state(song("1000000994", state: .playing)))
         let request = HandBackRequest(requestID: UUID(), expiresAt: base.addingTimeInterval(120))
         #expect(await responder.respond(to: request, via: .wake, player: phone) == .done)
         #expect(await responder.respond(to: request, via: .tap, player: phone) == nil)

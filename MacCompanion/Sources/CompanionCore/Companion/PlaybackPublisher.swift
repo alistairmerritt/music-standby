@@ -12,6 +12,12 @@ public struct PlaybackPublisher: Sendable {
     /// sent, so one AppleScript hiccup doesn't cost the phone two pushes.
     public var errorsToHold = 1
     private var heldErrors = 0
+    /// Whether `lastSent` went out with a queue read of its own. An Up Next
+    /// filled in later (`refreshingUpNext`) doesn't count: the context
+    /// check then works exactly as it did before Up Next was re-sent, so a
+    /// late read never brings a new revision or a push (review, 5 December
+    /// 2026).
+    private var lastSentHadQueueRead = false
 
     /// `resuming` is a listening session from before a restart. The first
     /// state keeps it only if Music is still playing, paused or briefly
@@ -44,10 +50,31 @@ public struct PlaybackPublisher: Sendable {
         if candidate.fromAppleMusic == true {
             candidate.appleMusicSince = lastSent?.fromAppleMusic == true ? lastSent?.appleMusicSince ?? candidate.capturedAt : candidate.capturedAt
         }
-        guard candidate.hasVisibleChange(from: lastSent) || Self.contextChanged(candidate, from: lastSent) else { return nil }
+        guard candidate.hasVisibleChange(from: lastSent) || (lastSentHadQueueRead && Self.contextChanged(candidate, from: lastSent)) else {
+            return nil
+        }
         candidate.revision = revisions.next()
         lastSent = candidate
+        lastSentHadQueueRead = candidate.upNext != nil
         return candidate
+    }
+
+    /// The last message again with Up Next from a fresher read of the same
+    /// song, at the same revision, or nil when Up Next is unchanged or the
+    /// message is about another song (5 December 2026). Up Next alone still
+    /// isn't a visible change: an equal revision is stored by the relay
+    /// without a push, and the phone's app reads it on its next poll, for
+    /// its Up Next sheet and for Continue on iPhone. Also for a first read
+    /// slower than `Companion.remoteWait`, whose state went out without Up
+    /// Next. Only Up Next: shuffle, repeat and the source stay as they were
+    /// sent, so Continue on iPhone chooses where to play from as before.
+    public mutating func refreshingUpNext(from queue: RemoteQueue, trackID: String) -> PlaybackMessage? {
+        guard var message = lastSent, message.track?.id == trackID, message.upNext != queue.upNext else {
+            return nil
+        }
+        message.upNext = queue.upNext
+        lastSent = message
+        return message
     }
 
     /// Shuffle, repeat or the source changed on the same song (17 November

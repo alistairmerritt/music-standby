@@ -9,7 +9,7 @@ const attributes: NowPlayingAttributes = {
   isPlaying: true,
   elapsedTime: 251.5,
   timestamp: "2026-11-09T07:00:00.250Z",
-  track: { id: "pid:542CEB17C137B39E", title: "Losing My Edge", artist: "LCD Soundsystem", album: "LCD Soundsystem", duration: 473.114, artworkID: "" },
+  track: { id: "pid:542CEB17C137B39E", title: "Glasshouse Avenue", artist: "The Marram Grass", album: "The Marram Grass", duration: 473.114, artworkID: "" },
   canGoNext: true,
   canGoPrevious: true,
 };
@@ -300,7 +300,7 @@ describe("APNsPushSender", () => {
 });
 
 describe("Live Activity pushes (experiment)", () => {
-  const content = { title: "Low Sun", artist: "Drift Hotel", album: "Golden Hour", artworkID: "", isPlaying: true, elapsed: 3, capturedAt: 1_794_000_000, duration: 214, canGoNext: true };
+  const content = { title: "Low Sun", artist: "Drift Hotel", album: "Breakwater", artworkID: "", isPlaying: true, elapsed: 3, capturedAt: 1_794_000_000, duration: 214, canGoNext: true };
   const sender = new APNsPushSender({ keyP8: "", keyID: "K", teamID: "T", topic: "com.example.App.push-type.nowplaying", environment: "development" });
 
   it("uses the liveactivity push type on the app's liveactivity topic, at the push's priority", () => {

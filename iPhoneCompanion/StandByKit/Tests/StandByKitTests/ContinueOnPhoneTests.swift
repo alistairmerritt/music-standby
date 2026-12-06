@@ -123,11 +123,11 @@ final class FakePhoneMusic: PhoneMusicPlaying {
 
 private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) -> PlaybackMessage {
     var song = track()
-    song.catalogID = "1102360418"
+    song.catalogID = "1000000418"
     var m = message(revision: revision, state: state, track: song)
-    m.upNext = [QueuedTrack(catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", duration: 312),
+    m.upNext = [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312),
                 QueuedTrack(catalogID: nil, title: "Uploaded demo", artist: "Me", duration: 90),
-                QueuedTrack(catalogID: "1102359746", title: "Sleepers Beat Theme", artist: "Ben Lukas Boysen", duration: 277)]
+                QueuedTrack(catalogID: "1000000746", title: "Allotment", artist: "The Small Holdings", duration: 277)]
     return m
 }
 
@@ -148,7 +148,7 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         h.clock.advance(42)   // 42 s into the song since the Mac's last state
         let phone = FakePhoneMusic()
         #expect(await h.model.continueOnPhone(with: phone) == .continued)
-        #expect(phone.asked.first?.ids == ["1102360418", "1102359994", "1102359746"], "songs not in the catalogue here are skipped")
+        #expect(phone.asked.first?.ids == ["1000000418", "1000000994", "1000000746"], "songs not in the catalogue here are skipped")
         #expect(phone.searches == ["Uploaded demo Me"], "the one without a catalogue ID was looked up")
         #expect(phone.asked.first?.position == 42)
         #expect(await h.transport.sent.map(\.kind) == [.pause])
@@ -167,10 +167,10 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         await away(h, .asleep)
         let phone = FakePhoneMusic()
         #expect(await h.model.continueOnPhone(with: phone) == .continuedWithoutMac(.asleep))
-        #expect(phone.asked.first?.ids == ["1102360418", "1102359994", "1102359746"])
+        #expect(phone.asked.first?.ids == ["1000000418", "1000000994", "1000000746"])
         #expect(phone.asked.first?.position == 0, "paused at the start of the song in the test's state")
         #expect(await h.transport.sent.isEmpty, "nothing sent to a Mac that isn't there")
-        #expect(HandoverMemory.defaults(h.defaults).load()?.catalogID == "1102360418", "kept for the way back")
+        #expect(HandoverMemory.defaults(h.defaults).load()?.catalogID == "1000000418", "kept for the way back")
     }
 
     @Test func aMacGoneWhilePlayingLongAgoStartsTheSongFromTheTop() async {
@@ -191,7 +191,7 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         await away(h, .asleep)
         let phone = FakePhoneMusic()
         #expect(await h.model.continueOnPhone(with: phone) == .continuedWithoutMac(.asleep))
-        #expect(phone.asked.first?.ids.first == "1102360418", "straight to the song and the Mac's Up Next")
+        #expect(phone.asked.first?.ids.first == "1000000418", "straight to the song and the Mac's Up Next")
     }
 
     @Test func outOfTimeTheStationToFollowIsLeftOut() async {
@@ -245,7 +245,7 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         #expect(await plain.transport.sent.isEmpty)
     }
 
-    /// The Mac couldn't find Daniel Caesar's "Japanese Denim" in Apple's
+    /// The Mac couldn't find Callum Darke's "Linen Weather" in Apple's
     /// public search, which has only covers of it; the phone's Apple Music
     /// catalogue has it (16 November 2026).
     @Test func aSongTheMacCouldntFindIsLookedUpHere() async {
@@ -285,7 +285,7 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         let task = await h.run()
         await h.connected()
         await h.transport.emit(.playback(continuable(state: .paused)))
-        await eventually("Mac state seen") { h.model.macQueuePosition(of: "1102360418") == 0 }
+        await eventually("Mac state seen") { h.model.macQueuePosition(of: "1000000418") == 0 }
         return (h, task)
     }
 
@@ -293,15 +293,15 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         let (h, task) = await handedOver()
         defer { task.cancel() }
         let phone = FakePhoneMusic()
-        phone.current = PhoneNowPlaying(catalogID: "1102359746", position: 42, isPlaying: true)   // three songs on
-        #expect(h.model.macQueuePosition(of: "1102359746") == 3, "the uploaded demo has no ID but still holds its place")
+        phone.current = PhoneNowPlaying(catalogID: "1000000746", position: 42, isPlaying: true)   // three songs on
+        #expect(h.model.macQueuePosition(of: "1000000746") == 3, "the uploaded demo has no ID but still holds its place")
         let sending = Task { await h.model.sendBackToMac(with: phone) }
         await eventually("play sent") { await h.transport.sent.count == 5 }
         #expect(phone.pauses == 0, "nothing pauses here before the Mac plays")
         var playing = continuable(state: .playing, revision: 2)
-        playing.track?.catalogID = "1102359746"
+        playing.track?.catalogID = "1000000746"
         await h.transport.emit(.playback(playing))
-        await eventually("Mac playing seen") { h.model.macQueuePosition(of: "1102359746") == 0 }
+        await eventually("Mac playing seen") { h.model.macQueuePosition(of: "1000000746") == 0 }
         h.sleeper.releaseAll()
         #expect(await sending.value == .sentBack)
         let sent = await h.transport.sent
@@ -315,7 +315,7 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         defer { task.cancel() }
         await h.transport.leaveUnanswered([.play])   // the relay's 1.2 s passed; Music played regardless
         let phone = FakePhoneMusic()
-        phone.current = PhoneNowPlaying(catalogID: "1102360418", position: 50, isPlaying: true)
+        phone.current = PhoneNowPlaying(catalogID: "1000000418", position: 50, isPlaying: true)
         let sending = Task { await h.model.sendBackToMac(with: phone) }
         await eventually("seek and play sent") { await h.transport.sent.map(\.kind) == [.seek, .play] }
         var playing = continuable(state: .playing, revision: 2)
@@ -332,7 +332,7 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         defer { task.cancel() }
         await h.transport.refuse([.seek])
         let phone = FakePhoneMusic()
-        phone.current = PhoneNowPlaying(catalogID: "1102359994", position: 10, isPlaying: true)
+        phone.current = PhoneNowPlaying(catalogID: "1000000994", position: 10, isPlaying: true)
         #expect(await h.model.sendBackToMac(with: phone) == .macRefused)
         #expect(await h.transport.sent.map(\.kind) == [.next, .seek], "nothing after the refusal")
         #expect(phone.pauses == 0)
@@ -342,7 +342,7 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         let (h, task) = await handedOver()
         defer { task.cancel() }
         let phone = FakePhoneMusic()
-        phone.current = PhoneNowPlaying(catalogID: "1102360418", position: 50, isPlaying: true)
+        phone.current = PhoneNowPlaying(catalogID: "1000000418", position: 50, isPlaying: true)
         let sending = Task { await h.model.sendBackToMac(with: phone) }
         await eventually("play sent") { await h.transport.sent.map(\.kind) == [.seek, .play] }
         phone.current?.isPlaying = false   // AirPods moved to the Mac and paused it here
@@ -366,11 +366,11 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         let (h, task) = await handedOver()
         defer { task.cancel() }
         let phone = FakePhoneMusic()
-        phone.current = PhoneNowPlaying(catalogID: "1102359994", position: 64, isPlaying: false)   // paused here, one song on
+        phone.current = PhoneNowPlaying(catalogID: "1000000994", position: 64, isPlaying: false)   // paused here, one song on
         let sending = Task { await h.model.sendBackToMac(with: phone) }
         await eventually("next, seek and play sent") { await h.transport.sent.map(\.kind) == [.next, .seek, .play] }
         var playing = continuable(state: .playing, revision: 2)
-        playing.track?.catalogID = "1102359994"
+        playing.track?.catalogID = "1000000994"
         await h.transport.emit(.playback(playing))
         await eventually("Mac playing seen") { h.model.attributes?.isPlaying == true }
         h.sleeper.releaseAll()
@@ -383,7 +383,7 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         let (h, task) = await handedOver()
         defer { task.cancel() }
         let phone = FakePhoneMusic()
-        phone.current = PhoneNowPlaying(catalogID: "1102360418", position: 100, isPlaying: true)   // the Mac's own song
+        phone.current = PhoneNowPlaying(catalogID: "1000000418", position: 100, isPlaying: true)   // the Mac's own song
         let sending = Task { await h.model.sendBackToMac(with: phone, timeout: 5) }
         await eventually("seek and play sent") { await h.transport.sent.map(\.kind) == [.seek, .play] }
         await eventually("waiting") { h.sleeper.pending == 1 }
@@ -397,16 +397,16 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
 @Suite struct CatalogCandidateTests {
     @Test func theArtistsOwnSongOfAboutTheSameLength() {
         let songs = [
-            CatalogCandidate(id: "cover", title: "Japanese Denim", artist: "Rachel Bobbitt & Justice Der", duration: 369),
-            CatalogCandidate(id: "piano", title: "Japanese Denim (Piano Arrangement)", artist: "The Theorist", duration: 264),
-            CatalogCandidate(id: "live", title: "Japanese Denim", artist: "Daniel Caesar", duration: 300),
-            CatalogCandidate(id: "own", title: "Japanese Denim", artist: "Daniel Caesar", duration: 270.5),
+            CatalogCandidate(id: "cover", title: "Linen Weather", artist: "Ada Pruett & Milo Senn", duration: 369),
+            CatalogCandidate(id: "piano", title: "Linen Weather (Piano Arrangement)", artist: "The Arranger", duration: 264),
+            CatalogCandidate(id: "live", title: "Linen Weather", artist: "Callum Darke", duration: 300),
+            CatalogCandidate(id: "own", title: "Linen Weather", artist: "Callum Darke", duration: 270.5),
         ]
-        #expect(CatalogCandidate.best(title: "Japanese Denim", artist: "Daniel Caesar", duration: 270.6, in: songs)?.id == "own")
-        #expect(CatalogCandidate.best(title: "japanese denim", artist: "Daniel Caesar & Someone", duration: 271, in: songs)?.id == "own",
+        #expect(CatalogCandidate.best(title: "Linen Weather", artist: "Callum Darke", duration: 270.6, in: songs)?.id == "own")
+        #expect(CatalogCandidate.best(title: "linen weather", artist: "Callum Darke & Someone", duration: 271, in: songs)?.id == "own",
                 "case and a featured artist don't matter")
-        #expect(CatalogCandidate.best(title: "Japanese Denim", artist: "Daniel Caesar", duration: 100, in: songs) == nil, "too far off in length")
-        #expect(CatalogCandidate.best(title: "Japanese Denim", artist: "Nobody", duration: 270, in: songs) == nil)
+        #expect(CatalogCandidate.best(title: "Linen Weather", artist: "Callum Darke", duration: 100, in: songs) == nil, "too far off in length")
+        #expect(CatalogCandidate.best(title: "Linen Weather", artist: "Nobody", duration: 270, in: songs) == nil)
     }
 }
 

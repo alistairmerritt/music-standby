@@ -16,8 +16,8 @@ private enum Fake {
     static let databases = node("avdb", u32("mstt", 200), node("mlcl", node("mlit", u32("miid", 61), text("minm", "Library"))))
     /// Two library songs: the current one and the next.
     static let library = node("adbs", u32("mstt", 200), node("mlcl",
-        node("mlit", u32("miid", 40798), text("minm", "Song"), u64("mper", 0x71F8_D700_86B0_C8D9), u32("aeSI", 1_102_360_418)),
-        node("mlit", u32("miid", 40778), text("minm", "Lady Divine"), u64("mper", 0x1907_0902_329B_99DF), u32("aeSI", 1_102_359_994)),
+        node("mlit", u32("miid", 40798), text("minm", "Song"), u64("mper", 0x71F8_D700_86B0_C8D9), u32("aeSI", 1_000_000_418)),
+        node("mlit", u32("miid", 40778), text("minm", "Ticket Hall"), u64("mper", 0x1907_0902_329B_99DF), u32("aeSI", 1_000_000_994)),
         node("mlit", u32("miid", 1), u64("mper", 1), u32("aeSI", 0))))   // no catalogue ID: left out
     static func spec(item: UInt32) -> Data {
         DMAPNode.encode("ceQs", Data([0, 0, 0, 0x3D, 0, 0, 0xC5, 0x86, 0, 0, 0xD2, 0x81]) + withUnsafeBytes(of: item.bigEndian) { Data($0) })
@@ -25,7 +25,7 @@ private enum Fake {
     /// Section headers first, as Music sends them, then the songs.
     static let queue = node("ceQR", u32("mstt", 200), node("mlcl",
         node("ceQS", node("mlit", u32("ceQk", 0x6D61_696E), u32("ceQm", 100))),
-        node("mlit", spec(item: 40778), text("ceQn", "Lady Divine"), text("ceQr", "Alela Diane"), u32("astm", 312_308)),
+        node("mlit", spec(item: 40778), text("ceQn", "Ticket Hall"), text("ceQr", "Polly Atlas"), u32("astm", 312_308)),
         node("mlit", spec(item: 99999), text("ceQn", "Not in the library"), text("ceQr", "Nobody"), u32("astm", 1000))))
     static func playing(_ title: String, by artist: String) -> Data {
         node("cmst", u32("mstt", 200), u32("cmsr", 7), u32("caps", 4), text("cann", title), text("cana", artist), text("canl", "Album"))
@@ -112,8 +112,8 @@ private func standardMusic() -> FakeDACP {
     @Test func findsTheCatalogueIDAndUpNext() async throws {
         let music = standardMusic()
         let queue = try #require(await client(music).queue(current: song("71f8d70086b0c8d9")))
-        #expect(queue.catalogID == "1102360418", "matched case-insensitively on the persistent ID")
-        #expect(queue.upNext == [QueuedTrack(catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", duration: 312.308),
+        #expect(queue.catalogID == "1000000418", "matched case-insensitively on the persistent ID")
+        #expect(queue.upNext == [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312.308),
                                  QueuedTrack(catalogID: nil, title: "Not in the library", artist: "Nobody", duration: 1)])
         #expect(music.asked.withLock { $0 }.allSatisfy { $0.hasPrefix("/login") || $0.contains("session-id=850003812") })
     }
@@ -125,28 +125,28 @@ private func standardMusic() -> FakeDACP {
         let clock = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_000_000))
         let remote = client(music, now: { clock.withLock { $0 } })
         let current = song("71F8D70086B0C8D9")
-        #expect(try #require(await remote.queue(current: current)).upNext.first?.catalogID == "1102359994")
-        // Music renumbers: item 40778 is now another song, and Lady Divine is 40801.
+        #expect(try #require(await remote.queue(current: current)).upNext.first?.catalogID == "1000000994")
+        // Music renumbers: item 40778 is now another song, and Ticket Hall is 40801.
         music.setAnswer("/databases/61/items", 200, Fake.node("adbs", Fake.u32("mstt", 200), Fake.node("mlcl",
             Fake.node("mlit", Fake.u32("miid", 40798), Fake.text("minm", "Song"), Fake.u64("mper", 0x71F8_D700_86B0_C8D9),
-                      Fake.u32("aeSI", 1_102_360_418)),
+                      Fake.u32("aeSI", 1_000_000_418)),
             Fake.node("mlit", Fake.u32("miid", 40778), Fake.text("minm", "Another Song"), Fake.u64("mper", 0x22),
                       Fake.u32("aeSI", 1_234_567)),
-            Fake.node("mlit", Fake.u32("miid", 40801), Fake.text("minm", "Lady Divine"), Fake.u64("mper", 0x1907_0902_329B_99DF),
-                      Fake.u32("aeSI", 1_102_359_994)))))
+            Fake.node("mlit", Fake.u32("miid", 40801), Fake.text("minm", "Ticket Hall"), Fake.u64("mper", 0x1907_0902_329B_99DF),
+                      Fake.u32("aeSI", 1_000_000_994)))))
         music.setAnswer("/ctrl-int/1/playqueue-contents", 200, Fake.node("ceQR", Fake.u32("mstt", 200), Fake.node("mlcl",
             Fake.node("mlit", Fake.spec(item: 40778), Fake.text("ceQn", "Another Song"), Fake.text("ceQr", "Made-Up Band"),
                       Fake.u32("astm", 200_000)),
-            Fake.node("mlit", Fake.spec(item: 40801), Fake.text("ceQn", "Lady Divine"), Fake.text("ceQr", "Alela Diane"),
+            Fake.node("mlit", Fake.spec(item: 40801), Fake.text("ceQn", "Ticket Hall"), Fake.text("ceQr", "Polly Atlas"),
                       Fake.u32("astm", 312_308)))))
         // Within the minute: no second library read, but never another song's ID.
         let soon = try #require(await remote.queue(current: current))
-        #expect(soon.upNext.map(\.catalogID) == [nil, nil], "the old table names 40778 Lady Divine: left for the phone to find")
+        #expect(soon.upNext.map(\.catalogID) == [nil, nil], "the old table names 40778 Ticket Hall: left for the phone to find")
         #expect(music.count("/databases/61/items") == 1)
         // A minute on: read again, and each song has its own ID.
         clock.withLock { $0 += MusicRemoteClient.libraryRefreshInterval }
         let later = try #require(await remote.queue(current: current))
-        #expect(later.upNext.map(\.catalogID) == ["1234567", "1102359994"])
+        #expect(later.upNext.map(\.catalogID) == ["1234567", "1000000994"])
         #expect(music.count("/databases/61/items") == 2)
         // Nothing renumbered since: no further read.
         clock.withLock { $0 += MusicRemoteClient.libraryRefreshInterval }
@@ -217,7 +217,7 @@ private func standardMusic() -> FakeDACP {
 }
 
 @Suite struct PublisherQueueTests {
-    private let track = MusicTrack(title: "Late Night Tales", artist: "Jon Hopkins", album: "Late Night Tales", duration: 4337.5,
+    private let track = MusicTrack(title: "Slow Ferry Home", artist: "Isla Penrose", album: "Slow Ferry Home", duration: 4337.5,
                                    persistentID: "71F8D70086B0C8D9")
     private func snap(_ t: Double = 1000) -> MusicSnapshot {
         MusicSnapshot(state: .playing, position: 10, capturedAt: Date(timeIntervalSince1970: t), track: track)
@@ -225,12 +225,12 @@ private func standardMusic() -> FakeDACP {
 
     @Test func carriesTheCatalogueIDAndUpNextButUpNextAloneSendsNothing() throws {
         var p = PlaybackPublisher(revisions: RevisionCounter(lastPersisted: nil, now: Date(timeIntervalSince1970: 1000)))
-        let upNext = [QueuedTrack(catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", duration: 312)]
-        let sent = p.ingest(snap(), artworkID: nil, queue: RemoteQueue(catalogID: "1102360418", upNext: upNext))
+        let upNext = [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312)]
+        let sent = p.ingest(snap(), artworkID: nil, queue: RemoteQueue(catalogID: "1000000418", upNext: upNext))
         let m = try #require(sent)
-        #expect(m.track?.catalogID == "1102360418")
+        #expect(m.track?.catalogID == "1000000418")
         #expect(m.upNext == upNext)
-        let edited = RemoteQueue(catalogID: "1102360418", upNext: upNext + upNext)
+        let edited = RemoteQueue(catalogID: "1000000418", upNext: upNext + upNext)
         #expect(p.ingest(snap(1001), artworkID: nil, queue: edited) == nil, "a queue edit alone costs no push")
         #expect(p.ingest(snap(1001), artworkID: nil, queue: nil) != nil, "losing the catalogue ID is a change")
     }
@@ -238,7 +238,7 @@ private func standardMusic() -> FakeDACP {
     @Test func appleMusicSinceIsKeptWhileTheMacStaysOnAppleMusic() throws {
         var p = PlaybackPublisher(revisions: RevisionCounter(lastPersisted: nil, now: Date(timeIntervalSince1970: 1000)))
         let upNext = [QueuedTrack(catalogID: "2", title: "Next", artist: "A", duration: 200)]
-        let firstOut = p.ingest(snap(), artworkID: nil, queue: RemoteQueue(catalogID: "1102360418", upNext: upNext, fromAppleMusic: true))
+        let firstOut = p.ingest(snap(), artworkID: nil, queue: RemoteQueue(catalogID: "1000000418", upNext: upNext, fromAppleMusic: true))
         let first = try #require(firstOut)
         #expect(first.appleMusicSince == first.capturedAt)
         var next = snap(1001)
@@ -246,7 +246,7 @@ private func standardMusic() -> FakeDACP {
         let secondOut = p.ingest(next, artworkID: nil, queue: RemoteQueue(catalogID: "2", upNext: upNext, fromAppleMusic: true))
         let second = try #require(secondOut)
         #expect(second.appleMusicSince == first.appleMusicSince, "the next song keeps it")
-        let libraryOut = p.ingest(snap(1002), artworkID: nil, queue: RemoteQueue(catalogID: "1102360418", upNext: upNext))
+        let libraryOut = p.ingest(snap(1002), artworkID: nil, queue: RemoteQueue(catalogID: "1000000418", upNext: upNext))
         let library = try #require(libraryOut)
         #expect(library.appleMusicSince == nil)
     }
@@ -254,19 +254,19 @@ private func standardMusic() -> FakeDACP {
     /// 17 November 2026: the phone needs these for Continue on iPhone.
     @Test func aChangeOfRepeatShuffleOrSourceOnTheSameSongIsSent() throws {
         var p = PlaybackPublisher(revisions: RevisionCounter(lastPersisted: nil, now: Date(timeIntervalSince1970: 1000)))
-        let upNext = [QueuedTrack(catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", duration: 312)]
+        let upNext = [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312)]
         let place = PlaylistPlace(name: "Road Trip", count: 5, index: 1)
-        let first = p.ingest(snap(), artworkID: nil, queue: RemoteQueue(catalogID: "1102360418", upNext: upNext, playlist: place, repeatMode: .off))
+        let first = p.ingest(snap(), artworkID: nil, queue: RemoteQueue(catalogID: "1000000418", upNext: upNext, playlist: place, repeatMode: .off))
         #expect(first != nil)
-        let repeating = p.ingest(snap(1001), artworkID: nil, queue: RemoteQueue(catalogID: "1102360418", upNext: upNext, playlist: place,
+        let repeating = p.ingest(snap(1001), artworkID: nil, queue: RemoteQueue(catalogID: "1000000418", upNext: upNext, playlist: place,
                                                                                repeatMode: .all))
         #expect(repeating?.repeatMode == .all)
         var shuffled = place
         shuffled.shuffled = true
-        let reshuffled = p.ingest(snap(1001), artworkID: nil, queue: RemoteQueue(catalogID: "1102360418", upNext: upNext.reversed(),
+        let reshuffled = p.ingest(snap(1001), artworkID: nil, queue: RemoteQueue(catalogID: "1000000418", upNext: upNext.reversed(),
                                                                                 playlist: shuffled, repeatMode: .all))
         #expect(reshuffled?.playlist?.isShuffled == true)
-        #expect(p.ingest(snap(1001), artworkID: nil, queue: RemoteQueue(catalogID: "1102360418", upNext: upNext, playlist: shuffled,
+        #expect(p.ingest(snap(1001), artworkID: nil, queue: RemoteQueue(catalogID: "1000000418", upNext: upNext, playlist: shuffled,
                                                                        repeatMode: .all)) == nil, "the same again is no change")
     }
 }
@@ -288,28 +288,28 @@ private final class FakeSearchAPI: Sendable {
     }
 }
 
-private func catalogueSong(_ title: String, _ millis: Int, _ id: Int, album: String = "Flowers") -> ITunesCatalogArtwork.Song {
-    ITunesCatalogArtwork.Song(trackName: title, artistName: "Durand Jones & The Indications", collectionName: album,
+private func catalogueSong(_ title: String, _ millis: Int, _ id: Int, album: String = "Hedgerows") -> ITunesCatalogArtwork.Song {
+    ITunesCatalogArtwork.Song(trackName: title, artistName: "Rufus Kemble & The Semaphores", collectionName: album,
                               trackTimeMillis: millis, artworkUrl100: nil, trackId: id)
 }
 
 @Suite struct CatalogIDTests {
-    private let flowers = FakeSearchAPI(["Flowers": [
-        catalogueSong("Paradise", 301_480, 1_700_000_001), catalogueSong("Lovers' Holiday", 205_707, 1_700_000_002),
-        catalogueSong("Flower Moon", 296_000, 1_700_000_004),
+    private let hedgerows = FakeSearchAPI(["Hedgerows": [
+        catalogueSong("Bramble Gate", 301_480, 1_700_000_001), catalogueSong("Sweethearts' Weekend", 205_707, 1_700_000_002),
+        catalogueSong("Barley Moon", 296_000, 1_700_000_004),
     ]])
 
-    private func query(_ title: String, _ seconds: Double, album: String = "Flowers") -> CatalogQuery {
-        CatalogQuery(title: title, artist: "Durand Jones & The Indications & Aaron Frazer", album: album, duration: seconds)
+    private func query(_ title: String, _ seconds: Double, album: String = "Hedgerows") -> CatalogQuery {
+        CatalogQuery(title: title, artist: "Rufus Kemble & The Semaphores & Noel Tarrant", album: album, duration: seconds)
     }
 
     @Test func findsAWholeAlbumInOneSearchAndRemembersIt() async {
-        let catalogue = flowers
+        let catalogue = hedgerows
         let lookup = ITunesCatalogIDs(country: "AU", fetch: { try await catalogue.fetch($0) })
-        let ids = await lookup.catalogIDs(for: [query("Paradise", 301.5), query("Lovers' Holiday", 205.7), query("Not on it", 100)])
+        let ids = await lookup.catalogIDs(for: [query("Bramble Gate", 301.5), query("Sweethearts' Weekend", 205.7), query("Not on it", 100)])
         #expect(ids == ["1700000001", "1700000002", nil])
-        #expect(catalogue.searches.withLock { $0 } == ["Durand Jones Flowers"], "one search, by lead artist and album")
-        _ = await lookup.catalogIDs(for: [query("Paradise", 301.5), query("Flower Moon", 296)])
+        #expect(catalogue.searches.withLock { $0 } == ["Rufus Kemble Hedgerows"], "one search, by lead artist and album")
+        _ = await lookup.catalogIDs(for: [query("Bramble Gate", 301.5), query("Barley Moon", 296)])
         #expect(catalogue.searches.withLock { $0.count } == 1, "the album is kept")
     }
 
@@ -387,16 +387,16 @@ private actor PlayingRemote: MusicRemoteReading, MusicRemotePlaying {
 
     @Test func fillsTheCurrentSongAndUpNextWhereMusicGaveNoID() async throws {
         let remote = FixedRemote(answer: RemoteQueue(catalogID: nil, upNext: [
-            QueuedTrack(catalogID: "1102359994", title: "Lady Divine", artist: "Alela Diane", album: "LNT", duration: 312),
-            QueuedTrack(catalogID: nil, title: "Paradise", artist: "Durand Jones", album: "Flowers", duration: 301),
+            QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", album: "SFH", duration: 312),
+            QueuedTrack(catalogID: nil, title: "Bramble Gate", artist: "Rufus Kemble", album: "Hedgerows", duration: 301),
             QueuedTrack(catalogID: nil, title: "Unknown", artist: "Nobody", album: nil, duration: 10),
         ]))
         let lookup = ListedLookup()
-        let current = MusicTrack(title: "Flowers", artist: "Durand Jones", album: "Flowers", duration: 250, persistentID: "64E7403688CA3632")
+        let current = MusicTrack(title: "Hedgerows", artist: "Rufus Kemble", album: "Hedgerows", duration: 250, persistentID: "64E7403688CA3632")
         let queue = try #require(await CatalogFillingRemote(remote: remote, lookup: lookup).queue(current: current))
-        #expect(queue.catalogID == "id:Flowers")
-        #expect(queue.upNext.map(\.catalogID) == ["1102359994", "id:Paradise", nil])
-        #expect(await lookup.asked.map(\.title) == ["Flowers", "Paradise", "Unknown"], "songs Music already identified aren't looked up")
+        #expect(queue.catalogID == "id:Hedgerows")
+        #expect(queue.upNext.map(\.catalogID) == ["1000000994", "id:Bramble Gate", nil])
+        #expect(await lookup.asked.map(\.title) == ["Hedgerows", "Bramble Gate", "Unknown"], "songs Music already identified aren't looked up")
     }
 
     @Test func asksNothingWhenMusicIdentifiedEverything() async {
@@ -417,8 +417,8 @@ private enum Lists {
     static let aa: UInt32 = 52001
     static let aaPersistent: UInt64 = 0x2A3B_4C5D_6E7F_8091
     static let smallAA: UInt32 = 55391
-    /// The current song (persistent 71F8…, catalogue 1102360418) is Road Trip's second.
-    static let aaSongs: [(item: UInt32, catalog: UInt32)] = [(101, 11), (102, 1_102_360_418), (103, 13), (104, 14), (105, 15)]
+    /// The current song (persistent 71F8…, catalogue 1000000418) is Road Trip's second.
+    static let aaSongs: [(item: UInt32, catalog: UInt32)] = [(101, 11), (102, 1_000_000_418), (103, 13), (104, 14), (105, 15)]
     static let playlists = Fake.node("aply", Fake.u32("mstt", 200), Fake.node("mlcl",
         Fake.node("mlit", Fake.u32("miid", 62), Fake.u64("mper", 5), Fake.text("minm", "Library"), Fake.u32("abpl", 1), Fake.u32("mimc", 3312)),
         Fake.node("mlit", Fake.u32("miid", 50500), Fake.u64("mper", 77), Fake.text("minm", "Music"), Fake.u32("aePS", 6), Fake.u32("mimc", 3312)),
@@ -472,7 +472,7 @@ private enum Lists {
     @Test func namesThePlaylistNearItsEndToo() async throws {
         let music = Lists.music(upNext: Lists.queue(Lists.aa, [105]) )
         music.setAnswer("/databases/61/containers/\(Lists.aa)/items", 200,
-                        Lists.songs([(101, 11), (102, 12), (103, 13), (104, 1_102_360_418), (105, 15)]))
+                        Lists.songs([(101, 11), (102, 12), (103, 13), (104, 1_000_000_418), (105, 15)]))
         let autoplay = Fake.node("ceQR", Fake.u32("mstt", 200), Fake.node("mlcl",
             [(Lists.aa, UInt32(105)), (62, 9), (62, 10)].map { playlist, item in
                 let spec = [61, playlist, item, 40000 + item].reduce(Data()) { $0 + withUnsafeBytes(of: $1.bigEndian) { Data($0) } }

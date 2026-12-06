@@ -51,9 +51,9 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
     }
 
     static let standardTracks = [
-        Track(title: "Losing My Edge", artist: "LCD Soundsystem", album: "LCD Soundsystem", duration: 473.114, pid: "542CEB17C137B39E", artwork: png(side: 800)),
-        Track(title: "Idontknow", artist: "Jamie xx", album: "Idontknow", duration: 240.5, pid: "542CEB17C137B3A5", artwork: nil),
-        Track(title: "Dreamland", artist: "Glass Animals", album: "Dreamland", duration: 214, pid: "542CEB17C137B3AC", artwork: png(side: 300)),
+        Track(title: "Glasshouse Avenue", artist: "The Marram Grass", album: "The Marram Grass", duration: 473.114, pid: "542CEB17C137B39E", artwork: png(side: 800)),
+        Track(title: "Notquiteyet", artist: "Ivo Marsh", album: "Notquiteyet", duration: 240.5, pid: "542CEB17C137B3A5", artwork: nil),
+        Track(title: "Paper Orchard", artist: "The Weatherboards", album: "Paper Orchard", duration: 214, pid: "542CEB17C137B3AC", artwork: png(side: 300)),
     ]
 
     var running: Bool {

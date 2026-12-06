@@ -31,7 +31,7 @@ import Testing
     @Test func pairingFramesRoundTrip() throws {
         let request = try RelayFrame.decode(Fixture.data("relay-pair-request"))
         guard case .pairRequest(let body) = request else { Issue.record("not pair-request"); return }
-        #expect(body.phone.name == "Alistair's iPhone")
+        #expect(body.phone.name == "Remy's iPhone")
         #expect(try Fixture.sameJSON(request.encoded(), Fixture.data("relay-pair-request")))
 
         let decision = try MacFrame.decode(Fixture.data("mac-pair-decision"))

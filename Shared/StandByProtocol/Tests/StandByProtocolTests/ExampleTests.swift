@@ -26,8 +26,8 @@ enum Fixture {
     static let sessionID = UUID(uuidString: "0C7E4A52-3D2B-4F3E-9A61-6B1F2E8D9C10")!
     static let artworkID = "70d7210ced944748a7993e51335d627d93bebede61315de62de3314c2413397d"
 
-    static let losingMyEdge = TrackMetadata(
-        id: "pid:542CEB17C137B39E", title: "Losing My Edge", artist: "LCD Soundsystem", album: "LCD Soundsystem",
+    static let glasshouseAvenue = TrackMetadata(
+        id: "pid:542CEB17C137B39E", title: "Glasshouse Avenue", artist: "The Marram Grass", album: "The Marram Grass",
         duration: 473.114, artworkID: artworkID)
 }
 
@@ -76,7 +76,7 @@ enum Fixture {
         let frame = try MacFrame.decode(Fixture.data("mac-state-playing"))
         let expected = PlaybackMessage(
             revision: 1_794_207_600_001, state: .playing, elapsedTime: 251.5,
-            capturedAt: Fixture.date("2026-11-09T07:00:00.250Z"), track: Fixture.losingMyEdge,
+            capturedAt: Fixture.date("2026-11-09T07:00:00.250Z"), track: Fixture.glasshouseAvenue,
             canGoNext: true, canGoPrevious: true, listeningSessionID: Fixture.sessionID, musicConnection: .connected)
         #expect(frame == .state(expected))
     }

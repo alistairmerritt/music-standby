@@ -1,0 +1,81 @@
+import Foundation
+
+/// What Music on the Mac plays after its current song, for the Up Next sheet
+/// (5 December 2026). Read-only: it shows Music's own queue, as Music's
+/// remote protocol gives it, in the order Music will play it (shuffled
+/// already when Music shuffles), and nothing is ever sent back.
+///
+/// Built from the Mac's latest state. Up Next on its own isn't a visible
+/// change, so a Mac re-sends an edited queue at the same revision about every
+/// 15 s; the app's 5 s poll then brings it here.
+public struct MacUpNext: Equatable, Sendable {
+    /// Where the music plays from, as far as the Mac can tell. Music names a
+    /// library playlist or album; Apple Music outside the library it doesn't.
+    public enum Source: Equatable, Sendable {
+        case playlist(name: String)
+        case album(title: String)
+        case library
+        case appleMusic
+    }
+
+    /// The Mac's current song (`TrackMetadata.id`), which `songs` follow.
+    public var trackID: String
+    /// In playing order. Empty when nothing is queued; at most
+    /// `PlaybackMessage.upNextLimit`.
+    public var songs: [QueuedTrack]
+    public var source: Source?
+    public var isShuffled: Bool
+    public var repeatMode: RepeatMode
+
+    /// Nil when the Mac has no song, or can't read its queue (it isn't
+    /// connected to Music, or the read failed).
+    public init?(_ message: PlaybackMessage) {
+        guard let track = message.track, let upNext = message.upNext else { return nil }
+        trackID = track.id
+        songs = Array(upNext.prefix(PlaybackMessage.upNextLimit))
+        if let playlist = message.playlist {
+            source = .playlist(name: playlist.name)
+            isShuffled = playlist.isShuffled
+        } else if let album = message.album {
+            source = .album(title: album.title)
+            isShuffled = album.isShuffled
+        } else if message.shuffledLibrary == true {
+            source = .library
+            isShuffled = true
+        } else if message.fromAppleMusic == true {
+            source = .appleMusic
+            isShuffled = message.shuffled == true
+        } else {
+            source = nil
+            isShuffled = message.shuffled == true
+        }
+        repeatMode = message.repeatMode ?? .off
+    }
+
+    /// The Mac sends at most `PlaybackMessage.upNextLimit` songs, so a full
+    /// list may go on past its end.
+    public var mayHaveMore: Bool { songs.count >= PlaybackMessage.upNextLimit }
+
+    /// Repeat One plays the current song again before any of `songs`.
+    public var repeatsCurrentSong: Bool { repeatMode == .one }
+
+    /// A row's identity: the same song can be queued twice, so its place counts.
+    public struct Row: Identifiable, Equatable, Sendable {
+        public var id: String
+        public var position: Int
+        public var song: QueuedTrack
+    }
+
+    /// The songs as rows. A row keeps its identity while its song keeps its
+    /// place among songs of the same name, so an edit above it animates as a
+    /// move, not as every row changing.
+    public var rows: [Row] {
+        var seen: [String: Int] = [:]
+        return songs.enumerated().map { index, song in
+            let key = song.catalogID ?? "\(song.title)|\(song.artist)"
+            let occurrence = seen[key, default: 0]
+            seen[key] = occurrence + 1
+            return Row(id: "\(key)#\(occurrence)", position: index, song: song)
+        }
+    }
+}

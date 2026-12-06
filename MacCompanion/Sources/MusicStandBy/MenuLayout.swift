@@ -60,6 +60,8 @@ struct MenuModel {
     var launchAtLogin: Bool
     var musicLink: MusicLink
     var version: String
+    /// The Listening History item shows only while the history is on.
+    var listeningHistoryOn = false
 }
 
 /// What the panel's buttons do.
@@ -80,6 +82,8 @@ struct MenuActions {
     var dismissContinueListening: () -> Void = {}
     var setLaunchAtLogin: (Bool) -> Void = { _ in }
     var dismissLaunchTip: () -> Void = {}
+    var showListeningHistory: () -> Void = {}
+    var showListeningSettings: () -> Void = {}
     var quit: () -> Void = {}
 }
 
@@ -598,6 +602,11 @@ private struct StatusFooter: View {
             case .connecting: Button("Cancel Connecting to Music", action: actions.cancelMusicCode)
             case .notConnected, .forgotten, .failed: Button(MacMenuText.connectToMusic, action: actions.connectToMusic)
             }
+            Divider()
+            if model.listeningHistoryOn {
+                Button("Listening History", action: actions.showListeningHistory)
+            }
+            Button("Listening Settings…", action: actions.showListeningSettings)
             Divider()
             Text(serverLine)
             Link("Second Chair Guide", destination: URL(string: "https://madewithmerritt.com/second-chair/guide/")!)

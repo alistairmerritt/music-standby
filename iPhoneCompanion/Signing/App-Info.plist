@@ -5,7 +5,7 @@
 	<key>MSBRelayHost</key>
 	<string>$(MSB_RELAY_HOST)</string>
 	<key>NSAppleMusicUsageDescription</key>
-	<string>So your music can carry on in Apple Music when you take it with you.</string>
+	<string>So your music can carry on in Apple Music when you take it with you, and you can find and add the songs your Mac plays.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSSupportsLiveActivities</key>

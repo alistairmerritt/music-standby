@@ -47,7 +47,7 @@ import Testing
     }
 
     @Test func playStationCarriesThePlaylistOverTheWire() throws {
-        let command = RemoteCommand.playStation(seededBy: "576670459", position: 61.5, title: "Song Forty", playlist: place,
+        let command = RemoteCommand.playStation(seededBy: "100000459", position: 61.5, title: "Song Forty", playlist: place,
                                                 issuedAt: Date(timeIntervalSince1970: 1_794_207_600))
         let data = try StandByWire.makeEncoder().encode(command)
         let json = String(decoding: data, as: UTF8.self)
@@ -76,17 +76,17 @@ import Testing
     }
 
     @Test func stationsLibraryShuffleAndRepeatGoOverTheWire() throws {
-        #expect(StationPlace(id: "ra.u-bd06bafc2374e5051abb70ff757aa95f", name: "My Station").isValid)
+        #expect(StationPlace(id: "ra.u-0a1b2c3d4e5f60718293a4b5c6d7e8f9", name: "My Station").isValid)
         #expect(!StationPlace(id: "pl.123", name: "x").isValid)
         #expect(!StationPlace(id: "ra.1/../2", name: "x").isValid)
-        let command = RemoteCommand.playStation(seededBy: "1", position: 5, title: "Song", station: StationPlace(id: "ra.978194965", name: "Radio"),
+        let command = RemoteCommand.playStation(seededBy: "1", position: 5, title: "Song", station: StationPlace(id: "ra.100004965", name: "Radio"),
                                                 shuffledLibrary: true, repeatMode: .all, issuedAt: Date(timeIntervalSince1970: 1_794_207_600))
         let data = try StandByWire.makeEncoder().encode(command)
         #expect(try StandByWire.makeDecoder().decode(RemoteCommand.self, from: data) == command)
         #expect(String(decoding: data, as: UTF8.self).contains(#""repeatMode":"all""#))
 
         let message = PlaybackMessage(revision: 1, state: .playing, elapsedTime: 1, capturedAt: Date(timeIntervalSince1970: 1_794_207_600),
-                                      track: Fixture.losingMyEdge, canGoNext: true, canGoPrevious: true,
+                                      track: Fixture.glasshouseAvenue, canGoNext: true, canGoPrevious: true,
                                       album: AlbumPlace(title: "A", count: 9, index: 2, shuffled: true), shuffledLibrary: false,
                                       fromAppleMusic: true, repeatMode: .one)
         let back = try StandByWire.makeDecoder().decode(PlaybackMessage.self, from: StandByWire.makeEncoder().encode(message))
@@ -101,7 +101,7 @@ import Testing
 
     @Test func playbackCarriesThePlaylistAndOlderJSONStillDecodes() throws {
         let message = PlaybackMessage(revision: 4, state: .playing, elapsedTime: 12, capturedAt: Date(timeIntervalSince1970: 1_794_207_600),
-                                      track: Fixture.losingMyEdge, canGoNext: true, canGoPrevious: true, playlist: place)
+                                      track: Fixture.glasshouseAvenue, canGoNext: true, canGoPrevious: true, playlist: place)
         let data = try StandByWire.makeEncoder().encode(message)
         #expect(try StandByWire.makeDecoder().decode(PlaybackMessage.self, from: data) == message)
 

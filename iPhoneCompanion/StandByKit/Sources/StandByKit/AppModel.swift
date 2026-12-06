@@ -46,6 +46,10 @@ public final class AppModel {
     /// the Mac plays (16 November 2026).
     public private(set) var macTrack: TrackMetadata?
     public private(set) var macIsPlaying = false
+    /// What Music on the Mac plays next, from its latest state, for the Up
+    /// Next sheet. Nil when the Mac has no song or can't read its queue
+    /// (5 December 2026).
+    public private(set) var macUpNext: MacUpNext?
 
     public let sessionController: any RemoteSessionControlling
     public let container: SharedContainer
@@ -278,6 +282,7 @@ public final class AppModel {
         latestMessage = nil
         macTrack = nil
         macIsPlaying = false
+        macUpNext = nil
         assignedSessionID = nil
         macMusicConnection = nil
         macSongHasNoCatalogID = false
@@ -480,9 +485,19 @@ public final class AppModel {
         // Now Playing session: before the session check below. With it after,
         // Continue on iPhone never appeared while the player wasn't showing,
         // though the status said Ready (16 November 2026).
+        // Up Next re-sent at the same revision (a Mac after 0.3.13) changes
+        // nothing else: only the Up Next sheet hears of it, not the Lock
+        // Screen, the widget or the session (review, 5 December 2026).
+        if let previous = latestMessage, previous.revision == message.revision, previous.upNext != message.upNext,
+           Self.sameExceptUpNext(previous, message) {
+            latestMessage = message
+            updateUpNext(from: message)
+            return
+        }
         latestMessage = message
         macTrack = message.track
         macIsPlaying = message.state == .playing
+        updateUpNext(from: message)
         macMusicConnection = message.musicConnection
         outputs = message.outputs ?? []
         // Any song: one the Mac has no catalogue ID for is looked up here.
@@ -515,6 +530,26 @@ public final class AppModel {
         } else {
             await sessionController.publish(updated)
         }
+    }
+
+    /// Set only on a change: every poll re-applies the same state. A state
+    /// sent before the Mac's queue read came back has no Up Next; the same
+    /// song's last one stands until the read arrives, which the Mac sends
+    /// at the same revision.
+    private func updateUpNext(from message: PlaybackMessage) {
+        var upNext = MacUpNext(message)
+        if upNext == nil, message.upNext == nil, message.musicConnection == .connected,
+           let last = macUpNext, last.trackID == message.track?.id {
+            upNext = last
+        }
+        if upNext != macUpNext { macUpNext = upNext }
+    }
+
+    private static func sameExceptUpNext(_ a: PlaybackMessage, _ b: PlaybackMessage) -> Bool {
+        var a = a, b = b
+        a.upNext = nil
+        b.upNext = nil
+        return a == b
     }
 
     /// Whether a session ought to exist given the latest facts. A connection
