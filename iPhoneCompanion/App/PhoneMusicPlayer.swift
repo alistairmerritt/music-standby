@@ -124,11 +124,20 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
                     // Unshuffled, Music's queue is the playlist itself: the song's
                     // place in the queue is its place in the playlist, once the
                     // songs Apple Music no longer has are counted (6 December 2026).
+                    // Counted, a song in the playlist twice can match the queue's
+                    // place at the wrong copy, so that's told the same way, keeping
+                    // the queue's place when it can't be.
                     var place = queueIndex
-                    if !shuffled, !places.contains(queueIndex) {
-                        guard first < queueIndex, let listed = await Self.listPlace(ofQueueIndex: queueIndex, in: playlist),
-                              places.contains(listed) else { continue }
-                        place = listed
+                    if !shuffled {
+                        let atQueuePlace = places.contains(queueIndex)
+                        if atQueuePlace, places.count == 1 {
+                            // The usual case: nothing to ask.
+                        } else if queueIndex != NSNotFound, first < queueIndex,
+                                  let listed = await Self.listPlace(ofQueueIndex: queueIndex, in: playlist), places.contains(listed) {
+                            place = listed
+                        } else if !atQueuePlace {
+                            continue
+                        }
                     }
                     return PlaylistPlace(name: playlist.name ?? candidate.name, cloudID: playlist.cloudGlobalID, count: items.count,
                                          index: shuffled ? first : place, shuffled: shuffled ? true : nil)
@@ -219,23 +228,23 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
     /// The place in `playlist.items` of the song at `queueIndex` in Music's
     /// queue for it (`PlaylistQueue`): MusicKit's tracks say which songs
     /// Apple Music no longer has, which the queue counts and the list leaves
-    /// out. Only for the library playlist of that name whose playable songs
-    /// number the same as the list's. Nil when it can't be told.
+    /// out. Only from the library playlist of that name whose playable songs
+    /// are the list, one for one by title. Nil when it can't be told.
     private static func listPlace(ofQueueIndex queueIndex: Int, in playlist: MPMediaPlaylist) async -> Int? {
         guard let name = playlist.name else { return nil }
         var request = MusicLibraryRequest<MusicKit.Playlist>()
         request.filter(matching: \.name, equalTo: name)
         guard let found = try? await request.response().items else { return nil }
+        let list = playlist.items.map(\.title)
         for candidate in found {
-            guard let tracks = try? await candidate.with([.tracks]).tracks else { continue }
-            var playable = tracks.map { $0.playParameters != nil }
-            var batch = tracks
+            guard let first = try? await candidate.with([.tracks]).tracks else { continue }
+            var tracks = first.map { PlaylistQueue.Track(title: $0.title, canPlay: $0.playParameters != nil) }
+            var batch = first
             while batch.hasNextBatch, let next = try? await batch.nextBatch() {
-                playable += next.map { $0.playParameters != nil }
+                tracks += next.map { PlaylistQueue.Track(title: $0.title, canPlay: $0.playParameters != nil) }
                 batch = next
             }
-            guard playable.filter({ $0 }).count == playlist.items.count else { continue }
-            return PlaylistQueue.listIndex(ofQueueIndex: queueIndex, playable: playable)
+            if let place = PlaylistQueue.listIndex(ofQueueIndex: queueIndex, tracks: tracks, list: list) { return place }
         }
         return nil
     }
