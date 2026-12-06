@@ -49,6 +49,16 @@ import StandByProtocol
         return false
     }
 
+    /// Until Music hasn't been asked anything for `window`.
+    private func quiet(_ music: FakeMusic, for window: Duration = .milliseconds(300)) async {
+        var asked = music.scripts.count
+        for _ in 0..<20 {
+            try? await Task.sleep(for: window)
+            if music.scripts.count == asked { return }
+            asked = music.scripts.count
+        }
+    }
+
     private func states(_ relay: MockRelayTransport) async -> [PlaybackMessage] {
         await relay.sent.compactMap { if case .state(let m) = $0 { m } else { nil } }
     }
@@ -487,7 +497,12 @@ import StandByProtocol
     @Test func aBurstOfCommandsIsConfirmedBeforeOneSettleRead() async throws {
         let r = await rig()
         r.companion.settleDelay = .milliseconds(400)
-        try? await Task.sleep(for: .milliseconds(450))   // the start-up read has settled
+        // Start-up has settled: its reads, and the monitor's first poll, 2 s
+        // after start while Music's state is unknown. Other suites share the
+        // main actor and can stretch start-up past a fixed wait, which let
+        // that poll land in the count below (6 December 2026).
+        try? await Task.sleep(for: .milliseconds(2_100))
+        await quiet(r.music)
         let before = r.music.scripts.filter { $0 == .snapshot }.count
         let started = Date()
         let ids = [await r.relay.simulateCommand(.next), await r.relay.simulateCommand(.next), await r.relay.simulateCommand(.pause)]
