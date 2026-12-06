@@ -207,8 +207,9 @@ private struct Artwork: View {
 }
 
 /// The progress bar, draggable. While dragging it shows the finger's position;
-/// when the drag ends the Mac is asked to seek there, and the bar goes back to
-/// following the Mac's own state until the result arrives.
+/// when the drag ends the Mac is asked to seek there, and the bar stays where
+/// the finger left it until the Mac's own state reaches that position. Then
+/// it follows the Mac again.
 ///
 /// The clock pauses during a drag.
 ///
@@ -217,6 +218,12 @@ private struct Artwork: View {
 /// The gesture's `onEnded` replaces the old 600 ms "values went quiet"
 /// fallback, which was there because `Slider` on an iPhone (12 Nov 2026)
 /// never reported the end of a drag.
+///
+/// 7 December 2026: on release the bar used to go back to the Mac's last
+/// position, with the spring meant for its thickness. When the Mac's new
+/// position arrived during that spring, the fill shot past it by the length
+/// of the drag, often to the end of the bar, and sprang back. `dropped` holds
+/// the position instead.
 struct SeekBar: View {
     let attributes: MacPlaybackAttributes
     let duration: TimeInterval
@@ -224,11 +231,26 @@ struct SeekBar: View {
     @State private var dragging = false
     @State private var dragValue: TimeInterval = 0
     @State private var dragStart: TimeInterval = 0
+    @State private var dropped: Dropped?
     @State private var now = Date()
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
+    /// Where the finger left the bar, while the Mac's seek is on its way.
+    /// It stays still: the Mac's position starts from it when the seek
+    /// lands, so running it on would step back when the Mac's state arrives.
+    private struct Dropped {
+        var seconds: TimeInterval
+        var at: Date
+        var trackID: String?
+
+        /// The Mac counts as there once it's this close.
+        static let closeEnough: TimeInterval = 2
+        /// Show the Mac's own state after this long, there or not.
+        static let patience: TimeInterval = 5
+    }
+
     var body: some View {
-        let elapsed = dragging ? dragValue : attributes.elapsed(at: now)
+        let elapsed = dragging ? dragValue : dropped?.seconds ?? attributes.elapsed(at: now)
         let range = max(duration, 1)
         VStack(spacing: 6) {
             // Apple Music's look (iPhone): a capsule with no thumb, which
@@ -279,15 +301,33 @@ struct SeekBar: View {
             .foregroundStyle(dragging ? .primary : .secondary)
             .accessibilityHidden(true)
         }
-        .onReceive(clock) { if !dragging { now = $0 } }
+        .onReceive(clock) { date in
+            guard !dragging else { return }
+            now = date
+            letGoOfDroppedIfDone()
+        }
+        .onChange(of: attributes) { letGoOfDroppedIfDone() }
     }
 
     private func finishDrag() {
         guard dragging else { return }
         seekLog.debug("Seek bar drag ended, seeking to \(dragValue, privacy: .public)")
-        dragging = false
         now = Date()
+        dropped = Dropped(seconds: dragValue, at: now, trackID: attributes.track?.id)
+        dragging = false
         onSeek(dragValue)
+    }
+
+    /// Back to the Mac's own state once it has reached the dropped position,
+    /// moved to another song, or taken too long.
+    private func letGoOfDroppedIfDone() {
+        guard let dropped else { return }
+        let date = Date()
+        if attributes.track?.id != dropped.trackID
+            || abs(attributes.elapsed(at: date) - dropped.seconds) <= Dropped.closeEnough
+            || date.timeIntervalSince(dropped.at) >= Dropped.patience {
+            self.dropped = nil
+        }
     }
 }
 
