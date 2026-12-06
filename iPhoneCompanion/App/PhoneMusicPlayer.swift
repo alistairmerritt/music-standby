@@ -115,17 +115,23 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
         let shuffled = player.shuffleMode != .off
         let queueIndex = player.indexOfNowPlayingItem
         let library = Self.libraryPlaylists()
-        func find(_ candidates: [(name: String, cloudID: String?)]) -> PlaylistPlace? {
+        func find(_ candidates: [(name: String, cloudID: String?)]) async -> PlaylistPlace? {
             for candidate in candidates {
                 for playlist in Self.playlists(named: candidate.name, cloudID: candidate.cloudID, in: library) {
                     let items = playlist.items
                     let places = items.indices.filter { items[$0].persistentID == item.persistentID }
                     guard let first = places.first else { continue }
                     // Unshuffled, Music's queue is the playlist itself: the song's
-                    // place in the queue is its place in the playlist.
-                    if !shuffled, !places.contains(queueIndex) { continue }
+                    // place in the queue is its place in the playlist, once the
+                    // songs Apple Music no longer has are counted (6 December 2026).
+                    var place = queueIndex
+                    if !shuffled, !places.contains(queueIndex) {
+                        guard first < queueIndex, let listed = await Self.listPlace(ofQueueIndex: queueIndex, in: playlist),
+                              places.contains(listed) else { continue }
+                        place = listed
+                    }
                     return PlaylistPlace(name: playlist.name ?? candidate.name, cloudID: playlist.cloudGlobalID, count: items.count,
-                                         index: shuffled ? first : queueIndex, shuffled: shuffled ? true : nil)
+                                         index: shuffled ? first : place, shuffled: shuffled ? true : nil)
                 }
             }
             return nil
@@ -133,12 +139,12 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
         // Unshuffled, the remembered playlist is confirmed by the queue alone,
         // so it's tried before Apple's servers are asked (19 November 2026:
         // each ask cost up to 3 s).
-        if !shuffled, let remembered, let found = find([(remembered.name, remembered.knownCloudID)]) { return found }
+        if !shuffled, let remembered, let found = await find([(remembered.name, remembered.knownCloudID)]) { return found }
         // Shuffling, Music's queue can't confirm the playlist, so only the
         // latest one Apple Music lists is trusted.
         var candidates = await recentlyPlayed(considering: shuffled ? 1 : 3).filter { $0.kind == .playlist }.map { (name: $0.name, cloudID: $0.id) }
         if let remembered { candidates.append((remembered.name, remembered.knownCloudID)) }
-        if let found = find(candidates) { return found }
+        if let found = await find(candidates) { return found }
         // Started here in the last minute or so, before Apple Music lists it
         // (a six-song playlist, 17 November 2026): the library playlist with this song
         // at the place Music's queue is at. The smallest such, so a folder
@@ -208,6 +214,30 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
     private static func catalogID(of item: MPMediaItem) -> String? {
         let id = item.playbackStoreID
         return id.isEmpty || id == "0" ? nil : id
+    }
+
+    /// The place in `playlist.items` of the song at `queueIndex` in Music's
+    /// queue for it (`PlaylistQueue`): MusicKit's tracks say which songs
+    /// Apple Music no longer has, which the queue counts and the list leaves
+    /// out. Only for the library playlist of that name whose playable songs
+    /// number the same as the list's. Nil when it can't be told.
+    private static func listPlace(ofQueueIndex queueIndex: Int, in playlist: MPMediaPlaylist) async -> Int? {
+        guard let name = playlist.name else { return nil }
+        var request = MusicLibraryRequest<MusicKit.Playlist>()
+        request.filter(matching: \.name, equalTo: name)
+        guard let found = try? await request.response().items else { return nil }
+        for candidate in found {
+            guard let tracks = try? await candidate.with([.tracks]).tracks else { continue }
+            var playable = tracks.map { $0.playParameters != nil }
+            var batch = tracks
+            while batch.hasNextBatch, let next = try? await batch.nextBatch() {
+                playable += next.map { $0.playParameters != nil }
+                batch = next
+            }
+            guard playable.filter({ $0 }).count == playlist.items.count else { continue }
+            return PlaylistQueue.listIndex(ofQueueIndex: queueIndex, playable: playable)
+        }
+        return nil
     }
 
     /// The latest `considering` things Apple Music lists as recently
