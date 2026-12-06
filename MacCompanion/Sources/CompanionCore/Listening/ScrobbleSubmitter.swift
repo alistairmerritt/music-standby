@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// A listening service (5 December 2026). ListenBrainz is built
 /// (`ListenBrainz`, 6 December 2026); Last.fm waits on its terms, which are
@@ -105,6 +106,7 @@ public actor ScrobbleSubmitter {
     /// The bad listens found, once the service has shown it takes others.
     private func dropSuspects() {
         guard !suspects.isEmpty, acceptedSinceRefusal else { return }
+        listeningLog.error("dropped \(self.suspects.count, privacy: .public) listens the service refused while taking others")
         ledger.remove(suspects)
         suspects = []
     }
@@ -123,7 +125,11 @@ public actor ScrobbleSubmitter {
         if case .waiting(let until) = status, now() < until { return }
         isFlushing = true
         defer { isFlushing = false }
+        let before = ledger.pending.count
         ledger.prune(now: now())
+        if ledger.pending.count < before {
+            listeningLog.log("dropped \(before - self.ledger.pending.count, privacy: .public) listens waiting over 14 days")
+        }
         while !stopped {
             let waiting = ledger.pending.filter { !suspects.contains($0.id) }
             guard !waiting.isEmpty else { break }
@@ -146,6 +152,7 @@ public actor ScrobbleSubmitter {
             case nil:
                 // Counted or not, the service has them: off the queue.
                 ledger.remove(Set(batch.map(\.id)))
+                listeningLog.log("sent \(batch.count, privacy: .public); \(self.ledger.pending.count, privacy: .public) waiting")
                 acceptedSinceRefusal = true
                 failures = 0
                 singlesLeft = max(0, singlesLeft - 1)
@@ -153,12 +160,16 @@ public actor ScrobbleSubmitter {
                 onChange(ledger)
             case .tryAgainLater(let after)?:
                 failures += 1
-                status = .waiting(until: now().addingTimeInterval(max(after ?? 0, Self.backoff(failures: failures))))
+                let wait = max(after ?? 0, Self.backoff(failures: failures))
+                listeningLog.log("not sent; trying again in \(Int(wait), privacy: .public) s (failure \(self.failures, privacy: .public))")
+                status = .waiting(until: now().addingTimeInterval(wait))
                 return
             case .signInAgain?:
+                listeningLog.error("the token is no longer accepted; \(self.ledger.pending.count, privacy: .public) waiting")
                 status = .needsSignIn
                 return
             case .refused?:
+                listeningLog.log("refused \(batch.count == 1 ? "a listen" : "a batch of \(batch.count)", privacy: .public)\(batch.count == 1 ? ", set aside" : "; sending one at a time", privacy: .public)")
                 if batch.count > 1 {
                     singlesLeft = batch.count
                     acceptedSinceRefusal = false
@@ -174,6 +185,7 @@ public actor ScrobbleSubmitter {
                 onChange(ledger)
             } else {
                 // Everything refused: kept, and tried again later.
+                listeningLog.log("every listen refused; all kept, and tried again later")
                 suspects = []
                 singlesLeft = 0
                 failures += 1

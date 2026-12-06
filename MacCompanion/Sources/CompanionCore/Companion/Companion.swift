@@ -635,7 +635,8 @@ public final class Companion {
         }
         holdingErrors = false
         if self.snapshot?.state != snapshot.state || self.snapshot?.track != snapshot.track {
-            record("music \(snapshot.state.rawValue)\(snapshot.track.map { ": \($0.title) — \($0.artist)" } ?? "") [\(trigger.rawValue)]")
+            record("music \(snapshot.state.rawValue)\(snapshot.track.map { ": \($0.title) — \($0.artist)" } ?? "") [\(trigger.rawValue)]",
+                   logged: "music \(snapshot.state.rawValue)\(snapshot.track == nil ? "" : ": <song>") [\(trigger.rawValue)]")
         }
         let wasPlaying = self.snapshot?.state == .playing
         self.snapshot = snapshot
@@ -1191,19 +1192,21 @@ public final class Companion {
         switch outcome {
         case .failure(let error):
             catalogArtwork[key] = .missing(retryAt: now().addingTimeInterval(Self.catalogRetryAfterFailure))
-            record("catalogue artwork lookup failed for \(title): \(error)")
+            record("catalogue artwork lookup failed for \(title): \(error)", logged: "catalogue artwork lookup failed: \(Self.brief(error))")
         case .success(nil):
             catalogArtwork[key] = .missing(retryAt: now().addingTimeInterval(Self.catalogRetryAfterNoMatch))
-            record("no catalogue artwork matches \(title)")
+            record("no catalogue artwork matches \(title)", logged: "no catalogue artwork matches <song>")
         case .success(.some(let bytes)):
             guard let processed else {
                 catalogArtwork[key] = .missing(retryAt: now().addingTimeInterval(Self.catalogRetryAfterNoMatch))
-                record("catalogue artwork for \(title) could not be decoded (\(bytes.count) bytes)")
+                record("catalogue artwork for \(title) could not be decoded (\(bytes.count) bytes)",
+                       logged: "catalogue artwork for <song> could not be decoded (\(bytes.count) bytes)")
                 return
             }
             catalogArtwork[key] = .found(processed)
             artworkByID[processed.artworkID] = processed
-            record("catalogue artwork \(processed.artworkID.prefix(12))… for \(title): \(bytes.count) bytes → \(processed.descriptor.byteCount) byte JPEG")
+            record("catalogue artwork \(processed.artworkID.prefix(12))… for \(title): \(bytes.count) bytes → \(processed.descriptor.byteCount) byte JPEG",
+                   logged: "catalogue artwork \(processed.artworkID.prefix(12))… for <song>: \(bytes.count) bytes → \(processed.descriptor.byteCount) byte JPEG")
             if snapshot?.track?.trackID == key { monitor.requestRead(.poll) }
         }
     }
@@ -1218,7 +1221,7 @@ public final class Companion {
             uploadedArtwork.insert(id)
             await send(.artwork(art.descriptor))
         } catch {
-            record("artwork upload failed: \(error)")
+            record("artwork upload failed: \(error)", logged: "artwork upload failed: \(Self.brief(error))")
         }
     }
 
@@ -1245,7 +1248,8 @@ public final class Companion {
             uploadedArtwork.insert(id)
             await send(.artwork(descriptor))
         case .some(let error?):
-            record("artwork upload failed: \(error)")
+            // Its text can carry the relay's address: left out of the system log.
+            record("artwork upload failed: \(error)", logged: "artwork upload failed")
         case nil:
             record("artwork upload still going after \(Self.uploadAheadLimit); sending the state anyway")
         }
@@ -1275,7 +1279,7 @@ public final class Companion {
         do {
             try await transport.send(frame)
         } catch {
-            record("not sent (\(error)): \(frame.summary)")
+            record("not sent (\(error)): \(frame.summary)", logged: "not sent (\(Self.brief(error))): \(frame.summary.prefix { $0 != " " })")
         }
     }
 
@@ -1327,10 +1331,29 @@ public final class Companion {
 
     private func recordHandBack(_ text: String) {
         Self.handBackLog.log("\(text, privacy: .public)")
-        record(text)
+        remember(text)
     }
 
-    private func record(_ text: String) {
+    /// Every event also goes to macOS's own log, for diagnosing everyday use
+    /// (6 December 2026): `log stream --predicate 'category == "events"'`.
+    /// Song titles stay out of it: an event that names one passes `logged`,
+    /// the same text with `<song>` instead. macOS drops these lines after
+    /// hours to days; nothing is kept by the app beyond the last 100 in memory.
+    private static let eventLog = Logger(subsystem: "com.alistairmerritt.MusicStandBy.Mac", category: "events")
+
+    private func record(_ text: String, logged: String? = nil) {
+        Self.eventLog.log("\(logged ?? text, privacy: .public)")
+        remember(text)
+    }
+
+    /// An error's domain and code: its full text can carry a URL, with a
+    /// search term or the relay's address in it.
+    private static func brief(_ error: any Error) -> String {
+        let error = error as NSError
+        return "\(error.domain) \(error.code)"
+    }
+
+    private func remember(_ text: String) {
         eventCount += 1
         let event = CompanionEvent(id: eventCount, date: now(), text: text)
         events.append(event)

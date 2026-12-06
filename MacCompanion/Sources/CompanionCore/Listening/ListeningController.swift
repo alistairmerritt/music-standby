@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// What the companion tells listening about each read of Music.
 @MainActor
@@ -130,6 +131,12 @@ public final class ListeningController: ListeningObserver {
         tracker = ListenTracker(restoring: contents?.play)
         waiting = ledger.pending.count
         if !isActive { Self.disk.sync { try? file.erase() } }
+        if isActive {
+            if contents == nil, FileManager.default.fileExists(atPath: file.url.path) {
+                listeningLog.error("listening.json couldn't be read: started afresh, with nothing waiting")
+            }
+            listeningLog.log("started: history \(settings.historyOn ? "on" : "off", privacy: .public), ListenBrainz \(settings.listenBrainzUser == nil ? "off" : "connected", privacy: .public), \(self.ledger.pending.count, privacy: .public) waiting")
+        }
         // Off is gone: turning the history off deletes it in the background,
         // so a quit straight after could leave it. It goes now instead.
         let historyFolder = history.folder
@@ -142,6 +149,7 @@ public final class ListeningController: ListeningObserver {
                 startService(token: token)
                 sendSoon()
             } else {
+                listeningLog.error("ListenBrainz: connected, but no token in the keychain")
                 service = .needsToken
             }
         }
@@ -185,12 +193,12 @@ public final class ListeningController: ListeningObserver {
         guard settings.historyOn != on else { return }
         settings.historyOn = on
         persist()
+        listeningLog.log("history turned \(on ? "on" : "off", privacy: .public)")
         if !on {
             // Off is gone: what was kept is deleted, as Settings says.
             enqueue { [weak self] in
                 guard let self else { return }
-                try? await history.erase()
-                historyChanges += 1
+                await eraseHistory()
             }
         }
         activityChanged()
@@ -200,6 +208,7 @@ public final class ListeningController: ListeningObserver {
         guard settings.retention != retention else { return }
         settings.retention = retention
         persist()
+        listeningLog.log("keep songs for: \(String(describing: retention), privacy: .public)")
         pruneHistoryIfDue(force: true)
         historyChanges += 1
     }
@@ -207,6 +216,7 @@ public final class ListeningController: ListeningObserver {
     public func setSendsNowPlaying(_ on: Bool) {
         settings.sendsNowPlaying = on
         persist()
+        listeningLog.log("show what's playing now: \(on ? "on" : "off", privacy: .public)")
     }
 
     /// The history, oldest first, without listens past their time.
@@ -220,10 +230,19 @@ public final class ListeningController: ListeningObserver {
     public func clearHistory() async {
         enqueue { [weak self] in
             guard let self else { return }
-            try? await history.erase()
-            historyChanges += 1
+            await eraseHistory()
         }
         await finish()
+    }
+
+    private func eraseHistory() async {
+        do {
+            try await history.erase()
+            listeningLog.log("history deleted")
+        } catch {
+            listeningLog.error("history couldn't be deleted: \(error.localizedDescription, privacy: .public)")
+        }
+        historyChanges += 1
     }
 
     /// Checks the token with ListenBrainz, keeps it in the Keychain and
@@ -231,10 +250,17 @@ public final class ListeningController: ListeningObserver {
     public func connect(token: String) async -> ConnectResult {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         switch await ListenBrainz.check(token: token, http: http, appVersion: appVersion) {
-        case .invalid: return .invalid
-        case .unreachable: return .unreachable
+        case .invalid:
+            listeningLog.log("ListenBrainz: connect refused, token not recognised")
+            return .invalid
+        case .unreachable:
+            listeningLog.log("ListenBrainz: connect couldn't reach ListenBrainz")
+            return .unreachable
         case .valid(let name):
-            do { try tokens.save(token) } catch { return .couldNotSave }
+            do { try tokens.save(token) } catch {
+                listeningLog.error("ListenBrainz: the token couldn't be saved in the keychain: \(error.localizedDescription, privacy: .public)")
+                return .couldNotSave
+            }
             if let old = submitter {
                 // Nothing more goes with the old token, not even the rest
                 // of a catch-up under way.
@@ -244,7 +270,12 @@ public final class ListeningController: ListeningObserver {
             retry?.cancel()
             // Listens waiting were for the account connected before; another
             // account doesn't get them.
-            if let previous = settings.listenBrainzUser, previous != name { ledger.dropPending() }
+            let switched = settings.listenBrainzUser.map { $0 != name } ?? false
+            if switched {
+                listeningLog.log("ListenBrainz: another account; \(self.ledger.pending.count, privacy: .public) waiting for the old one dropped")
+                ledger.dropPending()
+            }
+            listeningLog.log("ListenBrainz: connected\(self.settings.listenBrainzUser == nil ? "" : " with a new token", privacy: .public)")
             settings.listenBrainzUser = name
             persist()
             startService(token: token)
@@ -265,6 +296,7 @@ public final class ListeningController: ListeningObserver {
         // is confirmed. Every listen counted is in `ledger` already.
         await old?.stop()
         unrecorded = []
+        listeningLog.log("ListenBrainz: disconnected; \(self.ledger.pending.count, privacy: .public) waiting dropped")
         ledger.dropPending()
         tokens.delete()
         settings.listenBrainzUser = nil
@@ -354,8 +386,16 @@ public final class ListeningController: ListeningObserver {
         // after can't lose it (review, 6 December 2026). Kept to the last 14
         // days; with an account whose token is missing, listens wait for a
         // new one.
+        let before = ledger.pending.count
         ledger.prune(now: now())
-        guard ledger.add(listen, queue: settings.listenBrainzUser != nil) else { return }
+        if ledger.pending.count < before {
+            listeningLog.log("dropped \(before - self.ledger.pending.count, privacy: .public) listens waiting over 14 days")
+        }
+        guard ledger.add(listen, queue: settings.listenBrainzUser != nil) else {
+            listeningLog.log("a listen already counted was ignored")
+            return
+        }
+        listeningLog.log("counted a listen: history \(self.settings.historyOn ? "yes" : "no", privacy: .public), ListenBrainz \(self.settings.listenBrainzUser == nil ? "no" : "yes", privacy: .public)")
         if submitter != nil { unrecorded.append(listen) }
         let keepsHistory = settings.historyOn
         let art = cover?.trackID == listen.track.trackID ? cover?.artwork : nil
@@ -367,7 +407,11 @@ public final class ListeningController: ListeningObserver {
             }
             unrecorded.removeAll { $0.id == listen.id }
             if keepsHistory, settings.historyOn {
-                try? await history.append(ListeningHistory.Entry(listen, artworkID: art?.artworkID), artwork: art?.image)
+                do {
+                    try await history.append(ListeningHistory.Entry(listen, artworkID: art?.artworkID), artwork: art?.image)
+                } catch {
+                    listeningLog.error("history couldn't keep a listen: \(error.localizedDescription, privacy: .public)")
+                }
                 historyChanges += 1
                 pruneHistoryIfDue()
             }

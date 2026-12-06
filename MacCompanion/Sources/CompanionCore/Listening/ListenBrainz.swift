@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Sends a request and hands back the response. A fake stands in for tests.
 public protocol ListeningHTTP: Sendable {
@@ -82,7 +83,10 @@ public struct ListenBrainz: ScrobbleProvider {
         request.setValue(userAgent(appVersion), forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await http.send(request) else { return .unreachable }
-        guard response.statusCode == 200 else { return response.statusCode == 400 || response.statusCode == 401 ? .invalid : .unreachable }
+        guard response.statusCode == 200 else {
+            listeningLog.log("ListenBrainz answered \(response.statusCode, privacy: .public) to the token check")
+            return response.statusCode == 400 || response.statusCode == 401 ? .invalid : .unreachable
+        }
         struct Answer: Decodable {
             var valid: Bool
             var user_name: String?
@@ -133,9 +137,13 @@ public struct ListenBrainz: ScrobbleProvider {
         do {
             (_, response) = try await http.send(request)
         } catch {
+            listeningLog.log("ListenBrainz unreachable: \(error.localizedDescription, privacy: .public)")
             throw ScrobbleError.tryAgainLater(after: nil)
         }
-        if let error = Self.error(for: response) { throw error }
+        if let error = Self.error(for: response) {
+            listeningLog.log("ListenBrainz answered \(response.statusCode, privacy: .public)")
+            throw error
+        }
     }
 
     /// Nil for success.
