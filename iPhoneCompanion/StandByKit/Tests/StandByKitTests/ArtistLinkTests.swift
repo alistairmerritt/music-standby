@@ -2,7 +2,8 @@ import Foundation
 import Testing
 @testable import StandByKit
 
-/// Go to Artist only for a link that opens an artist's page (6 December 2026).
+/// View Artist in Apple Music only for a link that opens an artist's page
+/// (6 December 2026).
 @Suite struct ArtistLinkTests {
     @Test func anArtistsPageIsKept() {
         let url = URL(string: "https://music.apple.com/au/artist/lit-windows/100000001")!
