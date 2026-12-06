@@ -71,7 +71,7 @@ struct HomeView: View {
                 .animation(.easeInOut(duration: 0.8), value: backgroundMuted)
                 .modifier(HandoffBackgroundRipple())
         }
-        .environment(\.colorScheme, showsArtworkBackground && model.artwork != nil && HomeBackground.style != .none ? .dark : colorScheme)
+        .environment(\.colorScheme, homeScheme)
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationTitle("Second Chair")
         .toolbar {
@@ -80,7 +80,12 @@ struct HomeView: View {
             }
         }
         .navigationDestination(isPresented: $showsSettings) { SettingsView() }
-        .sheet(isPresented: $showsUpNext) { UpNextSheet() }
+        // In Home's scheme, as its other sheets are: not a white sheet over
+        // the dark player.
+        .sheet(isPresented: $showsUpNext) {
+            // The sheet's own presentation, bars included; nil follows the system.
+            UpNextSheet().preferredColorScheme(homeScheme == .dark ? .dark : nil)
+        }
         .overlay(alignment: .bottom) {
             if let confirmation = songActions.confirmation {
                 ConfirmationCapsule(text: confirmation)
@@ -94,7 +99,7 @@ struct HomeView: View {
         .onChange(of: songActions.confirmation) { _, new in
             if let new { AccessibilityNotification.Announcement(new).post() }
         }
-        .alert("Couldn’t Add to Library", isPresented: addFailed) {
+        .alert(LibraryChoiceSheet.failedTitle, isPresented: addFailed) {
             Button("OK") { songActions.dismissFailure() }
         } message: {
             Text(addFailureText)
@@ -190,6 +195,12 @@ struct HomeView: View {
     /// Same song, same playing or paused: only the position differs.
     private static func sameMusic(_ a: PhoneNowPlaying?, _ b: PhoneNowPlaying?) -> Bool {
         a?.isPlaying == b?.isPlaying && a?.catalogID == b?.catalogID && a?.title == b?.title
+    }
+
+    /// Dark over the song's artwork, as Apple Music's player is; otherwise
+    /// the system's. The Up Next sheet takes it too.
+    private var homeScheme: ColorScheme {
+        showsArtworkBackground && model.artwork != nil && HomeBackground.style != .none ? .dark : colorScheme
     }
 
     /// The artwork goes behind Home whenever there's a song, greyed (below)

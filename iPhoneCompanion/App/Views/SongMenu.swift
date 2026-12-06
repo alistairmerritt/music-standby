@@ -20,19 +20,19 @@ struct SongMenu: View {
             }
             // Nothing of a song that has gone: while the new one is looked
             // up, the menu has Up Next only.
-            if actions.isAbout(trackID) {
-                if actions.songURL != nil || actions.artistURL != nil {
-                    // The song by name: the open menu covers the title.
-                    Section(actions.trackTitle ?? "Apple Music") {
-                        if let url = actions.songURL {
-                            Button("Go to Album", systemImage: "square.stack") { openURL(url) }
-                        }
-                        if let url = actions.artistURL {
-                            Button("Go to Artist", systemImage: "music.microphone") { openURL(url) }
-                        }
+            if actions.isAbout(trackID), actions.songURL != nil || actions.artistURL != nil || hasLibraryItem {
+                // The song by name: the open menu covers the title. Add to
+                // Library sits under it too, so it can't be read as adding
+                // the playlist or album.
+                Section(actions.trackTitle ?? "Apple Music") {
+                    if let url = actions.songURL {
+                        Button("Go to Album", systemImage: "square.stack") { openURL(url) }
                     }
+                    if let url = actions.artistURL {
+                        Button("Go to Artist", systemImage: "music.microphone") { openURL(url) }
+                    }
+                    libraryItem
                 }
-                libraryItem
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -47,6 +47,14 @@ struct SongMenu: View {
         .tint(.primary)
         .accessibilityLabel("More")
         .accessibilityHint("Up Next, and this song in Apple Music.")
+    }
+
+    private var hasLibraryItem: Bool {
+        switch (actions.library, actions.adding) {
+        case (_, .adding), (.inLibrary, _): true
+        case (.notInLibrary, _): actions.canAddToLibrary
+        case (.unknown, _): false
+        }
     }
 
     /// Only what can be told for sure (`SongLibraryState`): nothing when it can't.

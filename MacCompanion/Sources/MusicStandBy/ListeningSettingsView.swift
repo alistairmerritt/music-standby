@@ -50,13 +50,13 @@ struct ListeningSettingsView: View {
         .formStyle(.grouped)
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
-        .alert("Turn Off Listening History?", isPresented: $confirmingHistoryOff) {
+        .alert("Turn off listening history?", isPresented: $confirmingHistoryOff) {
             Button("Turn Off and Delete", role: .destructive) { actions.setHistory(false) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Every song in your history is deleted from this Mac. This can’t be undone.")
         }
-        .alert("Delete Older Songs?", isPresented: Binding(get: { shorterRetention != nil }, set: { if !$0 { shorterRetention = nil } })) {
+        .alert("Delete older songs?", isPresented: Binding(get: { shorterRetention != nil }, set: { if !$0 { shorterRetention = nil } })) {
             Button("Delete", role: .destructive) {
                 if let shorterRetention { actions.setRetention(shorterRetention) }
                 shorterRetention = nil
@@ -67,7 +67,7 @@ struct ListeningSettingsView: View {
                  ? "Songs heard more than a month ago are deleted from this Mac. This can’t be undone."
                  : "Songs heard more than a year ago are deleted from this Mac. This can’t be undone.")
         }
-        .alert("Clear Listening History?", isPresented: $confirmingClear) {
+        .alert("Clear listening history?", isPresented: $confirmingClear) {
             Button("Clear History", role: .destructive, action: actions.clearHistory)
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -101,7 +101,7 @@ struct ListeningSettingsView: View {
                 })) {
                     Text("A Month").tag(ListeningHistory.Retention.month)
                     Text("A Year").tag(ListeningHistory.Retention.year)
-                    Text("Always").tag(ListeningHistory.Retention.forever)
+                    Text("Forever").tag(ListeningHistory.Retention.forever)
                 }
                 HStack {
                     Button("Show History", action: actions.showHistory)
@@ -148,7 +148,7 @@ struct ListeningSettingsView: View {
         } header: {
             Text("ListenBrainz")
         } footer: {
-            Text("Once you’ve heard half a song, or four minutes of it, ListenBrainz gets its title, artist, album, length and when you played it, its Apple Music link if it has one, and that Second Chair sent it. Songs played on your iPhone aren’t sent. Your listens on ListenBrainz are public.")
+            Text("Your listens on ListenBrainz are public. Once you’ve heard half a song, or four minutes of it, ListenBrainz gets its title, artist, album and length, when you played it, its Apple Music link if it has one, and that Second Chair sent it. Songs played on your iPhone aren’t sent.")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -166,7 +166,8 @@ struct ListeningSettingsView: View {
                 Link("Find Your Token", destination: ListenBrainz.tokenPage)
                 Spacer()
                 if connecting { ProgressView().controlSize(.small) }
-                Button("Connect", action: connect)
+                // With an account already, this replaces its token.
+                Button(model.settings.listenBrainzUser == nil ? "Connect" : "Update Token", action: connect)
                     .disabled(connecting || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if let problem {

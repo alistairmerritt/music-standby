@@ -604,7 +604,7 @@ private struct StatusFooter: View {
             }
             Divider()
             if model.listeningHistoryOn {
-                Button("Listening History…", action: actions.showListeningHistory)
+                Button("Listening History", action: actions.showListeningHistory)
             }
             Button("Listening Settings…", action: actions.showListeningSettings)
             Divider()

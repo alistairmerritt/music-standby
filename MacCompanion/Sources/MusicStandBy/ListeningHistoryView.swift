@@ -87,7 +87,7 @@ struct ListeningHistoryView: View {
                 ContentUnavailableView {
                     Label("No Songs Yet", systemImage: "music.note")
                 } description: {
-                    Text("Songs this Mac plays appear here once you’ve heard half of one, or four minutes.")
+                    Text("Songs this Mac plays appear here once you’ve heard half of one, or four minutes of it.")
                 }
             } else if days.isEmpty {
                 if query.isEmpty {
@@ -208,6 +208,7 @@ private struct HistoryRow: View {
                     .monospacedDigit()
                 if row.plays > 1 {
                     Text("×\(row.plays)").font(.callout)
+                        .help("Played \(row.plays) times in a row")
                 }
             }
             .foregroundStyle(.secondary)

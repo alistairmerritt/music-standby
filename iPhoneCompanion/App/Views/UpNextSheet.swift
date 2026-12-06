@@ -187,9 +187,10 @@ private struct UpNextRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let current {
-                Image(systemName: current == .playing ? "waveform" : "pause.fill")
+                // A mark, not a control: dimmed while paused.
+                Image(systemName: "waveform")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(current == .playing ? HierarchicalShapeStyle.secondary : .quaternary)
                     .accessibilityLabel(current == .playing ? "Now Playing" : "Paused")
             }
         }
