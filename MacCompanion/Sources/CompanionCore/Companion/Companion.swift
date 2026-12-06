@@ -434,12 +434,12 @@ public final class Companion {
         case .pairRequest(let request):
             pairRequests.removeAll { $0.claimID == request.claimID }
             pairRequests.append(request)
-            record("\(request.phone.name) asks to pair")
+            record("\(request.phone.name) asks to pair", logged: "a phone asks to pair")
             if autoApprovePairing { decidePairing(request.claimID, approved: true) }
         case .paired(let phone):
             pairedPhone = phone
             pairRequests.removeAll()
-            record("paired with \(phone.name)")
+            record("paired with \(phone.name)", logged: "paired with a phone")
         case .revoked(let reason):
             pairedPhone = nil
             pairRequests.removeAll()
@@ -1292,7 +1292,8 @@ public final class Companion {
             record("relay refused this Mac's credential (\(code)); registering again")
             onCredentialsRejected?()
         }
-        record("connection \(status.phase.rawValue)\(status.peerName.map { " to \($0)" } ?? "")")
+        record("connection \(status.phase.rawValue)\(status.peerName.map { " to \($0)" } ?? "")",
+               logged: "connection \(status.phase.rawValue)")
     }
 
     // MARK: Serial chain
@@ -1336,8 +1337,8 @@ public final class Companion {
 
     /// Every event also goes to macOS's own log, for diagnosing everyday use
     /// (6 December 2026): `log stream --predicate 'category == "events"'`.
-    /// Song titles stay out of it: an event that names one passes `logged`,
-    /// the same text with `<song>` instead. macOS drops these lines after
+    /// Song titles, the phone's name and the relay's address stay out of it:
+    /// an event that names one passes `logged`, the same text without it. macOS drops these lines after
     /// hours to days; nothing is kept by the app beyond the last 100 in memory.
     private static let eventLog = Logger(subsystem: "com.alistairmerritt.MusicStandBy.Mac", category: "events")
 
