@@ -112,7 +112,7 @@ final class SongActions {
         let resolvedSong: Song? = if case .song(let match)? = answer { match } else { nil }
         song = resolvedSong
         songURL = resolvedSong?.url
-        artistURL = resolvedSong?.artistURL
+        artistURL = ArtistLink.page(resolvedSong?.artistURL)
         // An add under way, or done, decides this song's state.
         guard adding == .idle else { return }
         let resolved = resolvedSong?.id.rawValue
@@ -224,7 +224,9 @@ final class SongActions {
         }
         // Not for a song that has changed while searching.
         guard let id, !Task.isCancelled else { return nil }
-        let request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
+        var request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
+        // The artist's link is an extended attribute: nil unless asked for.
+        request.properties = [.artistURL]
         guard let songs = try? await request.response().items, !Task.isCancelled else { return nil }
         return songs.first.map(Found.song) ?? .absent
     }
