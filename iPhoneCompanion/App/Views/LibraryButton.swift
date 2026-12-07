@@ -26,7 +26,8 @@ enum LibraryControlState: Equatable {
 struct LibraryButton: View {
     let state: LibraryControlState
     let action: () -> Void
-    @ScaledMetric(relativeTo: .title3) private var size: CGFloat = 22
+    /// Apple Music's star beside the title is about 21 points tall, in white.
+    @ScaledMetric(relativeTo: .title3) private var size: CGFloat = 24
 
     var body: some View {
         Group {
@@ -41,7 +42,7 @@ struct LibraryButton: View {
                     .accessibilityValue(state == .adding ? "Adding" : state.isInLibrary ? "" : "Unavailable")
             }
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.primary)
         .animation(.smooth(duration: 0.25), value: state)
     }
 
@@ -56,7 +57,7 @@ struct LibraryButton: View {
                     .transition(.opacity)
             } else {
                 Image(systemName: state.isInLibrary ? "checkmark" : "plus")
-                    .font(.system(size: min(size, 30), weight: .semibold))
+                    .font(.system(size: min(size, 32), weight: .medium))
                     .contentTransition(.symbolEffect(.replace))
                     // Checking, or unavailable: there, but it can't be tapped.
                     .opacity(state == .checking || state == .unavailable ? 0.35 : 1)

@@ -43,8 +43,9 @@ struct UpNextLine: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .frame(minHeight: compact ? 34 : 38)
-            // 44 points tall to the finger.
-            .contentShape(Rectangle().inset(by: compact ? -5 : -3))
+            // 44 points tall to the finger, all of it below the top: above
+            // it is the volume's own 44 points, which this mustn't take.
+            .contentShape(Rectangle().inset(by: compact ? -5 : -3).offset(y: compact ? 5 : 3))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(detail.map { "Up Next: \($0)" } ?? "Up Next")
