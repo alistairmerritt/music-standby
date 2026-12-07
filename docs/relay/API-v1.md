@@ -251,8 +251,8 @@ Idempotency-Key: 5C1F7A9E-2B4D-4C61-8E3F-0A9B8C7D6E5F
   `playback.shuffled` for every source, `playback.autoplayFrom` (where Autoplay's songs begin in
   `upNext`) and `playback.canShuffle` and `playback.canRepeat` (false when Music won't change
   them for what's playing, as in Autoplay). `playQueueItem` may answer `queue_changed` when the
-  song has left Up Next, and `setShuffle` and `setRepeat` `unavailable` when Music won't change
-  them. Shuffle and repeat changes reach the phone as a new revision with a
+  song has left Up Next, `setShuffle` and `setRepeat` `unavailable` when Music won't change
+  them, and `clearUpNext` `unavailable` during a station, which clearing would end. Shuffle and repeat changes reach the phone as a new revision with a
   push; Up Next alone at the same revision, read on the app's next poll. The Queue sheet shows
   each result at once, as Apple Music does, and the Mac's state then stands.
 - **`sessionID` names the session the command came from.** One that names a session must name

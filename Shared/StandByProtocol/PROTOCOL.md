@@ -186,7 +186,7 @@ Mac-side rejections:
 | `unsupported_command` | A `kind` this build doesn't know. `RelayFrame.unsupportedCommand` keeps the id so it can still be rejected |
 | `command_failed` | AppleScript ran and failed, or Music's remote protocol refused a queue command or isn't connected |
 | `queue_changed` | 7 December 2026. `playQueueItem` named a song that's no longer in Up Next |
-| `unavailable` | 7 December 2026. `setShuffle` or `setRepeat` when Music won't change it for what's playing (`canShuffle`, `canRepeat`) |
+| `unavailable` | 7 December 2026. `setShuffle` or `setRepeat` when Music won't change it for what's playing (`canShuffle`, `canRepeat`), and `clearUpNext` during a station: clearing its next song ends the station when the song playing does. The phone offers no Clear then (no shuffle, no Autoplay) |
 
 Verified Music behaviour worth knowing: `next` and `previous` while paused stay paused.
 `previous` at position 0 goes to the previous track.

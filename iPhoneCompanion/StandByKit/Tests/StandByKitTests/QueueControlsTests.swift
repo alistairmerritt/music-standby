@@ -51,6 +51,19 @@ import Testing
         #expect(!upNext.canShuffle && !upNext.canRepeat)
     }
 
+    /// Clearing a station's next song ends the station (7 December 2026).
+    @Test func aStationsUpNextHasNoClear() throws {
+        var m = state([queued("A")])
+        m.canShuffle = false
+        #expect(!(try #require(MacUpNext(m))).clearable, "a station: no Autoplay, no shuffle")
+        m.upNext = [queued("Mine"), queued("Autoplay's")]
+        m.autoplayFrom = 1
+        #expect(try #require(MacUpNext(m)).clearable, "in Autoplay, songs added to Up Next can go")
+        m.canShuffle = nil
+        m.autoplayFrom = nil
+        #expect(try #require(MacUpNext(m)).clearable, "a playlist")
+    }
+
     @Test func repeatGoesRoundAsAppleMusicsDoes() {
         #expect(QueueAction.nextRepeat(after: .off) == .all)
         #expect(QueueAction.nextRepeat(after: .all) == .one)

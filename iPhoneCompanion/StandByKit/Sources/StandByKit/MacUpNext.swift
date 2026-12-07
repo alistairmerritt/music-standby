@@ -70,7 +70,9 @@ public struct MacUpNext: Equatable, Sendable {
     }
 
     /// True when Clear has songs to take: Up Next's own, not Autoplay's.
-    public var clearable: Bool { (autoplayFrom ?? songs.count) > 0 }
+    /// Not for a station, where clearing ends it when the song playing does
+    /// (7 December 2026): Music won't shuffle one, and it has no Autoplay.
+    public var clearable: Bool { (autoplayFrom ?? songs.count) > 0 && (canShuffle || autoplayFrom != nil) }
 
     /// The Mac sends at most `PlaybackMessage.upNextLimit` songs, so a full
     /// list may go on past its end.

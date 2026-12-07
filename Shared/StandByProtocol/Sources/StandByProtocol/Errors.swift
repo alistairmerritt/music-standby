@@ -25,6 +25,7 @@ public struct ErrorCode: RawRepresentable, Codable, Hashable, Sendable, Expressi
     public static let queueChanged: ErrorCode = "queue_changed"
     /// `setShuffle`, `setRepeat`: Music won't change it for what's playing,
     /// as in Autoplay (the message's `canShuffle` and `canRepeat`).
+    /// `clearUpNext`: during a station, which clearing would end.
     public static let unavailable: ErrorCode = "unavailable"
 
     // Transport and relay.

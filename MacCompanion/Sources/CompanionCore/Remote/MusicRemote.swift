@@ -126,6 +126,8 @@ public enum QueueEditOutcome: Equatable, Sendable {
     case done
     /// Up Next no longer has the song.
     case changed
+    /// Music shouldn't be asked: Clear would end a station.
+    case unavailable
     /// Music couldn't be reached, or refused.
     case failed(String)
 }
@@ -336,10 +338,17 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
     /// Up Next's songs, each with its item number and the title Music
     /// gives it there.
     private func queueItems(in body: Data) -> [(entry: DMAPNode, item: UInt64, title: String)] {
-        (DMAPNode.parse(body).first("mlcl")?.all("mlit") ?? []).compactMap { entry in
+        let items = (DMAPNode.parse(body).first("mlcl")?.all("mlit") ?? []).compactMap { entry -> (entry: DMAPNode, item: UInt64, title: String)? in
             guard let spec = entry.all("ceQs").first?.value, spec.count == 16 else { return nil }
             return (entry, spec.suffix(4).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }, entry.all("ceQn").first?.string ?? "")
         }
+        // Only as many as Up Next's sections count. With a station's next
+        // song cleared, Music listed the song playing as an item outside
+        // every section (7 December 2026), and the phone showed it as next.
+        let sections = queueSections(in: body)
+        guard !sections.isEmpty else { return items }
+        let counted = sections.filter { ![Self.historySection, Self.currentSection].contains($0.key) }.reduce(0) { $0 + Int(clamping: $1.count) }
+        return Array(items.prefix(counted))
     }
 
     /// The table's catalogue ID for an Up Next song, unless the table names
@@ -676,7 +685,9 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
         do {
             let body = try await get("/ctrl-int/1/playqueue-contents?span=\(PlaybackMessage.upNextLimit)")
             status = .connected
-            for section in queueSections(in: body) where Self.clearable(section.key) {
+            let sections = queueSections(in: body)
+            if Self.isStation(sections, canShuffle: try? await playModes().canShuffle) { return .unavailable }
+            for section in sections where Self.clearable(section.key) {
                 let answer = try await control("/ctrl-int/1/playqueue-edit?command=clear&mode=0x\(String(format: "%08x", section.key))")
                 guard answer == 200 || answer == 204 else { return .failed("Music answered clear with \(answer)") }
             }
@@ -721,6 +732,14 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
     /// the song loaded stays, paused or playing (7 December 2026, on `main`).
     /// Not the history, the song loaded or Autoplay: Music's own Clear leaves
     /// Autoplay, and Music tops it up again at once.
+    /// A station keeps its next song in Up Next's own section (`main`), and
+    /// clearing it ends the station when the song playing does: Next did
+    /// nothing, then Music stopped (7 December 2026). Music won't shuffle a
+    /// station, as in Autoplay, but a station has no Autoplay section.
+    static func isStation(_ sections: [QueueSection], canShuffle: Bool?) -> Bool {
+        canShuffle == false && !sections.contains { $0.key == autoplaySection } && sections.contains { clearable($0.key) }
+    }
+
     static func clearable(_ key: UInt64) -> Bool {
         ![historySection, currentSection, autoplaySection].contains(key)
     }

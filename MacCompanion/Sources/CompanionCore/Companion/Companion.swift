@@ -556,7 +556,8 @@ public final class Companion {
             case .queueChanged:
                 ack = reject(command, .queueChanged, "Up Next no longer has that song")
             case .unavailable:
-                ack = reject(command, .unavailable, "Music won't change \(command.kind == .setShuffle ? "shuffle" : "repeat") for what's playing")
+                ack = reject(command, .unavailable, command.kind == .clearUpNext ? "Clearing a station's Up Next would end it"
+                             : "Music won't change \(command.kind == .setShuffle ? "shuffle" : "repeat") for what's playing")
             case .performed:
                 performed = true
                 // The queue's controls change the queue under the same song:
@@ -612,6 +613,7 @@ public final class Companion {
         switch edit {
         case .done: return .performed
         case .changed: return .queueChanged
+        case .unavailable: return .unavailable
         case .failed(let reason): return .failed(reason)
         }
     }

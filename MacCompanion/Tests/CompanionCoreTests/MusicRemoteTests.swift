@@ -758,6 +758,40 @@ private enum Sources {
         #expect(edits(music) == ["/ctrl-int/1/playqueue-edit?command=clear&mode=0x6d61696e&session-id=850003812"])
     }
 
+    /// A station, measured on 7 December 2026: its next song in `main`,
+    /// shuffle and repeat unavailable (`caas`, `caar` 1), no Autoplay.
+    private func station(next: Bool) -> Data {
+        let sections = [Fake.node("mlit", Fake.u32("ceQk", 0x6869_7374), Fake.u32("ceQi", 0), Fake.u32("ceQm", 200)),
+                        Fake.node("mlit", Fake.u32("ceQk", 0x6375_7272), Fake.u32("ceQi", 0), Fake.u32("ceQm", 1))]
+            + (next ? [Fake.node("mlit", Fake.u32("ceQk", 0x6D61_696E), Fake.u32("ceQi", 1), Fake.u32("ceQm", 1))] : [])
+        // Music lists one song either way: the next, or once that's cleared,
+        // the song playing, outside every section.
+        return Fake.node("ceQR", Fake.u32("mstt", 200), Fake.node("mlcl", DMAPNode.encode("ceQS", children: sections),
+            Fake.node("mlit", Fake.spec(item: 99999), Fake.text("ceQn", next ? "Harbour Lights" : "Paper Lanterns"), Fake.text("ceQr", "Nobody"))))
+    }
+
+    @Test func aStationsUpNextIsntCleared() async {
+        let music = music()
+        music.setAnswer("/ctrl-int/1/playqueue-contents", 200, station(next: true))
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 200,
+                        Fake.node("cmst", Fake.u32("mstt", 200), Fake.u32("caas", 1), Fake.u32("caar", 1)))
+        #expect(await client(music).clearUpNext() == .unavailable)
+        #expect(edits(music).isEmpty, "clearing would end the station")
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 200,
+                        Fake.node("cmst", Fake.u32("mstt", 200), Fake.u32("caas", 2), Fake.u32("caar", 6)))
+        #expect(await client(music).clearUpNext() == .done, "a playlist with Autoplay off is cleared")
+    }
+
+    @Test func theSongPlayingListedOutsideEverySectionIsntUpNext() async throws {
+        let music = music()
+        music.setAnswer("/ctrl-int/1/playqueue-contents", 200, station(next: false))
+        let queue = try #require(await client(music).queue(current: song("71f8d70086b0c8d9")))
+        #expect(queue.upNext.isEmpty)
+        music.setAnswer("/ctrl-int/1/playqueue-contents", 200, station(next: true))
+        #expect(try #require(await client(music).queue(current: song("71f8d70086b0c8d9"))).upNext.map(\.title) == ["Harbour Lights"])
+        #expect(MusicRemoteClient.isStation([], canShuffle: false) == false, "nothing to clear")
+    }
+
     @Test func autoplayBeginsAfterUpNextsOwnSongs() {
         typealias Section = MusicRemoteClient.QueueSection
         let main = Section(key: 0x6D61_696E, start: 1, count: 9), auto = Section(key: 0x6175_746F, start: 10, count: 10)
