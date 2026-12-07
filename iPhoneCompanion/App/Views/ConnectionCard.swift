@@ -46,7 +46,9 @@ struct ConnectionCard: View {
         .padding(14)
         .background(.fill.quaternary, in: .rect(cornerRadius: 18))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(macName), \(label)")
+        // With the line under the name, which says what to do: the label
+        // alone left VoiceOver without it (8 December 2026).
+        .accessibilityLabel(detail.map { "\(macName), \(label). \($0)" } ?? "\(macName), \(label)")
     }
 
     private var pill: some View {

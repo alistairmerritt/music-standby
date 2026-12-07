@@ -42,6 +42,10 @@ struct HomeView: View {
     /// Room kept for two Continue Listening actions, each a button and its
     /// line, so the player never gives away height a second one needs.
     @ScaledMetric(relativeTo: .footnote) private var twoContinueActions: CGFloat = 196
+    /// Home's first moments, before the app has asked the relay to connect:
+    /// the model starts out disconnected, which showed "Not Connected" and
+    /// Reconnect for a moment at every launch (8 December 2026).
+    @State private var launching = true
     #if DEBUG
     /// `-screenshotConnectionCycle`: the connection's states in turn.
     @State private var cycledConnection: ConnectionState?
@@ -65,6 +69,13 @@ struct HomeView: View {
             // The card comes and goes with the panel's own spring; with
             // Reduce Motion, a short fade.
             .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.45), value: showsCard)
+            // Show on Lock Screen leaving lets Continue Listening settle to
+            // the floor, the same way.
+            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.45), value: model.isNowPlayingEnabled)
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(3))
+            launching = false
         }
         // The container's height is already inside the safe areas.
         .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
@@ -389,6 +400,10 @@ struct HomeView: View {
         if let cycledConnection { return cycledConnection }
         if let state = HomeScreenshot.connection { return state }
         #endif
+        // Nothing in the app disconnects on purpose: with a paired Mac, this
+        // is the moment before the app connects. Shown as connecting, unless
+        // it lasts.
+        if launching, model.connection == .disconnected, model.pairedMac != nil { return .connecting }
         return model.connection
     }
 
