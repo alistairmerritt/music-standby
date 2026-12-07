@@ -39,6 +39,8 @@ struct NowPlayingPanel: View {
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
+    /// The capsule above the title ("Last played on Mac"), as laid out.
+    @State private var labelHeight: CGFloat = 24
 
     var body: some View {
         if let attributes, let track = attributes.track {
@@ -171,10 +173,11 @@ struct NowPlayingPanel: View {
 
     @ViewBuilder private func song(track: SessionTrack, stacked: Bool) -> some View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-                             : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+                             : AnyLayout(HStackLayout(alignment: .songMiddle, spacing: 16))
+        let artworkSize = stacked ? 180 : spacing.artwork
         layout {
             HandoffArtwork {
-                Artwork(image: model.artwork, size: stacked ? 180 : spacing.artwork)
+                Artwork(image: model.artwork, size: artworkSize)
             }
                 // Greyed while the iPhone plays and the Mac is paused: this is
                 // the Mac's song, not what's playing (Alistair, 21 November 2026).
@@ -183,6 +186,7 @@ struct NowPlayingPanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 if let label {
                     label.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { labelHeight = $0 }
                 }
                 // Apple Music's player: the title and artist the same size,
                 // the title semibold, set line on line. The album, which
@@ -208,6 +212,14 @@ struct NowPlayingPanel: View {
                         .padding(.top, 3)
                 }
                 .opacity(dimsMacSong ? 0.45 : 1)
+                // The song stays where it was when the capsule comes above it
+                // (8 December 2026): the title, artist and album keep their
+                // middle on the artwork's, and the capsule takes room above
+                // them, unless that would rise past the artwork's top.
+                .alignmentGuide(.songMiddle) { block in
+                    let above = label == nil ? 0 : labelHeight + 4
+                    return max((block.height - above) / 2, min(block.height / 2, artworkSize / 2 - above))
+                }
             }
             .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -554,4 +566,13 @@ struct TransportControls: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
+}
+
+extension VerticalAlignment {
+    /// The song's middle beside its artwork: the title, artist and album's
+    /// middle, not the middle of everything in the text column.
+    private enum SongMiddle: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+    }
+    static let songMiddle = VerticalAlignment(SongMiddle.self)
 }

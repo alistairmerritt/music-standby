@@ -177,14 +177,21 @@ struct ContinueListeningArea: View {
             .disabled(working != nil || (direction == .toMac && !toMacEnabled))
             .accessibilityHint(detail)
             if result == nil {
-                Text(detail)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .contentTransition(.interpolate)
-                    .accessibilityHidden(true)
-                    .opacity(direction == .toMac && !toMacEnabled ? 0.5 : 1)
+                // Home keeps this area on the floor (8 December 2026), so a
+                // line more or less here would move the button above it. Two
+                // lines held: the tapped button stays put through a
+                // hand-over, whichever words come under it.
+                ZStack(alignment: .top) {
+                    Text(verbatim: "\n").font(.footnote).hidden()
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .contentTransition(.interpolate)
+                        .opacity(direction == .toMac && !toMacEnabled ? 0.5 : 1)
+                }
+                .accessibilityHidden(true)
             }
         }
     }

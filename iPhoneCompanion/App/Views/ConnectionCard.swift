@@ -15,8 +15,12 @@ struct ConnectionCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // At the largest text sizes the icon goes above the name, so the
+        // words get the card's whole width (8 December 2026).
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                                                  : AnyLayout(HStackLayout(spacing: 12))
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+            layout {
                 Image(systemName: "laptopcomputer")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(tone.color)
@@ -40,7 +44,7 @@ struct ConnectionCard: View {
                 Button("Reconnect", action: reconnect)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .padding(.leading, 52)
+                    .padding(.leading, typeSize.isAccessibilitySize ? 0 : 52)
             }
         }
         .padding(14)
@@ -73,7 +77,7 @@ struct ConnectionCard: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(macName)
                 .font(.headline)
-                .lineLimit(2)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                 .fixedSize(horizontal: false, vertical: true)
             pill.padding(.top, 4)
             detailText
