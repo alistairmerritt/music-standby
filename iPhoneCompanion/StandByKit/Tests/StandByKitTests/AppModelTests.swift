@@ -40,15 +40,19 @@ actor FakeTransport: PlaybackTransport {
     }
     /// Commands of these kinds get no answer in time, as from a slow Mac.
     private var unanswered: Set<CommandKind> = []
-    /// Commands of these kinds the Mac refuses.
+    /// Commands of these kinds the Mac refuses, with this code.
     private var refused: Set<CommandKind> = []
+    private var refusal: ErrorCode = .noCurrentTrack
     func leaveUnanswered(_ kinds: Set<CommandKind>) { unanswered = kinds }
-    func refuse(_ kinds: Set<CommandKind>) { refused = kinds }
+    func refuse(_ kinds: Set<CommandKind>, with code: ErrorCode = .noCurrentTrack) {
+        refused = kinds
+        refusal = code
+    }
 
     func send(_ command: RemoteCommand) throws -> CommandAck {
         sent.append(command)
         if unanswered.contains(command.kind) { throw TransportError.macUnreachable }
-        if refused.contains(command.kind) { return .rejected(command.id, revision: 1, ProtocolError(.noCurrentTrack)) }
+        if refused.contains(command.kind) { return .rejected(command.id, revision: 1, ProtocolError(refusal)) }
         return .accepted(command.id, revision: 1)
     }
     func artwork(id: String) throws -> Data { throw TransportError.artworkUnavailable }

@@ -122,6 +122,9 @@ public actor MusicController {
         case failed(String)
         /// `selectOutput` named an id that isn't in Music's device list.
         case outputNotFound
+        /// The song the phone tapped in Up Next has gone from it. Only from
+        /// Music's remote protocol (7 December 2026), never AppleScript.
+        case queueChanged
     }
 
     /// Sends one command. Does not wait for Music to settle or re-read it.

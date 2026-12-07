@@ -18,6 +18,11 @@ public actor MockTransport: PlaybackTransport {
     private var revision: UInt64 = 0
     private var volume = 0.5
     private var outputs: [AudioOutput]
+    /// The queue's controls (7 December 2026). Shuffle reorders Up Next, the
+    /// same way each time; Clear empties it until the next song.
+    private var shuffled = false
+    private var repeatMode: RepeatMode = .off
+    private var cleared = false
 
     /// Moves on to the next song when this one ends, as a Mac does.
     private var songEnd: Task<Void, Never>?
@@ -118,7 +123,29 @@ public actor MockTransport: PlaybackTransport {
             index = library.index(after: index)
             elapsed = 0
             isPlaying = true
+        case .playQueueItem:
+            let following = upNext
+            guard command.hasRequiredValue, let place = command.queueIndex, following.indices.contains(place),
+                  following[place].title == command.title,
+                  let chosen = library.tracks.firstIndex(where: { $0.title == following[place].title }) else {
+                return .rejected(command.id, revision: revision, ProtocolError(.queueChanged))
+            }
+            index = chosen
+            elapsed = 0
+            isPlaying = true
+        case .setShuffle:
+            guard let on = command.shuffle else { return rejected(command) }
+            elapsed = position(at: date)
+            shuffled = on
+        case .setRepeat:
+            guard command.hasRequiredValue, let mode = command.repeatMode else { return rejected(command) }
+            elapsed = position(at: date)
+            repeatMode = mode
+        case .clearUpNext:
+            elapsed = position(at: date)
+            cleared = true
         }
+        if [.next, .previous, .playStation, .playQueueItem].contains(command.kind) { cleared = false }
         anchor = date
         emitPlayback()
         return CommandAck(commandID: command.id, accepted: true, revision: revision)
@@ -161,6 +188,7 @@ public actor MockTransport: PlaybackTransport {
             position -= library.tracks[index].duration
             index = library.index(after: index)
         }
+        cleared = false
         elapsed = position
         anchor = date
         emitPlayback()
@@ -180,13 +208,17 @@ public actor MockTransport: PlaybackTransport {
             volume: volume,
             outputs: outputs,
             upNext: upNext,
-            musicConnection: musicConnection
+            musicConnection: musicConnection,
+            repeatMode: repeatMode,
+            shuffled: shuffled,
+            queueControls: true
         )))
     }
 
     /// The songs after this one, in order, for the Up Next sheet: invented,
     /// like the rest of the demo, and without catalogue IDs (5 December 2026).
     private var upNext: [QueuedTrack] {
+        guard !cleared else { return [] }
         var following: [QueuedTrack] = []
         var next = library.index(after: index)
         while next != index {
@@ -194,6 +226,8 @@ public actor MockTransport: PlaybackTransport {
             following.append(QueuedTrack(catalogID: nil, title: song.title, artist: song.artist, album: song.album, duration: song.duration))
             next = library.index(after: next)
         }
-        return following
+        // Every other song, then the rest: a shuffle that's the same each time.
+        guard shuffled else { return following }
+        return following.enumerated().sorted { ($0.offset % 2, $0.offset) < ($1.offset % 2, $1.offset) }.map(\.element)
     }
 }

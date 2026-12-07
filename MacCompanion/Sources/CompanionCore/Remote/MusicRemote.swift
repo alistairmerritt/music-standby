@@ -29,11 +29,16 @@ public struct RemoteQueue: Equatable, Sendable {
     public var shuffledLibrary: Bool?
     public var fromAppleMusic: Bool?
     public var repeatMode: RepeatMode?
-    /// Music's shuffle, sent with `fromAppleMusic`.
+    /// Music's shuffle. Sent with `fromAppleMusic` until 7 December 2026,
+    /// with any source since.
     public var shuffled: Bool?
+    /// True when the remote that read this takes the queue's commands
+    /// (`MusicRemoteQueueing`): the phone then shows its controls.
+    public var queueControls: Bool?
 
     public init(catalogID: String?, upNext: [QueuedTrack], playlist: PlaylistPlace? = nil, album: AlbumPlace? = nil,
-                shuffledLibrary: Bool? = nil, fromAppleMusic: Bool? = nil, repeatMode: RepeatMode? = nil, shuffled: Bool? = nil) {
+                shuffledLibrary: Bool? = nil, fromAppleMusic: Bool? = nil, repeatMode: RepeatMode? = nil, shuffled: Bool? = nil,
+                queueControls: Bool? = nil) {
         self.catalogID = catalogID
         self.upNext = upNext
         self.playlist = playlist
@@ -42,6 +47,7 @@ public struct RemoteQueue: Equatable, Sendable {
         self.fromAppleMusic = fromAppleMusic
         self.repeatMode = repeatMode
         self.shuffled = shuffled
+        self.queueControls = queueControls
     }
 
     /// What a hand-over carries apart from the songs: where they come from,
@@ -86,6 +92,26 @@ extension MusicRemotePlaying {
     public func playInLibrary(_ catalogID: String, beforeStart: @escaping @Sendable () async -> Void) async -> PlaylistPlayOutcome {
         .failed("this remote can't play from the library")
     }
+}
+
+/// The queue's controls (7 December 2026): play a song from Up Next, as
+/// tapping it in Music does, and clear Up Next. Shuffle and repeat go by
+/// AppleScript, as for a hand-over.
+public protocol MusicRemoteQueueing: Sendable {
+    /// Plays the song the phone showed at `index` of Up Next (from 0). Music
+    /// is read first: a song that has moved since is found again by its
+    /// title and catalogue ID. Music drops the songs above it from Up Next.
+    func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome
+    /// Empties Up Next. The song playing carries on.
+    func clearUpNext() async -> QueueEditOutcome
+}
+
+public enum QueueEditOutcome: Equatable, Sendable {
+    case done
+    /// Up Next no longer has the song.
+    case changed
+    /// Music couldn't be reached, or refused.
+    case failed(String)
 }
 
 public enum PlaylistPlayOutcome: Equatable, Sendable {
@@ -152,7 +178,7 @@ public struct URLSessionLocalHTTP: LocalHTTP {
 /// starts a library playlist from a song (`playspec`), and `playAlbum` and
 /// `playInLibrary` start a library album from one (`cue`). Everything else
 /// only reads: it never skips or changes volume.
-public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
+public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRemoteQueueing {
     public static let libraryRefreshInterval: TimeInterval = 60
 
     private let pairing: MusicRemotePairing
@@ -218,11 +244,14 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
             case .playlist(let place)?: queue.playlist = place
             case .album(let place)?: queue.album = place
             case .shuffledLibrary?: queue.shuffledLibrary = true
-            case .appleMusic?:
-                queue.fromAppleMusic = true
-                queue.shuffled = modes.map { $0.shuffled ? true : false }
+            case .appleMusic?: queue.fromAppleMusic = true
             case .unknown?, nil: break
             }
+            // Whatever the source, since the queue's Shuffle button shows it
+            // (7 December 2026). Before, only with `fromAppleMusic`: the
+            // phone's hand-over still reads it only then.
+            queue.shuffled = modes?.shuffled
+            queue.queueControls = true
             return queue
         } catch Failure.unpaired {
             status = .unpaired
@@ -566,6 +595,68 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
         status = .connected
         guard answer == 200 || answer == 204 else { return .failed("Music answered cue with \(answer)") }
         return .played(index: index)
+    }
+
+    // MARK: The queue's controls (7 December 2026)
+
+    public func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome {
+        do {
+            // Catalogue IDs tell apart songs of the same name. The companion's
+            // queue reads have usually read the library already.
+            if catalogByItemID.isEmpty { try await refreshLibrary() }
+            let body = try await get("/ctrl-int/1/playqueue-contents?span=\(PlaybackMessage.upNextLimit)")
+            status = .connected
+            guard let place = Self.locate(title: title, catalogID: catalogID, near: index, in: upNext(from: body)) else {
+                return .changed
+            }
+            let answer = try await control("/ctrl-int/1/playqueue-edit?command=playnow&index=\(place + Self.playNowFirst)")
+            guard answer == 200 || answer == 204 else { return .failed("Music answered playnow with \(answer)") }
+            return .done
+        } catch Failure.unpaired {
+            status = .unpaired
+            return .failed("Music has forgotten this remote")
+        } catch {
+            status = .unreachable
+            port = nil
+            session = nil
+            return .failed("Music's remote protocol didn't answer")
+        }
+    }
+
+    public func clearUpNext() async -> QueueEditOutcome {
+        do {
+            let answer = try await control(Self.clearUpNextPath)
+            status = .connected
+            guard answer == 200 || answer == 204 else { return .failed("Music answered clear with \(answer)") }
+            return .done
+        } catch Failure.unpaired {
+            status = .unpaired
+            return .failed("Music has forgotten this remote")
+        } catch {
+            status = .unreachable
+            port = nil
+            session = nil
+            return .failed("Music's remote protocol didn't answer")
+        }
+    }
+
+    /// `playnow`'s index for Up Next's first song. SPIKE: to be measured.
+    static let playNowFirst = 1
+    /// SPIKE: to be measured.
+    static let clearUpNextPath = "/ctrl-int/1/playqueue-edit?command=clear&mode=0x75706e78"
+
+    /// Where the song the phone showed at `index` is in Up Next now: still
+    /// there, or the nearest place with the same song (a song that ends in
+    /// between moves the rest up by one), or nil when it has gone. The same
+    /// title, ignoring case and accents, and the same catalogue ID when both
+    /// have one.
+    static func locate(title: String, catalogID: String?, near index: Int, in songs: [QueuedTrack]) -> Int? {
+        func same(_ song: QueuedTrack) -> Bool {
+            guard song.title.compare(title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame else { return false }
+            if let catalogID, let other = song.catalogID { return catalogID == other }
+            return true
+        }
+        return songs.indices.filter { same(songs[$0]) }.min { abs($0 - index) < abs($1 - index) }
     }
 
     private func libraryDatabase() async throws -> UInt64 {

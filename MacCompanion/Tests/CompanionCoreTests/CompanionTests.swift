@@ -926,6 +926,97 @@ import StandByProtocol
         #expect(r.companion.message?.upNext?.count == 2)
     }
 
+    // MARK: The queue's controls (7 December 2026)
+
+    /// Music's remote protocol with the queue's controls: shuffle and repeat
+    /// as the fake Music has them, and a queue a clear empties.
+    private actor QueueRemote: MusicRemoteReading, MusicRemoteQueueing {
+        let music: FakeMusic
+        var edit: QueueEditOutcome = .done
+        private(set) var played: [String] = []
+        private(set) var clears = 0
+        private(set) var reads = 0
+        init(music: FakeMusic) { self.music = music }
+        func answer(_ edit: QueueEditOutcome) { self.edit = edit }
+        func queue(current track: MusicTrack?) async -> RemoteQueue? {
+            reads += 1
+            let upNext = clears > 0 ? [] : [QueuedTrack(catalogID: "2", title: "Small Hours", artist: "Fen Lights", duration: 252)]
+            return RemoteQueue(catalogID: "1", upNext: upNext, repeatMode: music.repeatMode, shuffled: music.shuffle, queueControls: true)
+        }
+        func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome {
+            played.append("\(index) \(title) \(catalogID ?? "-")")
+            if edit == .done { music.startNextSong() }
+            return edit
+        }
+        func clearUpNext() async -> QueueEditOutcome {
+            if edit == .done { clears += 1 }
+            return edit
+        }
+    }
+
+    private func ack(_ r: Rig, _ command: RemoteCommand) async -> CommandAck? {
+        let id = await r.relay.simulate(command)
+        await eventually { await r.relay.ack(for: id) != nil }
+        return await r.relay.ack(for: id)
+    }
+
+    @Test func shuffleAndRepeatGoToMusicAndReachThePhoneAtOnce() async throws {
+        let r = await rig()
+        let remote = QueueRemote(music: r.music)
+        r.companion.remote = remote
+        #expect(await eventually { await states(r.relay).last?.queueControls == true })
+        let before = try #require(await states(r.relay).last)
+        #expect(before.shuffled == false)
+        #expect(await ack(r, .setShuffle(true))?.accepted == true)
+        #expect(r.music.shuffle)
+        #expect(await eventually { await states(r.relay).last?.shuffled == true }, "Music's queue read again, not the last answer")
+        #expect(try #require(await states(r.relay).last).revision > before.revision, "a new revision: the phone is told")
+        #expect(await ack(r, .setRepeat(.one))?.accepted == true)
+        #expect(r.music.repeatMode == .one)
+        #expect(await eventually { await states(r.relay).last?.repeatMode == .one })
+    }
+
+    @Test func aSongTappedInUpNextPlays() async throws {
+        let r = await rig()
+        let remote = QueueRemote(music: r.music)
+        r.companion.remote = remote
+        await eventually { await states(r.relay).last?.queueControls == true }
+        let title = r.music.current.title
+        #expect(await ack(r, .playQueueItem(at: 0, title: "Small Hours", catalogID: "2"))?.accepted == true)
+        #expect(await remote.played == ["0 Small Hours 2"])
+        #expect(await eventually { await states(r.relay).last?.track?.title != title })
+        #expect(r.companion.events.contains { $0.text.hasPrefix("command playQueueItem 0 → accepted") })
+        #expect(!r.companion.events.contains { $0.text.contains("Small Hours") }, "the log has the place, never the title")
+    }
+
+    @Test func aSongGoneFromUpNextIsRefusedAsChanged() async throws {
+        let r = await rig()
+        let remote = QueueRemote(music: r.music)
+        r.companion.remote = remote
+        await remote.answer(.changed)
+        let refused = try #require(await ack(r, .playQueueItem(at: 0, title: "Small Hours", catalogID: nil)))
+        #expect(refused.error?.code == .queueChanged)
+        await remote.answer(.failed("Music answered playnow with 403"))
+        #expect(await ack(r, .clearUpNext())?.error?.code == .commandFailed)
+    }
+
+    @Test func clearEmptiesUpNextAndThePhoneHearsOfIt() async throws {
+        let r = await rig()
+        r.companion.remote = QueueRemote(music: r.music)
+        #expect(await eventually { await states(r.relay).last?.upNext?.count == 1 })
+        #expect(await ack(r, .clearUpNext())?.accepted == true)
+        #expect(await eventually { await states(r.relay).last?.upNext == [] })
+    }
+
+    @Test func withoutMusicsRemoteProtocolTheQueueCommandsFail() async throws {
+        let r = await rig()
+        #expect(await ack(r, .clearUpNext())?.error?.code == .commandFailed)
+        #expect(await ack(r, .playQueueItem(at: 0, title: "Small Hours", catalogID: nil))?.error?.code == .commandFailed)
+        let invalid = RemoteCommand(kind: .playQueueItem, title: "Small Hours", queueIndex: 30)
+        #expect(await ack(r, invalid)?.error?.code == .invalidRequest)
+        #expect(await states(r.relay).last?.queueControls == nil, "no queue read: no controls")
+    }
+
     private struct ConnectionRemote: MusicRemoteReading {
         let forgotten: Bool
         func queue(current track: MusicTrack?) async -> RemoteQueue? { nil }

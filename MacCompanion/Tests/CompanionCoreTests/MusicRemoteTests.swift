@@ -684,3 +684,72 @@ private enum Sources {
         #expect(await calls.count == 1)
     }
 }
+
+// MARK: The queue's controls (7 December 2026)
+
+@Suite struct MusicRemoteQueueControlTests {
+    private func edits(_ music: FakeDACP) -> [String] {
+        music.asked.withLock { $0 }.filter { $0.hasPrefix("/ctrl-int/1/playqueue-edit") || $0.hasPrefix("/ctrl-int/1/cue") }
+    }
+
+    private func music() -> FakeDACP {
+        let music = standardMusic()
+        music.setAnswer("/ctrl-int/1/playqueue-edit", 204, Data())
+        music.setAnswer("/ctrl-int/1/cue", 204, Data())
+        return music
+    }
+
+    @Test func playsTheSongWhereThePhoneSawIt() async {
+        let music = music()
+        #expect(await client(music).playUpNext(at: 1, title: "Not in the library", catalogID: nil) == .done)
+        #expect(edits(music) == ["/ctrl-int/1/playqueue-edit?command=playnow&index=\(1 + MusicRemoteClient.playNowFirst)&session-id=850003812"])
+    }
+
+    /// A song that ends in between moves Up Next up by one.
+    @Test func findsTheSongWhereItIsNow() async {
+        let music = music()
+        #expect(await client(music).playUpNext(at: 1, title: "ticket hall", catalogID: "1000000994") == .done)
+        #expect(edits(music).first?.contains("index=\(0 + MusicRemoteClient.playNowFirst)&") == true)
+    }
+
+    @Test func saysUpNextHasChangedWhenTheSongHasGone() async {
+        let music = music()
+        #expect(await client(music).playUpNext(at: 0, title: "Small Hours", catalogID: nil) == .changed)
+        #expect(await client(music).playUpNext(at: 0, title: "Ticket Hall", catalogID: "1000000001") == .changed,
+                "the same title, another song")
+        #expect(edits(music).isEmpty, "Music isn't told anything")
+    }
+
+    @Test func aRefusalIsAFailure() async {
+        let music = music()
+        music.setAnswer("/ctrl-int/1/playqueue-edit", 403, Data())
+        #expect(await client(music).playUpNext(at: 0, title: "Ticket Hall", catalogID: nil) == .failed("Music answered playnow with 403"))
+        #expect(await client(music).clearUpNext() == .failed("Music answered clear with 403"))
+    }
+
+    @Test func clearsUpNext() async {
+        let music = music()
+        #expect(await client(music).clearUpNext() == .done)
+        #expect(edits(music) == ["\(MusicRemoteClient.clearUpNextPath)&session-id=850003812"])
+    }
+
+    @Test func locatesTheNearestCopyOfTheSong() {
+        let songs = ["A", "B", "A", "Café"].map { QueuedTrack(catalogID: nil, title: $0, artist: "X", duration: 1) }
+        #expect(MusicRemoteClient.locate(title: "A", catalogID: nil, near: 3, in: songs) == 2)
+        #expect(MusicRemoteClient.locate(title: "a", catalogID: nil, near: 1, in: songs) == 0, "a tie goes to the earlier: songs move up")
+        #expect(MusicRemoteClient.locate(title: "cafe", catalogID: nil, near: 0, in: songs) == 3)
+        #expect(MusicRemoteClient.locate(title: "D", catalogID: nil, near: 0, in: songs) == nil)
+    }
+
+    /// The phone's Shuffle button shows Music's shuffle whatever the source;
+    /// it used to come only for Apple Music outside the library.
+    @Test func sendsShuffleWhateverTheSourceAndSaysItTakesTheControls() async throws {
+        let music = music()
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 200, Fake.node("cmst", Fake.u32("mstt", 200), Fake.u32("cash", 1), Fake.u32("carp", 2)))
+        let queue = try #require(await client(music).queue(current: song("71f8d70086b0c8d9")))
+        #expect(queue.fromAppleMusic == nil)
+        #expect(queue.shuffled == true)
+        #expect(queue.repeatMode == .all)
+        #expect(queue.queueControls == true)
+    }
+}

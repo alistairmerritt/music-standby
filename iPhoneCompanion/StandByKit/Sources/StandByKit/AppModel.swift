@@ -50,6 +50,9 @@ public final class AppModel {
     /// Next sheet. Nil when the Mac has no song or can't read its queue
     /// (5 December 2026).
     public private(set) var macUpNext: MacUpNext?
+    /// The queue's controls sent but not yet seen in the Mac's state
+    /// (7 December 2026). The queue shows them done at once.
+    private var pendingQueue: [PendingQueueAction] = []
 
     public let sessionController: any RemoteSessionControlling
     public let container: SharedContainer
@@ -283,6 +286,7 @@ public final class AppModel {
         macTrack = nil
         macIsPlaying = false
         macUpNext = nil
+        pendingQueue = []
         assignedSessionID = nil
         macMusicConnection = nil
         macSongHasNoCatalogID = false
@@ -421,6 +425,67 @@ public final class AppModel {
         }
     }
 
+    // MARK: The queue's controls (7 December 2026)
+
+    /// What the queue shows: the Mac's Up Next, with the queue's controls
+    /// that the Mac's state doesn't show yet already done.
+    public var queueUpNext: MacUpNext? {
+        guard let macUpNext else { return nil }
+        return pendingQueue.reduce(macUpNext) { $1.applied(to: $0) }
+    }
+
+    /// The song a tap in the queue starts: the queue shows it playing until
+    /// the Mac's state names its new song.
+    public var queueSongStarting: QueuedTrack? {
+        for pending in pendingQueue.reversed() {
+            if case .play(let row) = pending.action, pending.trackID == macUpNext?.trackID { return row.song }
+        }
+        return nil
+    }
+
+    /// How long the queue shows an action as done without the Mac's state
+    /// agreeing: the app reads the Mac's state 0.7 s after the Mac
+    /// acknowledges, then every 5 s.
+    static let queueHold: TimeInterval = 8
+
+    /// Sends one of the queue's controls to the Mac, showing it done at
+    /// once. Nil when the Mac took it; otherwise why not, for an alert, and
+    /// the queue shows the Mac's state again.
+    public func perform(_ action: QueueAction) async -> QueueFailure? {
+        guard let upNext = macUpNext, upNext.takesCommands else { return nil }
+        let command = action.command(issuedAt: now())
+        let name = command.kind.rawValue
+        pendingQueue.removeAll { $0.isReplaced(by: action) }
+        pendingQueue.append(PendingQueueAction(action: action, commandID: command.id, trackID: upNext.trackID,
+                                               songsBefore: upNext.songs, until: now().addingTimeInterval(Self.queueHold)))
+        do {
+            let ack = try await transport.send(command)
+            guard ack.accepted else {
+                pendingQueue.removeAll { $0.commandID == command.id }
+                record("Command \(name) refused: \(ack.error?.code.rawValue ?? "no reason given")")
+                return QueueFailure(action, code: ack.error?.code)
+            }
+            record("Sent \(name); acknowledged at revision \(ack.revision)")
+            if let index = pendingQueue.firstIndex(where: { $0.commandID == command.id }) {
+                pendingQueue[index].until = now().addingTimeInterval(Self.queueHold)
+            }
+            Task { [weak self, sleep] in
+                try? await sleep(Self.queueHold)
+                self?.dropExpiredQueueActions()
+            }
+            return nil
+        } catch {
+            pendingQueue.removeAll { $0.commandID == command.id }
+            record("Command \(name) failed: \(error.localizedDescription)")
+            return QueueFailure(action, error: error)
+        }
+    }
+
+    private func dropExpiredQueueActions() {
+        let date = now()
+        if pendingQueue.contains(where: { $0.until <= date }) { pendingQueue.removeAll { $0.until <= date } }
+    }
+
     public func refreshDiagnostics() {
         pushTokens = registrar.current()
         commandsFromSystem = commandLog.all()
@@ -543,6 +608,7 @@ public final class AppModel {
             upNext = last
         }
         if upNext != macUpNext { macUpNext = upNext }
+        if pendingQueue.contains(where: { $0.isSettled(by: upNext) }) { pendingQueue.removeAll { $0.isSettled(by: upNext) } }
     }
 
     private static func sameExceptUpNext(_ a: PlaybackMessage, _ b: PlaybackMessage) -> Bool {

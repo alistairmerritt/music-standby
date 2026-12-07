@@ -21,6 +21,8 @@ public struct ErrorCode: RawRepresentable, Codable, Hashable, Sendable, Expressi
     public static let commandExpired: ErrorCode = "command_expired"
     public static let unsupportedCommand: ErrorCode = "unsupported_command"
     public static let artworkUnavailable: ErrorCode = "artwork_unavailable"
+    /// `playQueueItem`: Up Next no longer has the song the phone asked for.
+    public static let queueChanged: ErrorCode = "queue_changed"
 
     // Transport and relay.
     public static let notConnected: ErrorCode = "not_connected"

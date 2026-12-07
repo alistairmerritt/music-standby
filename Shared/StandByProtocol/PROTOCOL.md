@@ -83,6 +83,7 @@ something visible changes (`hasVisibleChange(from:)`), never for ordinary progre
 | `detail` | string? | New. Diagnostic text for `automation_denied` and `error`. Not for display |
 | `volume`, `outputs` | number?, `[AudioOutput]`? | 11 November 2026. See §5 |
 | `upNext` | `[QueuedTrack]`? | 12 November 2026. What Music plays after `track`, in order, at most 25 (`upNextLimit`). Absent when the Mac can't read it. Not part of a visible change |
+| `queueControls` | bool? | 7 December 2026. True when the Mac takes the queue's commands (§5): `playQueueItem`, `setShuffle`, `setRepeat` and `clearUpNext`. Sent with `upNext`, so only while the Mac can read Music's queue; a Mac that sends it also sends `shuffled` for every source, not only `fromAppleMusic`. Absent from an older Mac, whose queue the phone shows read-only |
 | `musicConnection` | `MusicConnection`? | 16 November 2026. Whether the Mac is connected to Music as a remote, which Continue Listening needs: `connected`, `not_connected` or `forgotten` (Music has forgotten the pairing). An open set. Absent from an older Mac. The iPhone app shows it beside the Mac's status |
 
 `TrackMetadata.catalogID` (string?, 12 November 2026) is the song's Apple Music catalogue
@@ -143,14 +144,22 @@ The phone sends a `RemoteCommand`; the Mac answers each with exactly one `Comman
 | Field | Notes |
 | --- | --- |
 | `id` | UUID. Also the idempotency key: a repeated id must not act twice |
-| `kind` | `play`, `pause`, `next`, `previous`, since 11 November 2026 `seek`, `setVolume`, `selectOutput`, and since 15 November 2026 `playStation` |
+| `kind` | `play`, `pause`, `next`, `previous`, since 11 November 2026 `seek`, `setVolume`, `selectOutput`, since 15 November 2026 `playStation`, and since 7 December 2026 the queue's commands `playQueueItem`, `setShuffle`, `setRepeat` and `clearUpNext` (below) |
 | `issuedAt` | New, optional. The Mac rejects commands older than 10 s with `command_expired` |
 | `position` | Seconds into the track, for `seek`. Clamped to the track by the Mac |
 | `level` | Music's own output volume, 0 to 1, for `setVolume`. Clamped by the Mac. Not the Mac's system volume |
 | `outputID` | An `AudioOutput.id` from the last state, for `selectOutput`. Music then plays to that device alone |
 | `catalogID` | New on 15 November 2026. An Apple Music catalogue song ID, digits only, for `playStation`: Music plays that song's station (Create Station), usually starting with the song. It's how Continue on Mac hands over a song the Mac's queue doesn't have, which Music on the Mac can't be told to play by ID ([example](Examples/relay-command-play-station.json)). An older Mac answers `unsupported_command`. Since 16 November 2026 it can also carry `position` (where the phone was at `issuedAt`) and `title`: once Music plays a new song whose title matches, the Mac seeks to `position` plus the time since `issuedAt` itself. An older Mac ignores both |
-| `title` | New on 16 November 2026. The song's title, for `playStation` (above) |
+| `title` | New on 16 November 2026. The song's title, for `playStation` (above), and since 7 December 2026 for `playQueueItem` |
+| `queueIndex` | New on 7 December 2026. For `playQueueItem`: the song's place in the phone's `upNext`, from 0, below `upNextLimit`. With `title`, and `catalogID` when the song has one: the Mac reads Music's queue again, plays that song where it is now (the nearest copy, if Up Next has moved), and answers `queue_changed` when it's gone. Music drops the songs above it from Up Next |
+| `shuffle` | New on 7 December 2026. For `setShuffle`: Music's shuffle on or off |
+| `repeatMode` | For `playStation` (17 November 2026), and since 7 December 2026 for `setRepeat`: `off`, `all` or `one` |
 | `reason` | New on 12 November 2026, optional, an open set. `continue_on_phone` marks the `pause` Continue on iPhone sends once the song plays on the phone, so the Mac knows the phone has its music ([example](Examples/relay-command-continue-on-phone.json)). A Mac that doesn't know it runs the command as usual |
+
+The queue's commands (7 December 2026) go only to a Mac that sends `queueControls`; an older
+Mac answers `unsupported_command`. `clearUpNext` empties Up Next and the song playing carries
+on. Each result reaches the phone as the next state: shuffle and repeat with a new revision,
+Up Next alone at the same revision (§3).
 
 The four value commands each need their field (`RemoteCommand.hasRequiredValue`); without it,
 or with a non-finite number, the Mac answers `invalid_request`. The result reaches the phone as
@@ -170,10 +179,11 @@ Mac-side rejections:
 | `music_not_running` | Music is closed. The Mac does not launch it |
 | `automation_denied` | Permission refused |
 | `no_current_track` | `next`/`previous`/`seek` with nothing loaded |
-| `invalid_request` | A value command without its value, or `selectOutput` naming an output that isn't in Music's list |
+| `invalid_request` | A value command without its value (`queueIndex` and `title` for `playQueueItem`), or `selectOutput` naming an output that isn't in Music's list |
 | `command_expired` | `issuedAt` older than 10 s |
 | `unsupported_command` | A `kind` this build doesn't know. `RelayFrame.unsupportedCommand` keeps the id so it can still be rejected |
-| `command_failed` | AppleScript ran and failed |
+| `command_failed` | AppleScript ran and failed, or Music's remote protocol refused a queue command or isn't connected |
+| `queue_changed` | 7 December 2026. `playQueueItem` named a song that's no longer in Up Next |
 
 Verified Music behaviour worth knowing: `next` and `previous` while paused stay paused.
 `previous` at position 0 goes to the previous track.

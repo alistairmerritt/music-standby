@@ -142,6 +142,17 @@ struct HomeView: View {
             guard ProcessInfo.processInfo.arguments.contains("-screenshotUpNext") else { return }
             try? await Task.sleep(for: .seconds(2))
             showsUpNext = true
+            // -screenshotQueueModes shuffle,all|one: the demo Mac's shuffle and repeat, set as the buttons do.
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let at = arguments.firstIndex(of: "-screenshotQueueModes"), arguments.count > at + 1 else { return }
+            for mode in arguments[at + 1].split(separator: ",") {
+                switch mode {
+                case "shuffle": _ = await model.perform(.shuffle(true))
+                case "all": _ = await model.perform(.repeatMode(.all))
+                case "one": _ = await model.perform(.repeatMode(.one))
+                default: break
+                }
+            }
         }
         #endif
         .task {

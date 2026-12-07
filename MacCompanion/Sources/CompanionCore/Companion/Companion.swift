@@ -528,6 +528,12 @@ public final class Companion {
                 let started = await playPlaylistOrStation(command)
                 outcome = started.outcome
                 start = started
+            case .setShuffle:
+                outcome = await controller.setShuffle(command.shuffle ?? false)
+            case .setRepeat:
+                outcome = await controller.setRepeat(command.repeatMode ?? .off)
+            case .playQueueItem, .clearUpNext:
+                outcome = await editQueue(command)
             case .play, .pause, .next, .previous:
                 outcome = await controller.perform(MusicCommand(command.kind)!)
             }
@@ -540,8 +546,13 @@ public final class Companion {
                 ack = reject(command, .commandFailed, detail)
             case .outputNotFound:
                 ack = reject(command, .invalidRequest, "Music lists no output with id \(command.outputID ?? "")")
+            case .queueChanged:
+                ack = reject(command, .queueChanged, "Up Next no longer has that song")
             case .performed:
                 performed = true
+                // The queue's controls change the queue under the same song:
+                // the settle read must ask Music again, not take the last answer.
+                if Self.queueKinds.contains(command.kind) { remoteRead = nil }
                 ack = .accepted(command.id, revision: publisher.latestRevision)
                 if command.kind == .pause, command.reason == .continueOnPhone {
                     phoneHasMusic = true
@@ -554,6 +565,26 @@ public final class Companion {
         lastAck = ack
         record("command \(command.summary) → \(ack.accepted ? "accepted" : "rejected \(ack.error?.code.rawValue ?? "")") r\(ack.revision)")
         return (ack, performed)
+    }
+
+    static let queueKinds: Set<CommandKind> = [.playQueueItem, .setShuffle, .setRepeat, .clearUpNext]
+
+    /// Plays a song from Up Next, or clears it, over Music's remote protocol
+    /// (7 December 2026).
+    private func editQueue(_ command: RemoteCommand) async -> MusicController.CommandOutcome {
+        guard let queue = remote as? any MusicRemoteQueueing else {
+            return .failed("not connected to Music's remote protocol")
+        }
+        let edit: QueueEditOutcome = if command.kind == .clearUpNext {
+            await queue.clearUpNext()
+        } else {
+            await queue.playUpNext(at: command.queueIndex ?? 0, title: command.title ?? "", catalogID: command.catalogID)
+        }
+        switch edit {
+        case .done: return .performed
+        case .changed: return .queueChanged
+        case .failed(let reason): return .failed(reason)
+        }
     }
 
     /// True when Music is running with nothing loaded. Re-reads first if the
@@ -1378,7 +1409,7 @@ extension MusicCommand {
         case .pause: self = .pause
         case .next: self = .next
         case .previous: self = .previous
-        case .seek, .setVolume, .selectOutput, .playStation: return nil
+        case .seek, .setVolume, .selectOutput, .playStation, .playQueueItem, .setShuffle, .setRepeat, .clearUpNext: return nil
         }
     }
 }
@@ -1392,6 +1423,11 @@ extension RemoteCommand {
         case .selectOutput: "selectOutput \(outputID ?? "-")"
         case .playStation:
             "playStation \(catalogID ?? "-")\(playlist != nil ? " in a playlist" : album != nil ? " in an album" : shuffledLibrary == true ? " in the library, shuffled" : station != nil ? " on a station" : "")\(repeatMode.map { ", repeat \($0)" } ?? "")"
+        // The index, never the title: logs carry no names.
+        case .playQueueItem: "playQueueItem \(queueIndex.map(String.init) ?? "-")"
+        case .setShuffle: "setShuffle \(shuffle.map { $0 ? "on" : "off" } ?? "-")"
+        case .setRepeat: "setRepeat \(repeatMode?.rawValue ?? "-")"
+        case .clearUpNext: "clearUpNext"
         case .play, .pause, .next, .previous: kind.rawValue + (reason.map { " (\($0))" } ?? "")
         }
     }

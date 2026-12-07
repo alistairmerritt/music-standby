@@ -105,6 +105,7 @@ public struct PlaybackPublisher: Sendable {
             upNext: track == nil ? nil : queue?.upNext, musicConnection: musicConnection,
             playlist: track == nil ? nil : queue?.playlist, album: track == nil ? nil : queue?.album,
             shuffledLibrary: track == nil ? nil : queue?.shuffledLibrary, fromAppleMusic: track == nil ? nil : queue?.fromAppleMusic,
-            repeatMode: track == nil ? nil : queue?.repeatMode, shuffled: track == nil ? nil : queue?.shuffled)
+            repeatMode: track == nil ? nil : queue?.repeatMode, shuffled: track == nil ? nil : queue?.shuffled,
+            queueControls: track == nil ? nil : queue?.queueControls)
     }
 }
