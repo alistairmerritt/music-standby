@@ -89,7 +89,8 @@ public struct PlaybackPublisher: Sendable {
             || message.album?.title != previous.album?.title || message.album?.isShuffled != previous.album?.isShuffled
             || message.shuffledLibrary != previous.shuffledLibrary || message.fromAppleMusic != previous.fromAppleMusic
             || message.repeatMode != previous.repeatMode || message.shuffled != previous.shuffled
-            || message.canShuffle != previous.canShuffle || message.canRepeat != previous.canRepeat
+            // Unknown counts as able, as the phone takes it: a failed read isn't news.
+            || (message.canShuffle ?? true) != (previous.canShuffle ?? true) || (message.canRepeat ?? true) != (previous.canRepeat ?? true)
     }
 
     static func message(for snapshot: MusicSnapshot, artworkID: String?, queue: RemoteQueue? = nil, session: UUID?,

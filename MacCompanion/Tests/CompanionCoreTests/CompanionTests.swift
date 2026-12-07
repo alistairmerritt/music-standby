@@ -941,13 +941,19 @@ import StandByProtocol
         init(music: FakeMusic) { self.music = music }
         func answer(_ edit: QueueEditOutcome) { self.edit = edit }
         func offer(shuffle: Bool?, repeating: Bool?) { modes = (shuffle, repeating) }
+        /// How long Music takes to say, as when it has to be found again.
+        var modesDelay: Duration = .zero
+        func answerModes(after delay: Duration) { modesDelay = delay }
         func queue(current track: MusicTrack?) async -> RemoteQueue? {
             reads += 1
             let upNext = clears > 0 ? [] : [QueuedTrack(catalogID: "2", title: "Small Hours", artist: "Fen Lights", duration: 252)]
             return RemoteQueue(catalogID: "1", upNext: upNext, repeatMode: music.repeatMode, shuffled: music.shuffle, queueControls: true,
                                canShuffle: modes.shuffle, canRepeat: modes.repeating)
         }
-        func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?) { modes }
+        func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?) {
+            if modesDelay > .zero { try? await Task.sleep(for: modesDelay) }
+            return modes
+        }
         func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome {
             played.append("\(index) \(title) \(catalogID ?? "-")")
             if edit == .done { music.startNextSong() }
@@ -997,6 +1003,24 @@ import StandByProtocol
         #expect(await ack(r, .setShuffle(true))?.accepted == true)
         #expect(await ack(r, .setRepeat(.all))?.accepted == true, "unknown: tried")
         #expect(r.music.shuffle && r.music.repeatMode == .all)
+    }
+
+    /// Finding Music again can take 3 s; the relay waits 1.2 s for the ack.
+    @Test func aSlowAnswerFromMusicDoesntHoldTheAck() async throws {
+        let r = await rig()
+        let remote = QueueRemote(music: r.music)
+        await remote.offer(shuffle: false, repeating: nil)
+        r.companion.remote = remote
+        #expect(await eventually { await states(r.relay).last?.canShuffle == false })
+        await remote.answerModes(after: .seconds(3))
+        let clock = ContinuousClock()
+        var refused: CommandAck?
+        let took = await clock.measure { refused = await ack(r, .setShuffle(true)) }
+        #expect(refused?.error?.code == .unavailable, "the last state said so")
+        #expect(took < .seconds(1))
+        let repeated = await clock.measure { #expect(await ack(r, .setRepeat(.all))?.accepted == true, "unknown: tried") }
+        #expect(repeated < .seconds(1))
+        #expect(r.music.repeatMode == .all && !r.music.shuffle)
     }
 
     @Test func aSongTappedInUpNextPlays() async throws {

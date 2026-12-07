@@ -580,10 +580,22 @@ public final class Companion {
 
     /// Music takes `set shuffle enabled` and `set song repeat` in Autoplay
     /// and changes nothing, so ask it first (7 December 2026). Without its
-    /// remote protocol, try anyway.
+    /// remote protocol, try anyway. Asking takes a few milliseconds, but
+    /// finding Music again after it restarts can take 3 s, past the 1.2 s
+    /// the relay waits for the ack: after `modesWait`, the last state's
+    /// answer stands.
     private func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?) {
         guard let queue = remote as? any MusicRemoteQueueing else { return (nil, nil) }
-        return await queue.modesAvailable()
+        let fresh = await Self.waitAtMost(modesWait) { await ModesAnswer(queue.modesAvailable()) }
+        return fresh.map { ($0.shuffle, $0.repeating) } ?? (message?.canShuffle, message?.canRepeat)
+    }
+
+    @ObservationIgnored public var modesWait: Duration = .milliseconds(300)
+
+    private struct ModesAnswer: Sendable {
+        var shuffle: Bool?
+        var repeating: Bool?
+        init(_ answer: (shuffle: Bool?, repeating: Bool?)) { (shuffle, repeating) = answer }
     }
 
     /// Plays a song from Up Next, or clears it, over Music's remote protocol

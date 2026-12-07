@@ -251,6 +251,22 @@ private func standardMusic() -> FakeDACP {
         #expect(library.appleMusicSince == nil)
     }
 
+    /// In Autoplay Music won't change shuffle or repeat (7 December 2026):
+    /// the phone dims its buttons as soon as it's told. A failed read of
+    /// whether it can (nil) is no news.
+    @Test func whetherMusicWillChangeShuffleOrRepeatIsSent() throws {
+        var p = PlaybackPublisher(revisions: RevisionCounter(lastPersisted: nil, now: Date(timeIntervalSince1970: 1000)))
+        let upNext = [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312)]
+        let able = RemoteQueue(catalogID: "1000000418", upNext: upNext, canShuffle: true, canRepeat: true)
+        #expect(p.ingest(snap(), artworkID: nil, queue: able) != nil)
+        let unknown = RemoteQueue(catalogID: "1000000418", upNext: upNext)
+        #expect(p.ingest(snap(1001), artworkID: nil, queue: unknown) == nil, "unknown counts as able")
+        let locked = RemoteQueue(catalogID: "1000000418", upNext: upNext, canShuffle: false, canRepeat: false)
+        let lockedOut = p.ingest(snap(1002), artworkID: nil, queue: locked)
+        let sent = try #require(lockedOut)
+        #expect(sent.canShuffle == false && sent.canRepeat == false)
+    }
+
     /// 17 November 2026: the phone needs these for Continue on iPhone.
     @Test func aChangeOfRepeatShuffleOrSourceOnTheSameSongIsSent() throws {
         var p = PlaybackPublisher(revisions: RevisionCounter(lastPersisted: nil, now: Date(timeIntervalSince1970: 1000)))
