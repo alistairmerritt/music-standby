@@ -251,6 +251,26 @@ private func standardMusic() -> FakeDACP {
         #expect(library.appleMusicSince == nil)
     }
 
+    /// A first read slower than the Mac waits went out without the queue.
+    /// Its re-send at the same revision brings the queue's controls with the
+    /// songs (7 December 2026). Shuffle and repeat stay as sent, for
+    /// Continue on iPhone.
+    @Test func aSlowFirstReadSendsTheQueuesControlsWithItsSongs() throws {
+        var p = PlaybackPublisher(revisions: RevisionCounter(lastPersisted: nil, now: Date(timeIntervalSince1970: 1000)))
+        let firstOut = p.ingest(snap(), artworkID: nil, queue: nil)
+        let first = try #require(firstOut)
+        #expect(first.queueControls == nil && first.shuffled == nil)
+        let upNext = [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312)]
+        let read = RemoteQueue(catalogID: nil, upNext: upNext, repeatMode: .all, shuffled: true, queueControls: true,
+                               canShuffle: false, canRepeat: false)
+        let resentOut = p.refreshingUpNext(from: read, trackID: track.trackID)
+        let resent = try #require(resentOut)
+        #expect(resent.revision == first.revision)
+        #expect(resent.upNext == upNext && resent.queueControls == true)
+        #expect(resent.canShuffle == false && resent.canRepeat == false)
+        #expect(resent.shuffled == nil && resent.repeatMode == nil, "as sent")
+    }
+
     /// In Autoplay Music won't change shuffle or repeat (7 December 2026):
     /// the phone dims its buttons as soon as it's told. A failed read of
     /// whether it can (nil) is no news.

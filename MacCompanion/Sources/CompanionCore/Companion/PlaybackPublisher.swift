@@ -68,14 +68,22 @@ public struct PlaybackPublisher: Sendable {
     /// slower than `Companion.remoteWait`, whose state went out without Up
     /// Next. Only Up Next: shuffle, repeat and the source stay as they were
     /// sent, so Continue on iPhone chooses where to play from as before.
+    ///
+    /// Since 7 December 2026 the queue's controls go with the songs: where
+    /// Autoplay begins, `queueControls`, `canShuffle` and `canRepeat`.
+    /// Without them, a station song without a catalogue ID (read in 707 ms)
+    /// had a queue without buttons. Shuffle and repeat still stay as sent.
     public mutating func refreshingUpNext(from queue: RemoteQueue, trackID: String) -> PlaybackMessage? {
         guard var message = lastSent, message.track?.id == trackID,
-              message.upNext != queue.upNext || message.autoplayFrom != queue.autoplayFrom else {
+              message.upNext != queue.upNext || message.autoplayFrom != queue.autoplayFrom || message.queueControls != queue.queueControls
+                || message.canShuffle != queue.canShuffle || message.canRepeat != queue.canRepeat else {
             return nil
         }
         message.upNext = queue.upNext
-        // Where Autoplay begins goes with the songs (7 December 2026).
         message.autoplayFrom = queue.autoplayFrom
+        message.queueControls = queue.queueControls
+        message.canShuffle = queue.canShuffle
+        message.canRepeat = queue.canRepeat
         lastSent = message
         return message
     }

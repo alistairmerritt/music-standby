@@ -554,7 +554,7 @@ public final class AppModel {
         // nothing else: only the Up Next sheet hears of it, not the Lock
         // Screen, the widget or the session (review, 5 December 2026).
         if let previous = latestMessage, previous.revision == message.revision,
-           previous.upNext != message.upNext || previous.autoplayFrom != message.autoplayFrom,
+           Self.queueRead(of: previous) != Self.queueRead(of: message),
            Self.sameExceptUpNext(previous, message) {
             latestMessage = message
             updateUpNext(from: message)
@@ -612,13 +612,28 @@ public final class AppModel {
         if pendingQueue.contains(where: { $0.isSettled(by: upNext) }) { pendingQueue.removeAll { $0.isSettled(by: upNext) } }
     }
 
+    /// What a Mac re-sends with Up Next at the same revision: the songs, and
+    /// since 7 December 2026 the queue's controls with them. None of it is on
+    /// the Lock Screen.
+    private struct QueueRead: Equatable {
+        var upNext: [QueuedTrack]?
+        var autoplayFrom: Int?
+        var queueControls, canShuffle, canRepeat: Bool?
+
+        init(_ m: PlaybackMessage) {
+            (upNext, autoplayFrom, queueControls, canShuffle, canRepeat) = (m.upNext, m.autoplayFrom, m.queueControls, m.canShuffle, m.canRepeat)
+        }
+    }
+
+    private static func queueRead(of message: PlaybackMessage) -> QueueRead { QueueRead(message) }
+
     private static func sameExceptUpNext(_ a: PlaybackMessage, _ b: PlaybackMessage) -> Bool {
-        var a = a, b = b
-        a.upNext = nil
-        b.upNext = nil
-        a.autoplayFrom = nil
-        b.autoplayFrom = nil
-        return a == b
+        func rest(_ message: PlaybackMessage) -> PlaybackMessage {
+            var m = message
+            (m.upNext, m.autoplayFrom, m.queueControls, m.canShuffle, m.canRepeat) = (nil, nil, nil, nil, nil)
+            return m
+        }
+        return rest(a) == rest(b)
     }
 
     /// Whether a session ought to exist given the latest facts. A connection

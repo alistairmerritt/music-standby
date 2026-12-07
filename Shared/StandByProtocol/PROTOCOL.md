@@ -117,6 +117,10 @@ same song's queue every 15 s and, when only `upNext` has changed, sends the same
 again with the new `upNext` **at the same revision** (§4). The relay stores it and pushes
 nothing (it pushes only a higher revision); the phone's app reads it on its next poll, for
 its Up Next sheet and Continue on iPhone. The relay can coalesce pushes on the same rule.
+Since 7 December 2026 the queue's controls travel with `upNext` in such a re-send:
+`autoplayFrom`, `queueControls`, `canShuffle` and `canRepeat`. A first read slower than the
+Mac waits sends the state without them, then them at the same revision. Shuffle, repeat and
+the source stay as first sent; a change of those is a new revision.
 
 ---
 
@@ -130,7 +134,7 @@ seeding from the clock covers lost storage.
 Receivers apply a message unless its revision is lower than the one they hold
 (`isSuperseded(by:)`). An equal revision is a re-send of the same snapshot, e.g. after a
 reconnect, and is harmless. It may differ from the first only where no visible change can
-(§3): `upNext` re-read on the Mac, or the relay's own paused copy when the Mac goes away. No restart heuristic is needed: the iOS app's "accept a lower
+(§3): `upNext` re-read on the Mac with the queue's controls, or the relay's own paused copy when the Mac goes away. No restart heuristic is needed: the iOS app's "accept a lower
 revision if it is 5 s newer" rule becomes unnecessary, though it does no harm.
 
 `CommandAck.revision` is the Mac's latest revision when it acknowledges. The Mac
