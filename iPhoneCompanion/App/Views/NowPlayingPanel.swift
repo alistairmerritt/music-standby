@@ -32,6 +32,9 @@ struct NowPlayingPanel: View {
     var songActions: SongActions? = nil
     /// Opens the queue; nil leaves out the Up Next line.
     var showUpNext: (() -> Void)? = nil
+    /// The seek bar's height, its times included, so the volume can be
+    /// spaced to match it (`controls`).
+    @State private var seekBarHeight: CGFloat = 40
 
     var body: some View {
         if let attributes, let track = attributes.track {
@@ -93,24 +96,37 @@ struct NowPlayingPanel: View {
     /// the volume, then what plays next. A little tighter than Apple Music's
     /// spacing, and tighter still on a short screen, so Continue Listening
     /// stays in view on an iPhone SE.
+    ///
+    /// The transport sits midway between the seek bar and the volume, as in
+    /// Apple Music (Alistair, 7 December 2026, from the first TestFlight
+    /// build: the gap above the transport was 14 points more than the gap
+    /// below, because the seek bar's times sit in it).
     private func controls(attributes: MacPlaybackAttributes, track: SessionTrack) -> some View {
-        VStack(spacing: 0) {
+        let transportGap: CGFloat = 6
+        return VStack(spacing: 0) {
             SeekBar(attributes: attributes, duration: track.duration) { seconds in
                 Task { await model.seek(to: seconds) }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seekBarHeight = $0 }
             TransportControls(isPlaying: attributes.isPlaying, compact: compact) { kind in
                 Task { await model.send(kind) }
             }
-            .padding(.top, 6)
+            .padding(.top, transportGap)
             if let volume = attributes.volume {
                 VolumeRow(level: volume) { level in
                     Task { await model.setVolume(level) }
                 }
-                .padding(.top, compact ? 0 : 4)
+                // As far below the transport's middle as the seek bar's line
+                // is above it. That line sits 12 points into the bar's
+                // 24-point strip, with the times below it; the volume's sits
+                // 16 into its 32. Measured, so it holds at every text size.
+                .padding(.top, max(0, seekBarHeight - 12 + transportGap - 16))
             }
             if let showUpNext {
+                // Where the volume's touch ends (6 points past its 32), the
+                // line's begins.
                 UpNextLine(upNext: model.macUpNext, currentTitle: track.title, action: showUpNext)
-                    .padding(.top, compact ? 2 : 6)
+                    .padding(.top, 6)
             }
         }
     }
@@ -143,17 +159,22 @@ struct NowPlayingPanel: View {
                 if let label {
                     label.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
                 }
-                VStack(alignment: .leading, spacing: 4) {
+                // Apple Music's player: the title and artist the same size,
+                // the title semibold, set line on line. The album, which
+                // Apple Music doesn't show, is a quieter third line
+                // (measured against Apple Music, 7 December 2026).
+                VStack(alignment: .leading, spacing: 0) {
                     Text(track.title)
                         .font(.title3.weight(.semibold))
                         .lineLimit(2)
                     Text(track.artist)
-                        .font(.body)
+                        .font(.title3)
                         .lineLimit(1)
                     Text(track.album)
-                        .font(.subheadline)
+                        .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .padding(.top, 2)
                 }
                 .opacity(dimsMacSong ? 0.45 : 1)
             }
@@ -248,8 +269,9 @@ struct ThumblessTrack: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(.primary.opacity(active ? 0.28 : 0.2))
-                Capsule().fill(.primary.opacity(active ? 1 : 0.75))
+                // As bright as Apple Music's over the darkened artwork.
+                Capsule().fill(.primary.opacity(active ? 0.35 : 0.28))
+                Capsule().fill(.primary.opacity(active ? 1 : 0.85))
                     .frame(width: geo.size.width * min(max(fraction, 0), 1))
             }
         }
@@ -393,7 +415,7 @@ struct VolumeRow: View {
     @State private var dragValue = 0.0
     @State private var dragStart = 0.0
     @State private var dropped: Dropped?
-    @ScaledMetric(relativeTo: .caption) private var speakerSize: CGFloat = 12
+    @ScaledMetric(relativeTo: .caption) private var speakerSize: CGFloat = 14
 
     /// The level sent, while the Mac's own is on its way.
     private struct Dropped: Equatable {
@@ -408,7 +430,7 @@ struct VolumeRow: View {
 
     var body: some View {
         let shown = dragging ? dragValue : dropped?.level ?? level
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             speaker("speaker.fill")
             GeometryReader { geo in
                 ThumblessTrack(fraction: shown, active: dragging)
@@ -452,8 +474,8 @@ struct VolumeRow: View {
 
     private func speaker(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: min(speakerSize, 20), weight: .medium))
-            .foregroundStyle(dragging ? .primary : .secondary)
+            .font(.system(size: min(speakerSize, 22), weight: .medium))
+            .foregroundStyle(.primary.opacity(dragging ? 1 : 0.62))
             // Pictures, not buttons: VoiceOver adjusts the row itself.
             .accessibilityHidden(true)
     }
@@ -476,12 +498,12 @@ struct TransportControls: View {
     var compact = false
     let action: (CommandKind) -> Void
     /// Each control's column: previous and next sit about where Apple Music's do.
-    static let column: CGFloat = 104
+    static let column: CGFloat = 107
 
     var body: some View {
         HStack(spacing: 0) {
             button("backward.fill", "Previous", .previous, size: 30)
-            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: 42)
+            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: 43)
             button("forward.fill", "Next", .next, size: 30)
         }
         .frame(maxWidth: .infinity)
