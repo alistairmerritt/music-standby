@@ -38,8 +38,12 @@ final class ListeningWindows: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow(title: String, autosave: String, resizable: Bool, content: AnyView) -> NSWindow {
-        let host = NSHostingController(rootView: content)
         // The window follows the content: settings grow as sections open.
+        // In whole points, as a window's frame is: with History on, the
+        // settings are 481.25 points high, and AppKit resized the window
+        // between 481 and 482 until it gave up and quit the app (7 December
+        // 2026).
+        let host = NSHostingController(rootView: resizable ? content : AnyView(WholePoints { content }))
         if !resizable { host.sizingOptions = [.preferredContentSize] }
         let window = NSWindow(contentViewController: host)
         window.title = title
@@ -56,5 +60,17 @@ final class ListeningWindows: NSObject, NSWindowDelegate {
         if closed === settings { settings = nil }
         if closed === history { history = nil }
         closed.contentViewController = nil
+    }
+}
+
+/// Its content, sized up to whole points.
+struct WholePoints: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(proposal) ?? .zero
+        return CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
