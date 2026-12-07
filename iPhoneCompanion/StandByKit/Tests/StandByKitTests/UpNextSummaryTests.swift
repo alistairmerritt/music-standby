@@ -60,11 +60,27 @@ import Testing
         #expect(summary(nil, music: nil) == .unavailable, "a Mac before 16 November 2026")
     }
 
+    /// Music on the Mac stopped: no song, so nothing comes next and there's
+    /// nothing to wait for (the technical review, 8 December 2026).
+    @Test func noSongPlayingMeansNoUpcomingSongs() {
+        #expect(UpNextSummary(queue: nil, starting: nil, currentTitle: nil, musicConnection: .connected,
+                              waitedTooLong: false) == .empty)
+        #expect(UpNextSummary(queue: nil, starting: nil, currentTitle: nil, musicConnection: .notConnected,
+                              waitedTooLong: false) == .unavailable)
+    }
+
+    @Test func aTappedSongIsNamedEvenWithRepeatOne() {
+        #expect(summary(upNext(["Small Hours"], repeatMode: .one), starting: queued("Small Hours"))
+            == .song(title: "Small Hours", artist: "Fen Lights"))
+    }
+
     @Test func voiceOverReadsTheRowAsOneSentence() {
         #expect(UpNextSummary.song(title: "Small Hours", artist: "Fen Lights").spokenText == "Up Next: Small Hours, Fen Lights")
         #expect(UpNextSummary.song(title: "Small Hours", artist: "").spokenText == "Up Next: Small Hours")
         #expect(UpNextSummary.repeatOne(title: "Low Sun").spokenText == "Up Next: Low Sun, Repeat One")
         #expect(UpNextSummary.empty.spokenText == "Up Next. No upcoming songs")
+        #expect(UpNextSummary.loading.spokenText == "Up Next. Loading queue…")
+        #expect(UpNextSummary.unavailable.spokenText == "Up Next. Queue unavailable")
     }
 }
 
@@ -146,5 +162,33 @@ import Testing
         await h.transport.emit(.playback(state(revision: 1, nil, music: .notConnected)))
         await eventually("the song") { h.model.macTrack != nil }
         #expect(h.model.upNextSummary() == .unavailable)
+    }
+
+    /// Macs from before Up Next send Music's connection but never a queue:
+    /// the row learns which kind of Mac this is from what it has sent.
+    @Test func knowsWhetherTheMacSendsUpNext() async throws {
+        let h = Harness()
+        let task = await h.run()
+        defer { task.cancel() }
+        await h.connected()
+        await h.transport.emit(.playback(state(revision: 1, nil)))
+        await eventually("the song") { h.model.macTrack != nil }
+        #expect(!h.model.macSendsUpNext)
+        await h.transport.emit(.playback(state(revision: 1, ["A"])))
+        await eventually("its queue") { h.model.macUpNext != nil }
+        #expect(h.model.macSendsUpNext)
+    }
+
+    /// The last song stays on Home after Music stops; the row doesn't wait
+    /// for a queue the Mac won't send without a song.
+    @Test func musicStoppedHasNoUpcomingSongs() async throws {
+        let h = Harness()
+        let task = await ready(h)
+        defer { task.cancel() }
+        var stopped = message(revision: 2, state: .stopped, track: nil)
+        stopped.musicConnection = .connected
+        await h.transport.emit(.playback(stopped))
+        await eventually("stopped") { h.model.macTrack == nil }
+        #expect(h.model.upNextSummary() == .empty)
     }
 }

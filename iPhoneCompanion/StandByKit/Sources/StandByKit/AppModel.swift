@@ -50,6 +50,9 @@ public final class AppModel {
     /// Next sheet. Nil when the Mac has no song or can't read its queue
     /// (5 December 2026).
     public private(set) var macUpNext: MacUpNext?
+    /// This Mac has sent its Up Next at least once. Macs from before Up Next
+    /// never do, so Home's row stops waiting for theirs.
+    public private(set) var macSendsUpNext = false
     /// The queue's controls sent but not yet seen in the Mac's state
     /// (7 December 2026). The queue shows them done at once.
     private var pendingQueue: [PendingQueueAction] = []
@@ -286,6 +289,7 @@ public final class AppModel {
         macTrack = nil
         macIsPlaying = false
         macUpNext = nil
+        macSendsUpNext = false
         pendingQueue = []
         assignedSessionID = nil
         macMusicConnection = nil
@@ -604,6 +608,7 @@ public final class AppModel {
     /// at the same revision.
     private func updateUpNext(from message: PlaybackMessage) {
         var upNext = MacUpNext(message)
+        if message.upNext != nil, !macSendsUpNext { macSendsUpNext = true }
         if upNext == nil, message.upNext == nil, message.musicConnection == .connected,
            let last = macUpNext, last.trackID == message.track?.id {
             upNext = last

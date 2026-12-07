@@ -17,8 +17,16 @@ struct UpNextLine: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var iconSize: CGFloat = 16
-    /// "Loading queue…" has been showing for `UpNextSummary.patience`.
-    @State private var waitedTooLong = false
+    /// The song whose queue didn't come within `UpNextSummary.patience`.
+    /// By song, so the next one doesn't start out "unavailable".
+    @State private var timedOutTrackID: String?
+    /// The Mac hadn't sent Up Next once by then: a Mac from before Up Next,
+    /// which never will, so its next songs don't wait.
+    @State private var macNeverSent = false
+
+    private var waitedTooLong: Bool {
+        (timedOutTrackID != nil && timedOutTrackID == model.macTrack?.id) || (macNeverSent && !model.macSendsUpNext)
+    }
 
     private var summary: UpNextSummary {
         #if DEBUG
@@ -58,10 +66,11 @@ struct UpNextLine: View {
         .accessibilityHint("Shows your Mac’s queue.")
         // The wait is for this song's queue: a new song starts it again.
         .task(id: WaitKey(trackID: model.macTrack?.id, waiting: model.upNextSummary() == .loading)) {
-            waitedTooLong = false
             guard model.upNextSummary() == .loading else { return }
             try? await Task.sleep(for: UpNextSummary.patience)
-            if !Task.isCancelled { waitedTooLong = true }
+            guard !Task.isCancelled else { return }
+            timedOutTrackID = model.macTrack?.id
+            if !model.macSendsUpNext { macNeverSent = true }
         }
     }
 

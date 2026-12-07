@@ -215,10 +215,11 @@ struct NowPlayingPanel: View {
                 // The song stays where it was when the capsule comes above it
                 // (8 December 2026): the title, artist and album keep their
                 // middle on the artwork's, and the capsule takes room above
-                // them, unless that would rise past the artwork's top.
+                // them. When that would rise past the artwork's top, the
+                // capsule starts level with it and the text goes down.
                 .alignmentGuide(.songMiddle) { block in
-                    let above = label == nil ? 0 : labelHeight + 4
-                    return max((block.height - above) / 2, min(block.height / 2, artworkSize / 2 - above))
+                    guard label != nil else { return block.height / 2 }
+                    return min(block.height / 2, artworkSize / 2 - (labelHeight + 4))
                 }
             }
             .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))

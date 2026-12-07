@@ -46,6 +46,13 @@ struct HomeView: View {
     /// the model starts out disconnected, which showed "Not Connected" and
     /// Reconnect for a moment at every launch (8 December 2026).
     @State private var launching = true
+    /// Whether the Mac's state was current when the connection last settled.
+    /// Connecting and reconnecting keep it: a retry from Unavailable keeps the
+    /// card, whose pill says it's connecting, and a blip while connected
+    /// keeps the remote (8 December 2026, from the technical review).
+    @State private var settledLive = true
+    /// The first spacing is set as Home appears; later changes move smoothly.
+    @State private var spacingIsSet = false
     #if DEBUG
     /// `-screenshotConnectionCycle`: the connection's states in turn.
     @State private var cycledConnection: ConnectionState?
@@ -65,13 +72,20 @@ struct HomeView: View {
             .padding(.horizontal, 20)
             .padding(.top, spacing.topPadding)
             .padding(.bottom, spacing.bottomPadding)
-            .animation(.smooth(duration: 0.45), value: nowPlayingMode)
-            // The card comes and goes with the panel's own spring; with
-            // Reduce Motion, a short fade.
-            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.45), value: showsCard)
+            // The panel and the card change with one spring; with Reduce
+            // Motion, a short fade.
+            .animation(homeAnimation, value: nowPlayingMode)
+            .animation(homeAnimation, value: showsCard)
             // Show on Lock Screen leaving lets Continue Listening settle to
             // the floor, the same way.
-            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.45), value: model.isNowPlayingEnabled)
+            .animation(homeAnimation, value: model.isNowPlayingEnabled)
+        }
+        .onChange(of: connection, initial: true) { _, state in
+            switch state {
+            case .connected: settledLive = true
+            case .macOffline, .disconnected, .failed: settledLive = false
+            case .connecting, .reconnecting: break
+            }
         }
         .task {
             try? await Task.sleep(for: .seconds(3))
@@ -320,8 +334,11 @@ struct HomeView: View {
             #if DEBUG
             print("PPROBE spacing viewport \(viewportHeight) block \(playerBlockHeight) extra \(extraSpacing) → \(target)")
             #endif
-            extraSpacing = target
+            // With the panel's spring: the extra follows the controls
+            // coming back, or a title taking another line.
+            withAnimation(spacingIsSet ? homeAnimation : nil) { extraSpacing = target }
         }
+        if viewportHeight > 0, playerBlockHeight > 0 { spacingIsSet = true }
     }
 
     // MARK: State
@@ -419,8 +436,13 @@ struct HomeView: View {
     private var isLive: Bool {
         switch connection {
         case .macOffline, .disconnected, .failed: false
-        case .connected, .connecting, .reconnecting: true
+        case .connected: true
+        case .connecting, .reconnecting: settledLive
         }
+    }
+
+    private var homeAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.45)
     }
 
     private var nowPlayingMode: NowPlayingMode {

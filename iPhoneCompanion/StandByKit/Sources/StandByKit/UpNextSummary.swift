@@ -32,23 +32,29 @@ public enum UpNextSummary: Equatable, Sendable {
     ///   - queue: The queue as the sheet shows it, pending controls applied.
     ///   - starting: A song tapped in the queue, until the Mac plays it. It
     ///     plays next, so it's what the row names.
-    ///   - currentTitle: The song playing, which Repeat One plays again.
+    ///   - currentTitle: The song playing, which Repeat One plays again; nil
+    ///     when Music on the Mac has no song (stopped), so nothing comes next.
     ///   - waitedTooLong: The read has been awaited for `patience`.
-    public init(queue: MacUpNext?, starting: QueuedTrack?, currentTitle: String,
+    public init(queue: MacUpNext?, starting: QueuedTrack?, currentTitle: String?,
                 musicConnection: MusicConnection?, waitedTooLong: Bool) {
         if let starting {
             self = .song(title: starting.title, artist: starting.artist)
         } else if let queue {
             if queue.repeatsCurrentSong {
-                self = .repeatOne(title: currentTitle)
+                self = .repeatOne(title: currentTitle ?? "")
             } else if let next = queue.songs.first {
                 self = .song(title: next.title, artist: next.artist)
             } else {
                 self = .empty
             }
-        } else {
+        } else if musicConnection != .connected {
             // Only a Mac connected to Music sends Up Next (`PlaybackMessage.upNext`).
-            self = musicConnection == .connected && !waitedTooLong ? .loading : .unavailable
+            self = .unavailable
+        } else if currentTitle == nil {
+            // Music stopped: the Mac sends no Up Next without a song.
+            self = .empty
+        } else {
+            self = waitedTooLong ? .unavailable : .loading
         }
     }
 
@@ -76,7 +82,7 @@ extension AppModel {
     /// What Home's Up Next row says now. `waitedTooLong` is the row's own
     /// clock: true once it has said "Loading queue…" for `UpNextSummary.patience`.
     public func upNextSummary(waitedTooLong: Bool = false) -> UpNextSummary {
-        UpNextSummary(queue: queueUpNext, starting: queueSongStarting, currentTitle: macTrack?.title ?? "",
+        UpNextSummary(queue: queueUpNext, starting: queueSongStarting, currentTitle: macTrack?.title,
                       musicConnection: macMusicConnection, waitedTooLong: waitedTooLong)
     }
 }
