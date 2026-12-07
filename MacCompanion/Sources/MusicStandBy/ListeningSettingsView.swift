@@ -33,13 +33,18 @@ struct ListeningSettingsView: View {
     @State private var confirmingHistoryOff = false
     @State private var confirmingClear = false
     @State private var confirmingDisconnect = false
-    /// A shorter Keep Songs For, until confirmed: it deletes older songs.
+    /// A shorter Keep History For, until confirmed: it deletes older songs.
     @State private var shorterRetention: ListeningHistory.Retention?
 
-    init(model: ListeningSettingsModel, actions: ListeningSettingsActions, problem: String? = nil) {
+    /// `problem`, `token` and `connecting` start the window in a state, for
+    /// the render harness.
+    init(model: ListeningSettingsModel, actions: ListeningSettingsActions, problem: String? = nil,
+         token: String = "", connecting: Bool = false) {
         self.model = model
         self.actions = actions
         _problem = State(initialValue: problem)
+        _token = State(initialValue: token)
+        _connecting = State(initialValue: connecting)
     }
 
     var body: some View {
@@ -54,7 +59,7 @@ struct ListeningSettingsView: View {
             Button("Turn Off and Delete", role: .destructive) { actions.setHistory(false) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Every song in your history is deleted from this Mac. This can’t be undone.")
+            Text("Every song in your listening history will be deleted from this Mac. This can’t be undone.")
         }
         .alert("Delete older songs?", isPresented: Binding(get: { shorterRetention != nil }, set: { if !$0 { shorterRetention = nil } })) {
             Button("Delete", role: .destructive) {
@@ -64,14 +69,14 @@ struct ListeningSettingsView: View {
             Button("Cancel", role: .cancel) { shorterRetention = nil }
         } message: {
             Text(shorterRetention == .month
-                 ? "Songs heard more than a month ago are deleted from this Mac. This can’t be undone."
-                 : "Songs heard more than a year ago are deleted from this Mac. This can’t be undone.")
+                 ? "Songs played more than a month ago will be deleted from this Mac. This can’t be undone."
+                 : "Songs played more than a year ago will be deleted from this Mac. This can’t be undone.")
         }
         .alert("Clear listening history?", isPresented: $confirmingClear) {
             Button("Clear History", role: .destructive, action: actions.clearHistory)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Every song in it is deleted from this Mac. This can’t be undone.")
+            Text("Every song in your listening history will be deleted from this Mac. This can’t be undone.")
         }
         .alert("Disconnect from ListenBrainz?", isPresented: $confirmingDisconnect) {
             Button("Disconnect", role: .destructive, action: actions.disconnect)
@@ -88,23 +93,23 @@ struct ListeningSettingsView: View {
             Toggle(isOn: Binding(get: { model.settings.historyOn }, set: { on in
                 if on { actions.setHistory(true) } else { confirmingHistoryOff = true }
             })) {
-                Text("Keep a Listening History")
-                Text("A private journal of the songs this Mac plays.")
+                Text("Listening History")
+                Text("Keep a private record of the music played on this Mac.")
             }
             if model.settings.historyOn {
-                Picker("Keep Songs For", selection: Binding(get: { model.settings.retention }, set: { chosen in
+                Picker("Keep History For", selection: Binding(get: { model.settings.retention }, set: { chosen in
                     if Self.keepsLess(chosen, than: model.settings.retention) {
                         shorterRetention = chosen
                     } else {
                         actions.setRetention(chosen)
                     }
                 })) {
-                    Text("A Month").tag(ListeningHistory.Retention.month)
-                    Text("A Year").tag(ListeningHistory.Retention.year)
+                    Text("1 Month").tag(ListeningHistory.Retention.month)
+                    Text("1 Year").tag(ListeningHistory.Retention.year)
                     Text("Forever").tag(ListeningHistory.Retention.forever)
                 }
                 HStack {
-                    Button("Show History", action: actions.showHistory)
+                    Button("View History", action: actions.showHistory)
                     Spacer()
                     Button("Clear History…") { confirmingClear = true }
                 }
@@ -112,8 +117,11 @@ struct ListeningSettingsView: View {
         } header: {
             Text("History")
         } footer: {
-            Text("Kept on this Mac, with no account. Nothing in it is sent anywhere.")
+            // Apart from ListenBrainz, which counts songs for itself and
+            // never reads the history.
+            Text("Your listening history is stored locally on this Mac and is not shared by Second Chair. It is separate from ListenBrainz.")
                 .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -141,17 +149,23 @@ struct ListeningSettingsView: View {
                     Button("Disconnect…") { confirmingDisconnect = true }
                 }
             } else {
-                Text("Send the songs this Mac plays to your ListenBrainz profile. Paste the user token from your ListenBrainz settings.")
+                Text("Automatically track your listening activity on ListenBrainz. To connect your account, enter your ListenBrainz user token.")
                     .fixedSize(horizontal: false, vertical: true)
                 tokenEntry
             }
         } header: {
             Text("ListenBrainz")
         } footer: {
-            Text("Your listens on ListenBrainz are public. Once you’ve heard half a song, or four minutes of it, ListenBrainz gets its title, artist, album and length, when you played it, its Apple Music link if it has one, and that Second Chair sent it. Songs played on your iPhone aren’t sent.")
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            // As `ListenRule` counts and `ListenBrainz.body` sends: songs
+            // over 30 s; title, artist, album, length, start time, Apple
+            // Music link, and the app. 30 and seconds stay on one line.
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Your listening activity on ListenBrainz is public. Songs longer than 30\u{00A0}seconds are submitted after half their duration or four minutes of listening, whichever comes first.")
+                Text("Submissions include the song title, artist, album, duration, start time, Apple Music link (when available) and Second Chair as the submitting app. Music played independently on your iPhone is not included.")
+            }
+            .font(.callout).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -184,7 +198,7 @@ struct ListeningSettingsView: View {
         Group {
             switch model.service {
             case .off, .upToDate: Text("Up to date")
-            case .sending: Text("Sending…")
+            case .sending: Text("Submitting…")
             case .waiting(let count, let until): Text(Self.waiting(count: count, until: until))
             case .needsToken:
                 Label("Needs a new token", systemImage: "exclamationmark.triangle.fill")
@@ -201,22 +215,32 @@ struct ListeningSettingsView: View {
     }
 
     private var disconnectMessage: String {
-        let removed = "Your token is removed from this Mac. Listens already sent stay on ListenBrainz."
+        let removed = "Your user token will be removed from this Mac. Songs already submitted will remain on ListenBrainz."
         // A send under way is cancelled, but ListenBrainz may have it already.
-        let underway = model.service == .sending ? ", though any on their way now may still arrive" : ""
+        let underway = model.service == .sending ? ", though any being submitted now may still arrive" : ""
         switch model.waiting {
         case 0: return removed
-        case 1: return "1 song not sent yet won’t be sent\(underway). " + removed
-        default: return "\(model.waiting) songs not sent yet won’t be sent\(underway). " + removed
+        case 1: return "The song waiting won’t be submitted\(underway). " + removed
+        default: return "The \(model.waiting) songs waiting won’t be submitted\(underway). " + removed
         }
     }
 
     private var needsTokenText: String {
-        let lead = "ListenBrainz no longer accepts this Mac’s token."
+        let lead = "ListenBrainz no longer accepts your user token."
         switch model.waiting {
-        case 0: return "\(lead) Paste a new one to keep sending."
-        case 1: return "\(lead) Paste a new one for this account to send the song waiting."
-        default: return "\(lead) Paste a new one for this account to send the \(model.waiting) songs waiting."
+        case 0: return "\(lead) Enter a new one to continue submitting songs."
+        case 1: return "\(lead) Enter a new one for this account to submit the song waiting."
+        default: return "\(lead) Enter a new one for this account to submit the \(model.waiting) songs waiting."
+        }
+    }
+
+    /// What the window says when connecting fails.
+    static func problem(for result: ListeningController.ConnectResult) -> String? {
+        switch result {
+        case .connected: nil
+        case .invalid: "ListenBrainz doesn’t recognise that token. Check it and try again."
+        case .unreachable: "ListenBrainz can’t be reached. Check your connection and try again."
+        case .couldNotSave: "Your user token couldn’t be saved in the keychain. Try again."
         }
     }
 
@@ -233,12 +257,8 @@ struct ListeningSettingsView: View {
         Task {
             let result = await actions.connect(entered)
             connecting = false
-            switch result {
-            case .connected: token = ""
-            case .invalid: problem = "ListenBrainz doesn’t recognise that token."
-            case .unreachable: problem = "ListenBrainz can’t be reached. Check your connection and try again."
-            case .couldNotSave: problem = "The token couldn’t be saved in your keychain."
-            }
+            if result == .connected { token = "" }
+            problem = Self.problem(for: result)
         }
     }
 }

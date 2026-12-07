@@ -461,7 +461,7 @@ public final class ListeningController: ListeningObserver {
         }
     }
 
-    /// Keep Songs For holds without the history being opened: listens past
+    /// Keep History For holds without the history being opened: listens past
     /// it are dropped at launch, on changing it, and once a day.
     private func pruneHistoryIfDue(force: Bool = false) {
         guard settings.historyOn, settings.retention.interval != nil else { return }

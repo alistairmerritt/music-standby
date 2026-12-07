@@ -52,9 +52,11 @@ enum ListeningRender {
     }
 
     private static func settingsView(_ settings: ListeningController.Settings, _ service: ListeningController.Service,
-                                     waiting: Int = 0, problem: String? = nil) -> AnyView {
+                                     waiting: Int = 0, problem: ListeningController.ConnectResult = .connected,
+                                     token: String = "", connecting: Bool = false) -> AnyView {
         AnyView(ListeningSettingsView(model: ListeningSettingsModel(settings: settings, service: service, waiting: waiting),
-                                      actions: ListeningSettingsActions(), problem: problem))
+                                      actions: ListeningSettingsActions(), problem: ListeningSettingsView.problem(for: problem),
+                                      token: token, connecting: connecting))
     }
 
     private struct Song {
@@ -113,11 +115,15 @@ enum ListeningRender {
         return [
             ("l01-settings-off", settingsView(settings(), .off), nil),
             ("l02-settings-history-on", settingsView(settings(history: true), .off), nil),
-            ("l03-settings-wrong-token", settingsView(settings(), .off, problem: "ListenBrainz doesn’t recognise that token."), nil),
+            ("l03-settings-wrong-token", settingsView(settings(), .off, problem: .invalid, token: "not-a-token"), nil),
             ("l04-settings-connected", settingsView(settings(history: true, user: "fenlights"), .upToDate), nil),
             ("l05-settings-waiting", settingsView(settings(user: "fenlights", nowPlaying: true),
                                                   .waiting(count: 3, until: now.addingTimeInterval(600)), waiting: 3), nil),
             ("l06-settings-needs-token", settingsView(settings(user: "fenlights"), .needsToken, waiting: 2), nil),
+            ("l13-settings-connecting", settingsView(settings(), .off, token: "an-invented-token", connecting: true), nil),
+            ("l14-settings-unreachable", settingsView(settings(history: true), .off, problem: .unreachable, token: "an-invented-token"), nil),
+            ("l15-settings-submitting", settingsView(settings(history: true, user: "fenlights", retention: .month), .sending, waiting: 1), nil),
+            ("l16-settings-no-keychain", settingsView(settings(), .off, problem: .couldNotSave, token: "an-invented-token"), nil),
             ("l07-history", historyView(entries), historySize),
             ("l08-history-search", historyView(entries, query: "fen"), historySize),
             ("l09-history-search-none", historyView(entries, query: "Marigold"), historySize),
