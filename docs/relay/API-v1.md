@@ -244,7 +244,7 @@ Idempotency-Key: 5C1F7A9E-2B4D-4C61-8E3F-0A9B8C7D6E5F
     - `repeatMode`.
   - The Mac reads these again every 15 s while a song plays, and sends a state when shuffle,
     repeat or the source changed.
-- **The queue's commands (7 December 2026, a Mac after 0.4.2).** `playQueueItem` (`queueIndex`, `title`,
+- **The queue's commands (7 December 2026, Mac 0.5.0).** `playQueueItem` (`queueIndex`, `title`,
   optionally `catalogID`), `setShuffle` (`shuffle`), `setRepeat` (`repeatMode`) and
   `clearUpNext`, for the app's Queue sheet. The relay passes them through untouched, as any
   kind: no relay change. A Mac that takes them sends `playback.queueControls: true`, and then
