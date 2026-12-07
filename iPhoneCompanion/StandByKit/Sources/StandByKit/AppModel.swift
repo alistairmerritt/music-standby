@@ -553,7 +553,8 @@ public final class AppModel {
         // Up Next re-sent at the same revision (a Mac after 0.3.13) changes
         // nothing else: only the Up Next sheet hears of it, not the Lock
         // Screen, the widget or the session (review, 5 December 2026).
-        if let previous = latestMessage, previous.revision == message.revision, previous.upNext != message.upNext,
+        if let previous = latestMessage, previous.revision == message.revision,
+           previous.upNext != message.upNext || previous.autoplayFrom != message.autoplayFrom,
            Self.sameExceptUpNext(previous, message) {
             latestMessage = message
             updateUpNext(from: message)
@@ -615,6 +616,8 @@ public final class AppModel {
         var a = a, b = b
         a.upNext = nil
         b.upNext = nil
+        a.autoplayFrom = nil
+        b.autoplayFrom = nil
         return a == b
     }
 

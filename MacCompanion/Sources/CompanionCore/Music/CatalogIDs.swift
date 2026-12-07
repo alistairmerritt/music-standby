@@ -153,3 +153,17 @@ extension CatalogFillingRemote: MusicRemotePlaying {
         return await player.playInLibrary(catalogID, beforeStart: beforeStart)
     }
 }
+
+/// The queue's controls (7 December 2026) pass through to the client too,
+/// for the same reason.
+extension CatalogFillingRemote: MusicRemoteQueueing {
+    public func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome {
+        guard let queue = remote as? any MusicRemoteQueueing else { return .failed("this remote can't play from Up Next") }
+        return await queue.playUpNext(at: index, title: title, catalogID: catalogID)
+    }
+
+    public func clearUpNext() async -> QueueEditOutcome {
+        guard let queue = remote as? any MusicRemoteQueueing else { return .failed("this remote can't clear Up Next") }
+        return await queue.clearUpNext()
+    }
+}

@@ -90,10 +90,15 @@ struct PendingQueueAction: Equatable, Sendable {
         case .shuffle(let on): upNext.isShuffled = on
         case .repeatMode(let mode): upNext.repeatMode = mode
         case .clear:
-            if upNext.trackID == trackID { upNext.songs = [] }
+            // Autoplay's songs stay, as Music leaves them.
+            if upNext.trackID == trackID {
+                upNext.songs = Array(upNext.songs.dropFirst(upNext.autoplayFrom ?? upNext.songs.count))
+                upNext.autoplayFrom = upNext.songs.isEmpty ? nil : 0
+            }
         case .play(let row):
             if upNext.trackID == trackID, let place = upNext.rows.firstIndex(where: { $0.id == row.id }) {
                 upNext.songs = Array(upNext.songs.dropFirst(place + 1))
+                upNext.autoplayFrom = upNext.autoplayFrom.flatMap { $0 > place ? $0 - place - 1 : (upNext.songs.isEmpty ? nil : 0) }
             }
         }
         return upNext

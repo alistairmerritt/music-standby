@@ -92,6 +92,29 @@ import Testing
         #expect(pending(.clear).isSettled(by: nil), "no queue any more: nothing to show")
     }
 
+    /// Music's Clear leaves Autoplay's songs, and so does the queue's (7 December 2026).
+    @Test func clearLeavesAutoplaysSongs() throws {
+        var m = state([queued("A"), queued("B"), queued("Auto 1"), queued("Auto 2")])
+        m.autoplayFrom = 2
+        let upNext = try #require(MacUpNext(m))
+        #expect(upNext.autoplayFrom == 2)
+        #expect(upNext.clearable)
+        let clear = PendingQueueAction(action: .clear, commandID: UUID(), trackID: upNext.trackID, songsBefore: upNext.songs, until: .distantFuture)
+        let cleared = clear.applied(to: upNext)
+        #expect(cleared.songs.map(\.title) == ["Auto 1", "Auto 2"])
+        #expect(cleared.autoplayFrom == 0)
+        #expect(!cleared.clearable, "nothing of Up Next's own left: no Clear")
+        let play = PendingQueueAction(action: .play(upNext.rows[0]), commandID: UUID(), trackID: upNext.trackID,
+                                      songsBefore: upNext.songs, until: .distantFuture)
+        #expect(play.applied(to: upNext).autoplayFrom == 1)
+        let playAuto = PendingQueueAction(action: .play(upNext.rows[2]), commandID: UUID(), trackID: upNext.trackID,
+                                          songsBefore: upNext.songs, until: .distantFuture)
+        #expect(playAuto.applied(to: upNext).songs.map(\.title) == ["Auto 2"])
+        #expect(playAuto.applied(to: upNext).autoplayFrom == 0)
+        m.autoplayFrom = 9
+        #expect(try #require(MacUpNext(m)).autoplayFrom == nil, "past the songs: ignored")
+    }
+
     @Test func failuresSayWhatHappened() {
         let gone = QueueFailure(.clear, code: .queueChanged)
         #expect(gone.title == "Couldn’t clear Up Next")

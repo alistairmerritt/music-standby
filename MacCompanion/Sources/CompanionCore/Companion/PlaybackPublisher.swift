@@ -69,10 +69,13 @@ public struct PlaybackPublisher: Sendable {
     /// Next. Only Up Next: shuffle, repeat and the source stay as they were
     /// sent, so Continue on iPhone chooses where to play from as before.
     public mutating func refreshingUpNext(from queue: RemoteQueue, trackID: String) -> PlaybackMessage? {
-        guard var message = lastSent, message.track?.id == trackID, message.upNext != queue.upNext else {
+        guard var message = lastSent, message.track?.id == trackID,
+              message.upNext != queue.upNext || message.autoplayFrom != queue.autoplayFrom else {
             return nil
         }
         message.upNext = queue.upNext
+        // Where Autoplay begins goes with the songs (7 December 2026).
+        message.autoplayFrom = queue.autoplayFrom
         lastSent = message
         return message
     }
@@ -106,6 +109,6 @@ public struct PlaybackPublisher: Sendable {
             playlist: track == nil ? nil : queue?.playlist, album: track == nil ? nil : queue?.album,
             shuffledLibrary: track == nil ? nil : queue?.shuffledLibrary, fromAppleMusic: track == nil ? nil : queue?.fromAppleMusic,
             repeatMode: track == nil ? nil : queue?.repeatMode, shuffled: track == nil ? nil : queue?.shuffled,
-            queueControls: track == nil ? nil : queue?.queueControls)
+            queueControls: track == nil ? nil : queue?.queueControls, autoplayFrom: track == nil ? nil : queue?.autoplayFrom)
     }
 }

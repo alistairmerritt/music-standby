@@ -98,7 +98,7 @@ struct UpNextSheet: View {
                 }
             } header: {
                 QueueHeading(title: "Up Next", context: upNext.context) {
-                    if upNext.takesCommands, !upNext.songs.isEmpty {
+                    if upNext.takesCommands, upNext.clearable, !upNext.songs.isEmpty {
                         Button("Clear") { act(.clear) }
                             .font(.body)
                             .buttonStyle(.borderless)

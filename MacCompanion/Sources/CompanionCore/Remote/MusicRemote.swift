@@ -35,10 +35,13 @@ public struct RemoteQueue: Equatable, Sendable {
     /// True when the remote that read this takes the queue's commands
     /// (`MusicRemoteQueueing`): the phone then shows its controls.
     public var queueControls: Bool?
+    /// Where Autoplay's songs begin in `upNext`, from 0. Nil when none of
+    /// them are in it.
+    public var autoplayFrom: Int?
 
     public init(catalogID: String?, upNext: [QueuedTrack], playlist: PlaylistPlace? = nil, album: AlbumPlace? = nil,
                 shuffledLibrary: Bool? = nil, fromAppleMusic: Bool? = nil, repeatMode: RepeatMode? = nil, shuffled: Bool? = nil,
-                queueControls: Bool? = nil) {
+                queueControls: Bool? = nil, autoplayFrom: Int? = nil) {
         self.catalogID = catalogID
         self.upNext = upNext
         self.playlist = playlist
@@ -48,6 +51,7 @@ public struct RemoteQueue: Equatable, Sendable {
         self.repeatMode = repeatMode
         self.shuffled = shuffled
         self.queueControls = queueControls
+        self.autoplayFrom = autoplayFrom
     }
 
     /// What a hand-over carries apart from the songs: where they come from,
@@ -252,6 +256,7 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
             // phone's hand-over still reads it only then.
             queue.shuffled = modes?.shuffled
             queue.queueControls = true
+            queue.autoplayFrom = Self.autoplayFrom(in: queueSections(in: body), upNext: upNext.count)
             return queue
         } catch Failure.unpaired {
             status = .unpaired
@@ -625,9 +630,12 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
 
     public func clearUpNext() async -> QueueEditOutcome {
         do {
-            let answer = try await control(Self.clearUpNextPath)
+            let body = try await get("/ctrl-int/1/playqueue-contents?span=\(PlaybackMessage.upNextLimit)")
             status = .connected
-            guard answer == 200 || answer == 204 else { return .failed("Music answered clear with \(answer)") }
+            for section in queueSections(in: body) where Self.clearable(section.key) {
+                let answer = try await control("/ctrl-int/1/playqueue-edit?command=clear&mode=0x\(String(format: "%08x", section.key))")
+                guard answer == 200 || answer == 204 else { return .failed("Music answered clear with \(answer)") }
+            }
             return .done
         } catch Failure.unpaired {
             status = .unpaired
@@ -640,10 +648,46 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
         }
     }
 
-    /// `playnow`'s index for Up Next's first song. SPIKE: to be measured.
+    /// `playnow`'s index for Up Next's first song: Music counts Up Next
+    /// from 1, with or without a song loaded (7 December 2026).
     static let playNowFirst = 1
-    /// SPIKE: to be measured.
-    static let clearUpNextPath = "/ctrl-int/1/playqueue-edit?command=clear&mode=0x75706e78"
+
+    /// One of Up Next's sections, as `playqueue-contents` heads them (`ceQS`):
+    /// its key, where it starts and how many songs it has. Seen on 7
+    /// December 2026: `hist` (played), `curr` (the song loaded), `main`
+    /// (what plays next) and `auto` (Autoplay's songs).
+    struct QueueSection: Equatable, Sendable {
+        var key: UInt64
+        var start: UInt64
+        var count: UInt64
+    }
+
+    static let historySection: UInt64 = 0x6869_7374   // hist
+    static let currentSection: UInt64 = 0x6375_7272   // curr
+    static let autoplaySection: UInt64 = 0x6175_746F  // auto
+
+    func queueSections(in body: Data) -> [QueueSection] {
+        (DMAPNode.parse(body).first("mlcl")?.all("ceQS") ?? []).flatMap { $0.all("mlit") }.compactMap { header in
+            guard let key = header.all("ceQk").first?.integer else { return nil }
+            return QueueSection(key: key, start: header.all("ceQi").first?.integer ?? 0, count: header.all("ceQm").first?.integer ?? 0)
+        }
+    }
+
+    /// `playqueue-edit?command=clear&mode=<key>` empties that section, and
+    /// the song loaded stays, paused or playing (7 December 2026, on `main`).
+    /// Not the history, the song loaded or Autoplay: Music's own Clear leaves
+    /// Autoplay, and Music tops it up again at once.
+    static func clearable(_ key: UInt64) -> Bool {
+        ![historySection, currentSection, autoplaySection].contains(key)
+    }
+
+    /// Where Autoplay begins in Up Next: after the songs of the sections
+    /// before it. Nil without Autoplay's songs in the part read.
+    static func autoplayFrom(in sections: [QueueSection], upNext count: Int) -> Int? {
+        guard sections.contains(where: { $0.key == autoplaySection }) else { return nil }
+        let before = sections.filter { clearable($0.key) }.reduce(0) { $0 + Int(clamping: $1.count) }
+        return before < count ? before : nil
+    }
 
     /// Where the song the phone showed at `index` is in Up Next now: still
     /// there, or the nearest place with the same song (a song that ends in

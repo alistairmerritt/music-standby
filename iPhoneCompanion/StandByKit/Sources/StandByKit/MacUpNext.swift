@@ -30,6 +30,9 @@ public struct MacUpNext: Equatable, Sendable {
     /// True when the Mac takes the queue's controls: a song tapped plays,
     /// and Shuffle, Repeat and Clear change Music's queue (7 December 2026).
     public var takesCommands: Bool
+    /// Where Autoplay's songs begin in `songs`, from 0, or nil when none
+    /// are there. Music's Clear leaves them (7 December 2026).
+    public var autoplayFrom: Int?
 
     /// Nil when the Mac has no song, or can't read its queue (it isn't
     /// connected to Music, or the read failed).
@@ -57,7 +60,11 @@ public struct MacUpNext: Equatable, Sendable {
         if let shuffled = message.shuffled { isShuffled = shuffled }
         repeatMode = message.repeatMode ?? .off
         takesCommands = message.queueControls == true
+        autoplayFrom = message.autoplayFrom.flatMap { songs.indices.contains($0) ? $0 : nil }
     }
+
+    /// True when Clear has songs to take: Up Next's own, not Autoplay's.
+    public var clearable: Bool { (autoplayFrom ?? songs.count) > 0 }
 
     /// The Mac sends at most `PlaybackMessage.upNextLimit` songs, so a full
     /// list may go on past its end.

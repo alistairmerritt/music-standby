@@ -724,13 +724,42 @@ private enum Sources {
         let music = music()
         music.setAnswer("/ctrl-int/1/playqueue-edit", 403, Data())
         #expect(await client(music).playUpNext(at: 0, title: "Ticket Hall", catalogID: nil) == .failed("Music answered playnow with 403"))
-        #expect(await client(music).clearUpNext() == .failed("Music answered clear with 403"))
+        #expect(await client(music).clearUpNext() == .failed("Music answered clear with 403"), "Up Next's own section (`main`) is cleared")
     }
 
-    @Test func clearsUpNext() async {
+    /// Measured on 7 December 2026: clearing Up Next's own section (`main`)
+    /// empties it and leaves the song loaded; Autoplay's is left, as Music's
+    /// own Clear leaves it.
+    @Test func clearsUpNextsOwnSectionsButNotAutoplayOrTheHistory() async {
         let music = music()
+        music.setAnswer("/ctrl-int/1/playqueue-contents", 200, Fake.node("ceQR", Fake.u32("mstt", 200), Fake.node("mlcl",
+            Fake.node("ceQS",
+                      Fake.node("mlit", Fake.u32("ceQk", 0x6869_7374), Fake.u32("ceQi", 0), Fake.u32("ceQm", 200)),
+                      Fake.node("mlit", Fake.u32("ceQk", 0x6375_7272), Fake.u32("ceQi", 0), Fake.u32("ceQm", 1)),
+                      Fake.node("mlit", Fake.u32("ceQk", 0x6D61_696E), Fake.u32("ceQi", 1), Fake.u32("ceQm", 9)),
+                      Fake.node("mlit", Fake.u32("ceQk", 0x6175_746F), Fake.u32("ceQi", 10), Fake.u32("ceQm", 10))))))
         #expect(await client(music).clearUpNext() == .done)
-        #expect(edits(music) == ["\(MusicRemoteClient.clearUpNextPath)&session-id=850003812"])
+        #expect(edits(music) == ["/ctrl-int/1/playqueue-edit?command=clear&mode=0x6d61696e&session-id=850003812"])
+    }
+
+    @Test func autoplayBeginsAfterUpNextsOwnSongs() {
+        typealias Section = MusicRemoteClient.QueueSection
+        let main = Section(key: 0x6D61_696E, start: 1, count: 9), auto = Section(key: 0x6175_746F, start: 10, count: 10)
+        let history = Section(key: 0x6869_7374, start: 0, count: 200), current = Section(key: 0x6375_7272, start: 0, count: 1)
+        #expect(MusicRemoteClient.autoplayFrom(in: [history, current, main, auto], upNext: 19) == 9)
+        #expect(MusicRemoteClient.autoplayFrom(in: [history, current, auto], upNext: 10) == 0, "only Autoplay, as after a clear")
+        #expect(MusicRemoteClient.autoplayFrom(in: [history, current, main], upNext: 9) == nil, "Autoplay is off")
+        #expect(MusicRemoteClient.autoplayFrom(in: [current, Section(key: 0x6D61_696E, start: 1, count: 40), auto], upNext: 25) == nil,
+                "Autoplay starts past what's read")
+    }
+
+    /// The app wraps its client: the queue's commands must reach it.
+    @Test func theAppsWrapperPassesTheCommandsOn() async {
+        let music = music()
+        let wrapped = CatalogFillingRemote(remote: client(music), lookup: ListedLookup())
+        #expect(await wrapped.playUpNext(at: 0, title: "Ticket Hall", catalogID: nil) == .done)
+        #expect(await wrapped.clearUpNext() == .done)
+        #expect(edits(music).count == 2)
     }
 
     @Test func locatesTheNearestCopyOfTheSong() {

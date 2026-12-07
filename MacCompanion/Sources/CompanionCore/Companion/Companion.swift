@@ -751,7 +751,7 @@ public final class Companion {
                 self.remoteRead = (key, Task { fresh })
                 Self.queueLog.log("read again: from \(fresh.sourceSummary, privacy: .public); repeat \(fresh.repeatMode?.rawValue ?? "-", privacy: .public)")
                 self.refresh()
-            } else if fresh.upNext != before.upNext {
+            } else if fresh.upNext != before.upNext || fresh.autoplayFrom != before.autoplayFrom {
                 self.remoteRead = (key, Task { fresh })
                 Self.queueLog.log("read again: Up Next changed, \(fresh.upNext.count, privacy: .public) songs")
                 let trackID = track.trackID
