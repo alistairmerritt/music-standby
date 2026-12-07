@@ -78,7 +78,7 @@ struct ListeningHistoryView: View {
             ContentUnavailableView {
                 Label("Listening History Is Off", systemImage: "clock")
             } description: {
-                Text("Turn it on to keep a private journal of the songs this Mac plays.")
+                Text("Turn it on to keep a private record of the music played on this Mac.")
             } actions: {
                 Button("Listening Settings…", action: showSettings)
             }
@@ -87,7 +87,9 @@ struct ListeningHistoryView: View {
                 ContentUnavailableView {
                     Label("No Songs Yet", systemImage: "music.note")
                 } description: {
-                    Text("Songs this Mac plays appear here once you’ve heard half of one, or four minutes of it.")
+                    // As Listening Settings says it; the last three words
+                    // kept together.
+                    Text("Songs played on this Mac appear here after half their duration or four minutes of listening, whichever\u{00A0}comes\u{00A0}first.")
                 }
             } else if days.isEmpty {
                 if query.isEmpty {
