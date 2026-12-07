@@ -15,46 +15,86 @@ struct ConnectionCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // At the largest text sizes the icon goes above the name, so the
+        // words get the card's whole width (8 December 2026).
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                                                  : AnyLayout(HStackLayout(spacing: 12))
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+            layout {
                 Image(systemName: "laptopcomputer")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(tone.color)
                     .frame(width: 40, height: 40)
                     .background(tone.color.opacity(0.15), in: .circle)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(macName)
-                        .font(.headline)
-                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                    // At the largest sizes the pill goes under the name, which
-                    // was squeezed to "Mac…" beside it (22 November 2026).
-                    if typeSize.isAccessibilitySize {
-                        StatusPill(text: label, color: tone.color, isWorking: tone == .working).padding(.top, 4)
+                // The pill beside the name while the name fits on one line
+                // beside it; otherwise under the name, which then takes two
+                // lines (8 December 2026). At the largest text sizes, always
+                // under (22 November 2026: it squeezed the name to "Mac…").
+                if typeSize.isAccessibilitySize {
+                    pillUnderName
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        pillBesideName
+                        pillUnderName
                     }
-                    if let detail {
-                        Text(detail)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if !typeSize.isAccessibilitySize {
-                    StatusPill(text: label, color: tone.color, isWorking: tone == .working)
                 }
             }
             if needsAttention, let reconnect {
                 Button("Reconnect", action: reconnect)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .padding(.leading, 52)
+                    .padding(.leading, typeSize.isAccessibilitySize ? 0 : 52)
             }
         }
         .padding(14)
         .background(.fill.quaternary, in: .rect(cornerRadius: 18))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(macName), \(label)")
+        // With the line under the name, which says what to do: the label
+        // alone left VoiceOver without it (8 December 2026).
+        .accessibilityLabel(detail.map { "\(macName), \(label). \($0)" } ?? "\(macName), \(label)")
+    }
+
+    private var pill: some View {
+        StatusPill(text: label, color: tone.color, isWorking: tone == .working)
+    }
+
+    /// As the card has always been: the name and any detail, the pill on the right.
+    private var pillBesideName: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(macName)
+                    .font(.headline)
+                    .lineLimit(1)
+                detailText
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            pill
+        }
+    }
+
+    private var pillUnderName: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(macName)
+                .font(.headline)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                .fixedSize(horizontal: false, vertical: true)
+            pill.padding(.top, 4)
+            detailText
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Wraps to the card's width. Its ideal width is nothing, so only the
+    /// name and the pill decide whether they share a line.
+    @ViewBuilder private var detailText: some View {
+        if let detail {
+            Text(detail)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private enum Tone: Equatable {
@@ -77,7 +117,12 @@ struct ConnectionCard: View {
         case .connecting, .reconnecting: .working
         // A sleeping Mac isn't a fault: grey, with nothing to reconnect.
         case .macOffline(_, away: .asleep): .neutral
-        case .macOffline, .disconnected, .failed: .problem
+        // Nor is not being connected: the app is only ever disconnected on
+        // purpose, or for a moment before it connects; a network that drops
+        // shows as reconnecting (8 December 2026, with Home's capsule). It
+        // can still be reconnected.
+        case .disconnected: .neutral
+        case .macOffline, .failed: .problem
         }
     }
 
@@ -85,7 +130,7 @@ struct ConnectionCard: View {
         isDemo ? "Demo" : connection.summary
     }
 
-    private var needsAttention: Bool { tone == .problem }
+    private var needsAttention: Bool { tone == .problem || (!isDemo && connection == .disconnected) }
 
     /// A line under the name, only when there's something to do.
     private var detail: String? {

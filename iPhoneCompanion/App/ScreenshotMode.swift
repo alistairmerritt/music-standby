@@ -11,6 +11,7 @@ import UIKit
 ///     xcrun devicectl device process launch --device <udid> --terminate-existing \
 ///         com.alistairmerritt.MusicStandBy -- -screenshotDemo [-screenshotSong N] [-screenshotAt S] [-screenshotPaused] [-screenshotIntro]
 ///         [-screenshotLongNames] [-screenshotLibrary STATE] [-screenshotUpNext [-screenshotQueueLarge]]
+///         [-screenshotMacName NAME] [-screenshotUpNextState STATE] [-screenshotConnectionCycle]
 ///
 /// `N` is 1 to 6, in `MockLibrary.standard`'s order. The song starts `S` seconds in (1:12 by default)
 /// and shows in Now Playing straight away. The interface stays portrait,
@@ -44,7 +45,14 @@ enum ScreenshotMode {
     }
 
     static let suite = "com.alistairmerritt.MusicStandBy.screenshots"
-    private static let mac = PairedMac(id: DemoMode.mac.id, name: "MacBook Pro")
+    /// `-screenshotMacName NAME`: another name for the Mac, such as a long one.
+    private static var mac: PairedMac {
+        let arguments = ProcessInfo.processInfo.arguments
+        if let at = arguments.firstIndex(of: "-screenshotMacName"), arguments.count > at + 1 {
+            return PairedMac(id: DemoMode.mac.id, name: arguments[at + 1])
+        }
+        return PairedMac(id: DemoMode.mac.id, name: "MacBook Pro")
+    }
 
     static func makeModel() -> AppModel {
         let defaults = UserDefaults(suiteName: suite) ?? .standard
