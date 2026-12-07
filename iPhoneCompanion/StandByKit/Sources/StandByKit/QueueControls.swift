@@ -39,6 +39,7 @@ public struct QueueFailure: Equatable, Sendable, Identifiable {
         title = Self.title(for: action)
         message = switch code {
         case .queueChanged?: "It’s no longer in Up Next on your Mac."
+        case .unavailable?: "Music on your Mac can’t change this for what’s playing now."
         case .musicNotRunning?: "Music isn’t open on your Mac."
         case .automationDenied?: "Second Chair on your Mac doesn’t have permission to control Music."
         case .macUnreachable?: "Your Mac didn’t respond. Try again."

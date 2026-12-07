@@ -166,4 +166,9 @@ extension CatalogFillingRemote: MusicRemoteQueueing {
         guard let queue = remote as? any MusicRemoteQueueing else { return .failed("this remote can't clear Up Next") }
         return await queue.clearUpNext()
     }
+
+    public func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?) {
+        guard let queue = remote as? any MusicRemoteQueueing else { return (nil, nil) }
+        return await queue.modesAvailable()
+    }
 }

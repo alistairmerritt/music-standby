@@ -780,5 +780,34 @@ private enum Sources {
         #expect(queue.shuffled == true)
         #expect(queue.repeatMode == .all)
         #expect(queue.queueControls == true)
+        #expect(queue.canShuffle == nil && queue.canRepeat == nil, "Music didn't say")
+    }
+
+    /// `caas` and `caar` were 2 and 6 with a library playlist and 1 and 1
+    /// in Autoplay, where Music changed neither (7 December 2026).
+    @Test func saysWhetherMusicWillChangeShuffleAndRepeat() async throws {
+        let music = music()
+        func status(_ shuffles: UInt32, _ repeats: UInt32) -> Data {
+            Fake.node("cmst", Fake.u32("mstt", 200), Fake.u32("cash", 0), Fake.u32("carp", 0), Fake.u32("caas", shuffles), Fake.u32("caar", repeats))
+        }
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 200, status(1, 1))
+        var queue = try #require(await client(music).queue(current: song("71f8d70086b0c8d9")))
+        #expect(queue.canShuffle == false && queue.canRepeat == false)
+        #expect(await client(music).modesAvailable() == (false, false))
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 200, status(2, 6))
+        queue = try #require(await client(music).queue(current: song("71f8d70086b0c8d9")))
+        #expect(queue.canShuffle == true && queue.canRepeat == true)
+        #expect(await client(music).modesAvailable() == (true, true))
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 500, Data())
+        #expect(await client(music).modesAvailable() == (nil, nil), "unknown: the Mac tries anyway")
+    }
+
+    @Test func aChangeInWhatMusicWillChangeIsANewContext() {
+        var queue = RemoteQueue(catalogID: nil, upNext: [], canShuffle: true, canRepeat: true)
+        let before = queue.context
+        queue.canShuffle = false
+        #expect(queue.context != before)
+        queue.canShuffle = nil
+        #expect(queue.context == before, "unknown counts as able")
     }
 }

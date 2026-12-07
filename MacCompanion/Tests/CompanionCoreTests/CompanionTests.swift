@@ -933,16 +933,21 @@ import StandByProtocol
     private actor QueueRemote: MusicRemoteReading, MusicRemoteQueueing {
         let music: FakeMusic
         var edit: QueueEditOutcome = .done
+        /// Whether Music will change shuffle and repeat: false in Autoplay.
+        var modes: (shuffle: Bool?, repeating: Bool?) = (nil, nil)
         private(set) var played: [String] = []
         private(set) var clears = 0
         private(set) var reads = 0
         init(music: FakeMusic) { self.music = music }
         func answer(_ edit: QueueEditOutcome) { self.edit = edit }
+        func offer(shuffle: Bool?, repeating: Bool?) { modes = (shuffle, repeating) }
         func queue(current track: MusicTrack?) async -> RemoteQueue? {
             reads += 1
             let upNext = clears > 0 ? [] : [QueuedTrack(catalogID: "2", title: "Small Hours", artist: "Fen Lights", duration: 252)]
-            return RemoteQueue(catalogID: "1", upNext: upNext, repeatMode: music.repeatMode, shuffled: music.shuffle, queueControls: true)
+            return RemoteQueue(catalogID: "1", upNext: upNext, repeatMode: music.repeatMode, shuffled: music.shuffle, queueControls: true,
+                               canShuffle: modes.shuffle, canRepeat: modes.repeating)
         }
+        func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?) { modes }
         func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome {
             played.append("\(index) \(title) \(catalogID ?? "-")")
             if edit == .done { music.startNextSong() }
@@ -974,6 +979,24 @@ import StandByProtocol
         #expect(await ack(r, .setRepeat(.one))?.accepted == true)
         #expect(r.music.repeatMode == .one)
         #expect(await eventually { await states(r.relay).last?.repeatMode == .one })
+    }
+
+    /// Music takes the change in Autoplay and does nothing (7 December
+    /// 2026): the phone hears so at once, not 8 s later.
+    @Test func shuffleAndRepeatMusicWontChangeAreRefused() async throws {
+        let r = await rig()
+        let remote = QueueRemote(music: r.music)
+        await remote.offer(shuffle: false, repeating: false)
+        r.companion.remote = remote
+        #expect(await eventually { await states(r.relay).last?.canShuffle == false })
+        #expect(await states(r.relay).last?.canRepeat == false)
+        #expect(await ack(r, .setShuffle(true))?.error?.code == .unavailable)
+        #expect(await ack(r, .setRepeat(.all))?.error?.code == .unavailable)
+        #expect(!r.music.shuffle && r.music.repeatMode == .off, "Music isn't asked")
+        await remote.offer(shuffle: true, repeating: nil)
+        #expect(await ack(r, .setShuffle(true))?.accepted == true)
+        #expect(await ack(r, .setRepeat(.all))?.accepted == true, "unknown: tried")
+        #expect(r.music.shuffle && r.music.repeatMode == .all)
     }
 
     @Test func aSongTappedInUpNextPlays() async throws {

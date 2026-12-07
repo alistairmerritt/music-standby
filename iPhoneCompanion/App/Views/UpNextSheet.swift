@@ -70,7 +70,8 @@ struct UpNextSheet: View {
                                  current: model.macIsPlaying ? .playing : .paused)
                     }
                     if upNext.takesCommands {
-                        QueueModes(isShuffled: upNext.isShuffled, repeatMode: upNext.repeatMode) { act($0) }
+                        QueueModes(isShuffled: upNext.isShuffled, repeatMode: upNext.repeatMode,
+                                   canShuffle: upNext.canShuffle, canRepeat: upNext.canRepeat) { act($0) }
                     }
                 }
                 .listRowSeparator(.hidden)
@@ -217,19 +218,24 @@ private struct QueueHeading<Trailing: View>: View {
 /// capsules 72 by 37 points, 13 apart, measured from its queue on an
 /// iPhone. Off, a faint fill under the symbol; on, the symbol cut out of a
 /// solid one. Repeat goes round off, all, one, as Apple Music's does.
+/// Dimmed when Music won't change them for what's playing, as in Autoplay.
 private struct QueueModes: View {
     let isShuffled: Bool
     let repeatMode: RepeatMode
+    let canShuffle: Bool
+    let canRepeat: Bool
     let act: (QueueAction) -> Void
 
     var body: some View {
         HStack(spacing: 13) {
             QueueModeButton(symbol: "shuffle", isOn: isShuffled) { act(.shuffle(!isShuffled)) }
+                .disabled(!canShuffle)
                 .accessibilityLabel("Shuffle")
                 .accessibilityValue(isShuffled ? "On" : "Off")
             QueueModeButton(symbol: repeatMode == .one ? "repeat.1" : "repeat", isOn: repeatMode != .off) {
                 act(.repeatMode(QueueAction.nextRepeat(after: repeatMode)))
             }
+            .disabled(!canRepeat)
             .accessibilityLabel("Repeat")
             .accessibilityValue(repeatMode == .one ? "One" : repeatMode == .all ? "All" : "Off")
             Spacer(minLength: 0)
@@ -257,10 +263,13 @@ private struct QueueModeButton: View {
     }
 }
 
-/// Dims while pressed, as Apple Music's buttons do.
+/// Dims while pressed, as Apple Music's buttons do, and further while
+/// disabled.
 private struct QueueModeButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+        configuration.label.opacity(!isEnabled ? 0.35 : configuration.isPressed ? 0.6 : 1)
     }
 }
 

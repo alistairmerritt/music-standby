@@ -38,10 +38,14 @@ public struct RemoteQueue: Equatable, Sendable {
     /// Where Autoplay's songs begin in `upNext`, from 0. Nil when none of
     /// them are in it.
     public var autoplayFrom: Int?
+    /// False when Music won't change its shuffle or repeat for what's
+    /// playing, as in Autoplay (`caas` and `caar`, 7 December 2026).
+    public var canShuffle: Bool?
+    public var canRepeat: Bool?
 
     public init(catalogID: String?, upNext: [QueuedTrack], playlist: PlaylistPlace? = nil, album: AlbumPlace? = nil,
                 shuffledLibrary: Bool? = nil, fromAppleMusic: Bool? = nil, repeatMode: RepeatMode? = nil, shuffled: Bool? = nil,
-                queueControls: Bool? = nil, autoplayFrom: Int? = nil) {
+                queueControls: Bool? = nil, autoplayFrom: Int? = nil, canShuffle: Bool? = nil, canRepeat: Bool? = nil) {
         self.catalogID = catalogID
         self.upNext = upNext
         self.playlist = playlist
@@ -52,13 +56,17 @@ public struct RemoteQueue: Equatable, Sendable {
         self.shuffled = shuffled
         self.queueControls = queueControls
         self.autoplayFrom = autoplayFrom
+        self.canShuffle = canShuffle
+        self.canRepeat = canRepeat
     }
 
     /// What a hand-over carries apart from the songs: where they come from,
-    /// shuffle and repeat.
+    /// shuffle and repeat. With whether Music will change those two, for
+    /// the queue's buttons.
     public var context: [String] {
         [playlist.map { "\($0.name)|\($0.isShuffled)" } ?? "-", album.map { "\($0.title)|\($0.isShuffled)" } ?? "-",
-         "\(shuffledLibrary == true)", "\(fromAppleMusic == true)", repeatMode?.rawValue ?? "-", "\(shuffled == true)"]
+         "\(shuffledLibrary == true)", "\(fromAppleMusic == true)", repeatMode?.rawValue ?? "-", "\(shuffled == true)",
+         "\(canShuffle ?? true)", "\(canRepeat ?? true)"]
     }
 
     /// Where the song plays from, for the queue log: never a name.
@@ -108,6 +116,10 @@ public protocol MusicRemoteQueueing: Sendable {
     func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome
     /// Empties Up Next. The song playing carries on.
     func clearUpNext() async -> QueueEditOutcome
+    /// Whether Music will change its shuffle and repeat now, read afresh;
+    /// nil when it can't say. In Autoplay it takes the change and does
+    /// nothing (7 December 2026).
+    func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?)
 }
 
 public enum QueueEditOutcome: Equatable, Sendable {
@@ -255,6 +267,8 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
             // (7 December 2026). Before, only with `fromAppleMusic`: the
             // phone's hand-over still reads it only then.
             queue.shuffled = modes?.shuffled
+            queue.canShuffle = modes?.canShuffle
+            queue.canRepeat = modes?.canRepeat
             queue.queueControls = true
             queue.autoplayFrom = Self.autoplayFrom(in: queueSections(in: body), upNext: upNext.count)
             return queue
@@ -361,16 +375,39 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
         case playlist(PlaylistPlace), album(AlbumPlace), shuffledLibrary, appleMusic, unknown
     }
 
-    /// Music's shuffle (`cash`) and repeat (`carp`: 0 off, 1 one, 2 all).
-    private func playModes() async throws -> (shuffled: Bool, repeatMode: RepeatMode?) {
-        let status = DMAPNode.parse(try await get("/ctrl-int/1/playstatusupdate?revision-number=1"))
+    /// Music's shuffle (`cash`) and repeat (`carp`: 0 off, 1 one, 2 all),
+    /// and whether it will change them (`caas` and `caar`).
+    private func playModes() async throws -> PlayModes {
+        Self.playModes(in: DMAPNode.parse(try await get("/ctrl-int/1/playstatusupdate?revision-number=1")))
+    }
+
+    public func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?) {
+        guard let modes = try? await playModes() else { return (nil, nil) }
+        return (modes.canShuffle, modes.canRepeat)
+    }
+
+    struct PlayModes: Equatable {
+        var shuffled: Bool
+        var repeatMode: RepeatMode?
+        var canShuffle: Bool?
+        var canRepeat: Bool?
+    }
+
+    /// `caas` and `caar` look like the shuffle and repeat states Music
+    /// offers, a bit each, with 1 for off. They were 2 and 6 with a playlist
+    /// or album, and 1 and 1 in Autoplay, where Music took `set shuffle
+    /// enabled`, `set song repeat` and `dacp.shufflestate` and changed
+    /// nothing (7 December 2026). Any state besides off means it can.
+    static func playModes(in status: [DMAPNode]) -> PlayModes {
         let repeatMode: RepeatMode? = switch status.first("carp")?.integer {
         case 0?: .off
         case 1?: .one
         case 2?: .all
         default: nil
         }
-        return ((status.first("cash")?.integer ?? 0) != 0, repeatMode)
+        return PlayModes(shuffled: (status.first("cash")?.integer ?? 0) != 0, repeatMode: repeatMode,
+                         canShuffle: status.first("caas")?.integer.map { $0 & ~1 != 0 },
+                         canRepeat: status.first("caar")?.integer.map { $0 & ~1 != 0 })
     }
 
     /// Where the current song plays from. Music doesn't say (`canp` names
@@ -604,6 +641,8 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
 
     // MARK: The queue's controls (7 December 2026)
 
+    private static let editLog = Logger(subsystem: "com.alistairmerritt.MusicStandBy.Mac", category: "queue")
+
     public func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome {
         do {
             // Catalogue IDs tell apart songs of the same name. The companion's
@@ -611,7 +650,12 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
             if catalogByItemID.isEmpty { try await refreshLibrary() }
             let body = try await get("/ctrl-int/1/playqueue-contents?span=\(PlaybackMessage.upNextLimit)")
             status = .connected
-            guard let place = Self.locate(title: title, catalogID: catalogID, near: index, in: upNext(from: body)) else {
+            let songs = upNext(from: body)
+            guard let place = Self.locate(title: title, catalogID: catalogID, near: index, in: songs) else {
+                // Never the title. Once on 7 December 2026 a tap on Autoplay's
+                // first song was refused, and the next one wasn't.
+                let named = songs.filter { $0.title.compare(title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }.count
+                Self.editLog.log("playnow: place \(index, privacy: .public) not found among \(songs.count, privacy: .public); \(named, privacy: .public) of that name, another catalogue ID")
                 return .changed
             }
             let answer = try await control("/ctrl-int/1/playqueue-edit?command=playnow&index=\(place + Self.playNowFirst)")

@@ -50,4 +50,17 @@ import Testing
         message.queueControls = nil
         #expect(String(data: try JSONEncoder().encode(message), encoding: .utf8)?.contains("queueControls") == false, "left out when unsaid")
     }
+
+    @Test func playbackSaysWhenMusicWontChangeShuffleOrRepeat() throws {
+        var message = PlaybackMessage(revision: 1, state: .paused, elapsedTime: 0, capturedAt: Date(timeIntervalSince1970: 1_000_000),
+                                      track: nil, canGoNext: false, canGoPrevious: false)
+        message.canShuffle = false
+        message.canRepeat = true
+        let data = try JSONEncoder().encode(message)
+        let json = try #require(String(data: data, encoding: .utf8))
+        #expect(json.contains(#""canShuffle":false"#) && json.contains(#""canRepeat":true"#))
+        let decoded = try JSONDecoder().decode(PlaybackMessage.self, from: data)
+        #expect(decoded.canShuffle == false && decoded.canRepeat == true)
+        #expect(ErrorCode.unavailable.rawValue == "unavailable")
+    }
 }

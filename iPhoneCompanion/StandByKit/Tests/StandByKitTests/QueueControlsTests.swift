@@ -41,6 +41,16 @@ import Testing
         #expect(!(try #require(MacUpNext(state([queued("A")], playlist: place)))).isShuffled, "an older Mac: the place says")
     }
 
+    /// In Autoplay Music won't change either (7 December 2026).
+    @Test func theButtonsAreOffWhenMusicWontChangeThem() throws {
+        var m = state([queued("A")])
+        #expect(try #require(MacUpNext(m)).canShuffle && (try #require(MacUpNext(m))).canRepeat, "unsaid: they work")
+        m.canShuffle = false
+        m.canRepeat = false
+        let upNext = try #require(MacUpNext(m))
+        #expect(!upNext.canShuffle && !upNext.canRepeat)
+    }
+
     @Test func repeatGoesRoundAsAppleMusicsDoes() {
         #expect(QueueAction.nextRepeat(after: .off) == .all)
         #expect(QueueAction.nextRepeat(after: .all) == .one)
@@ -121,6 +131,8 @@ import Testing
         #expect(QueueFailure(.shuffle(true), code: nil).title == "Couldn’t turn on shuffle")
         #expect(QueueFailure(.repeatMode(.all), error: TransportError.macUnreachable).message == "Your Mac didn’t respond. Try again.")
         #expect(QueueFailure(.repeatMode(.all), error: TransportError.notConnected).message == "Your Mac isn’t connected.")
+        #expect(QueueFailure(.shuffle(true), error: TransportError.commandRejected(.unavailable)).message
+                == "Music on your Mac can’t change this for what’s playing now.")
     }
 }
 

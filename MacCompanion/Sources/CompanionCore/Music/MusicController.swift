@@ -125,6 +125,9 @@ public actor MusicController {
         /// The song the phone tapped in Up Next has gone from it. Only from
         /// Music's remote protocol (7 December 2026), never AppleScript.
         case queueChanged
+        /// Music won't change shuffle or repeat for what's playing. Only
+        /// from its remote protocol (7 December 2026).
+        case unavailable
     }
 
     /// Sends one command. Does not wait for Music to settle or re-read it.

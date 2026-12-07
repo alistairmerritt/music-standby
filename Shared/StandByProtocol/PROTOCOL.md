@@ -84,6 +84,8 @@ something visible changes (`hasVisibleChange(from:)`), never for ordinary progre
 | `volume`, `outputs` | number?, `[AudioOutput]`? | 11 November 2026. See §5 |
 | `upNext` | `[QueuedTrack]`? | 12 November 2026. What Music plays after `track`, in order, at most 25 (`upNextLimit`). Absent when the Mac can't read it. Not part of a visible change |
 | `queueControls` | bool? | 7 December 2026. True when the Mac takes the queue's commands (§5): `playQueueItem`, `setShuffle`, `setRepeat` and `clearUpNext`. Sent with `upNext`, so only while the Mac can read Music's queue; a Mac that sends it also sends `shuffled` for every source, not only `fromAppleMusic`. Absent from an older Mac, whose queue the phone shows read-only |
+| `autoplayFrom` | int? | 7 December 2026, with `queueControls`. Where Autoplay's songs begin in `upNext`, from 0. `clearUpNext` leaves them, and Music tops them up again. Absent when none are in it |
+| `canShuffle`, `canRepeat` | bool? | 7 December 2026, with `queueControls`. False when Music won't change its shuffle or repeat for what's playing: in Autoplay it takes the change and does nothing. The phone dims the button, and the Mac answers `setShuffle` or `setRepeat` with `unavailable`. Absent means it can |
 | `musicConnection` | `MusicConnection`? | 16 November 2026. Whether the Mac is connected to Music as a remote, which Continue Listening needs: `connected`, `not_connected` or `forgotten` (Music has forgotten the pairing). An open set. Absent from an older Mac. The iPhone app shows it beside the Mac's status |
 
 `TrackMetadata.catalogID` (string?, 12 November 2026) is the song's Apple Music catalogue
@@ -184,6 +186,7 @@ Mac-side rejections:
 | `unsupported_command` | A `kind` this build doesn't know. `RelayFrame.unsupportedCommand` keeps the id so it can still be rejected |
 | `command_failed` | AppleScript ran and failed, or Music's remote protocol refused a queue command or isn't connected |
 | `queue_changed` | 7 December 2026. `playQueueItem` named a song that's no longer in Up Next |
+| `unavailable` | 7 December 2026. `setShuffle` or `setRepeat` when Music won't change it for what's playing (`canShuffle`, `canRepeat`) |
 
 Verified Music behaviour worth knowing: `next` and `previous` while paused stay paused.
 `previous` at position 0 goes to the previous track.

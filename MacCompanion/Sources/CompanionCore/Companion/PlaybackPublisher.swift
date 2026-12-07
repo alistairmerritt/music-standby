@@ -89,6 +89,7 @@ public struct PlaybackPublisher: Sendable {
             || message.album?.title != previous.album?.title || message.album?.isShuffled != previous.album?.isShuffled
             || message.shuffledLibrary != previous.shuffledLibrary || message.fromAppleMusic != previous.fromAppleMusic
             || message.repeatMode != previous.repeatMode || message.shuffled != previous.shuffled
+            || message.canShuffle != previous.canShuffle || message.canRepeat != previous.canRepeat
     }
 
     static func message(for snapshot: MusicSnapshot, artworkID: String?, queue: RemoteQueue? = nil, session: UUID?,
@@ -109,6 +110,7 @@ public struct PlaybackPublisher: Sendable {
             playlist: track == nil ? nil : queue?.playlist, album: track == nil ? nil : queue?.album,
             shuffledLibrary: track == nil ? nil : queue?.shuffledLibrary, fromAppleMusic: track == nil ? nil : queue?.fromAppleMusic,
             repeatMode: track == nil ? nil : queue?.repeatMode, shuffled: track == nil ? nil : queue?.shuffled,
-            queueControls: track == nil ? nil : queue?.queueControls, autoplayFrom: track == nil ? nil : queue?.autoplayFrom)
+            queueControls: track == nil ? nil : queue?.queueControls, autoplayFrom: track == nil ? nil : queue?.autoplayFrom,
+            canShuffle: track == nil ? nil : queue?.canShuffle, canRepeat: track == nil ? nil : queue?.canRepeat)
     }
 }

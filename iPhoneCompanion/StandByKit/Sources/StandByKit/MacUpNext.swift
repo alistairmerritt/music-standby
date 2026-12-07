@@ -33,6 +33,10 @@ public struct MacUpNext: Equatable, Sendable {
     /// Where Autoplay's songs begin in `songs`, from 0, or nil when none
     /// are there. Music's Clear leaves them (7 December 2026).
     public var autoplayFrom: Int?
+    /// False when Music won't change its shuffle or repeat for what's
+    /// playing, as in Autoplay: the buttons are dimmed (7 December 2026).
+    public var canShuffle: Bool
+    public var canRepeat: Bool
 
     /// Nil when the Mac has no song, or can't read its queue (it isn't
     /// connected to Music, or the read failed).
@@ -60,6 +64,8 @@ public struct MacUpNext: Equatable, Sendable {
         if let shuffled = message.shuffled { isShuffled = shuffled }
         repeatMode = message.repeatMode ?? .off
         takesCommands = message.queueControls == true
+        canShuffle = message.canShuffle ?? true
+        canRepeat = message.canRepeat ?? true
         autoplayFrom = message.autoplayFrom.flatMap { songs.indices.contains($0) ? $0 : nil }
     }
 
