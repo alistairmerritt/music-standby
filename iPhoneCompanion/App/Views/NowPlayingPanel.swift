@@ -36,11 +36,17 @@ struct NowPlayingPanel: View {
     /// The Mac's card, while the Mac can't be reached: below the last song,
     /// where the controls were, so the song doesn't move (8 December 2026).
     var attentionCard: AnyView? = nil
+    /// The gap above the panel (under the title row, or a banner, or the
+    /// Mac's card): the capsule above the title may rise into it, to 8
+    /// points short of what's above.
+    var roomAbove: CGFloat = 0
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
     /// The capsule above the title ("Last played on Mac"), as laid out.
     @State private var labelHeight: CGFloat = 24
+    /// The title, artist and album, as laid out.
+    @State private var textHeight: CGFloat = 0
 
     var body: some View {
         if let attributes, let track = attributes.track {
@@ -175,6 +181,12 @@ struct NowPlayingPanel: View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
                              : AnyLayout(HStackLayout(alignment: .songMiddle, spacing: 16))
         let artworkSize = stacked ? 180 : spacing.artwork
+        // How far the capsule rises past the artwork's top, so a song whose
+        // text is as tall as the artwork keeps its place too (8 December
+        // 2026, seen on an iPhone 15 Pro: the title dropped 21 points).
+        let rise = stacked || label == nil ? 0
+            : SongLabelPlacement.rise(labelHeight: labelHeight, textHeight: textHeight,
+                                      artwork: artworkSize, roomAbove: roomAbove)
         layout {
             HandoffArtwork {
                 Artwork(image: model.artwork, size: artworkSize)
@@ -183,7 +195,7 @@ struct NowPlayingPanel: View {
                 // the Mac's song, not what's playing (Alistair, 21 November 2026).
                 .saturation(dimsMacSong ? 0 : 1)
                 .opacity(dimsMacSong ? 0.5 : 1)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: SongLabelPlacement.gap) {
                 if let label {
                     label.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { labelHeight = $0 }
@@ -212,16 +224,20 @@ struct NowPlayingPanel: View {
                         .padding(.top, 3)
                 }
                 .opacity(dimsMacSong ? 0.45 : 1)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
                 // The song stays where it was when the capsule comes above it
                 // (8 December 2026): the title, artist and album keep their
                 // middle on the artwork's, and the capsule takes room above
-                // them. When that would rise past the artwork's top, the
-                // capsule starts level with it and the text goes down.
+                // them, rising past the artwork's top as far as `roomAbove`
+                // allows. Only past that does the text go down.
                 .alignmentGuide(.songMiddle) { block in
                     guard label != nil else { return block.height / 2 }
-                    return min(block.height / 2, artworkSize / 2 - (labelHeight + 4))
+                    return min(block.height / 2, artworkSize / 2 - (labelHeight + SongLabelPlacement.gap) + rise)
                 }
             }
+            // The rise takes no room: the artwork stays level with the
+            // panel's top, and the capsule draws above it.
+            .padding(.top, -rise)
             .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             .frame(maxWidth: .infinity, alignment: .leading)
         }

@@ -234,6 +234,14 @@ struct HomeView: View {
 
     // MARK: Layout
 
+    /// The gap just above the player: under a banner, the Mac's card or
+    /// the title row, whichever is last.
+    private var roomAbovePanel: CGFloat {
+        if cardAtTop { return spacing.cardToPanel }
+        if isDemoLayout || (!model.isDemo && !onboarding.progress.snapshot.playerHasShown) { return 20 }
+        return spacing.titleToSong
+    }
+
     /// The title row, any banner, the Mac's card when it goes at the top,
     /// and the player.
     private var playerBlock: some View {
@@ -250,7 +258,8 @@ struct HomeView: View {
             NowPlayingPanel(attributes: attributes, mode: nowPlayingMode, songActions: songActions,
                             // The Mac's queue isn't what plays while the iPhone has its song.
                             showUpNext: nowPlayingMode == .onIPhone ? nil : { showsUpNext = true },
-                            attentionCard: cardInPanel ? AnyView(connectionCard) : nil)
+                            attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
+                            roomAbove: roomAbovePanel)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { playerBlockHeight = $0 }
     }
