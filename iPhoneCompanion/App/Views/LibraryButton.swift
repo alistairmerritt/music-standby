@@ -23,11 +23,20 @@ enum LibraryControlState: Equatable {
 /// then a checkmark, in one fixed 44-point square, so nothing moves as it
 /// changes. It only ever adds: a song in the library shows a checkmark that
 /// isn't a button, so a tap can't remove it.
+///
+/// 8 December 2026: smaller and lighter, as Apple Music's star is beside its
+/// title: a 21-point glyph at 92%, with no container. The glyph sits on the
+/// right margin, as the speaker and the chevron below do, and its 44-point
+/// square runs past it. The +, the checkmark and the spinner share one
+/// centre, so nothing shifts as it changes.
 struct LibraryButton: View {
     let state: LibraryControlState
     let action: () -> Void
-    /// Apple Music's star beside the title is about 21 points tall, in white.
-    @ScaledMetric(relativeTo: .title3) private var size: CGFloat = 24
+    /// The glyph at the usual text size.
+    static let glyph: CGFloat = 21
+    @ScaledMetric(relativeTo: .title3) private var scaledGlyph: CGFloat = LibraryButton.glyph
+    /// Grows with the text, not past 26.
+    private var glyphSize: CGFloat { min(scaledGlyph, 26) }
 
     var body: some View {
         Group {
@@ -44,6 +53,7 @@ struct LibraryButton: View {
         }
         .foregroundStyle(.primary)
         .animation(.smooth(duration: 0.25), value: state)
+        .padding(.trailing, -(22 - glyphSize / 2))
     }
 
     private var mark: some View {
@@ -53,14 +63,16 @@ struct LibraryButton: View {
                 // artwork: tinted with the text's colour, it shows.
                 ProgressView()
                     .progressViewStyle(.circular)
+                    .controlSize(.small)
                     .tint(Color.primary)
+                    .opacity(0.92)
                     .transition(.opacity)
             } else {
                 Image(systemName: state.isInLibrary ? "checkmark" : "plus")
-                    .font(.system(size: min(size, 32), weight: .medium))
+                    .font(.system(size: glyphSize, weight: .medium))
                     .contentTransition(.symbolEffect(.replace))
                     // Checking, or unavailable: there, but it can't be tapped.
-                    .opacity(state == .checking || state == .unavailable ? 0.35 : 1)
+                    .opacity(state == .checking || state == .unavailable ? 0.3 : 0.92)
                     .transition(.opacity)
             }
         }
