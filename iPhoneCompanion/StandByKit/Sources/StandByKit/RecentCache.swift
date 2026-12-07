@@ -1,5 +1,5 @@
 /// A small cache in memory that forgets the least recently used entry past
-/// its limit (5 December 2026). The song menu keeps its Apple Music lookups
+/// its limit (5 December 2026). Add to Library keeps its Apple Music lookups
 /// here, so a song played again (Repeat, going back, an album heard twice)
 /// isn't asked about twice. Nothing is written anywhere: it ends with the app.
 public struct RecentCache<Key: Hashable, Value> {

@@ -10,6 +10,7 @@ import UIKit
 ///
 ///     xcrun devicectl device process launch --device <udid> --terminate-existing \
 ///         com.alistairmerritt.MusicStandBy -- -screenshotDemo [-screenshotSong N] [-screenshotAt S] [-screenshotPaused] [-screenshotIntro]
+///         [-screenshotLongNames] [-screenshotLibrary STATE] [-screenshotUpNext [-screenshotQueueLarge]]
 ///
 /// `N` is 1 to 6, in `MockLibrary.standard`'s order. The song starts `S` seconds in (1:12 by default)
 /// and shows in Now Playing straight away. The interface stays portrait,
@@ -84,8 +85,21 @@ enum ScreenshotMode {
     /// reads as it does for an Apple Music song. Nothing is tapped.
     private static var library: MockLibrary {
         MockLibrary(tracks: MockLibrary.standard.tracks.enumerated().map { offset, track in
-            TrackMetadata(id: track.id, title: track.title, artist: track.artist, album: track.album,
-                          duration: track.duration, artworkID: track.artworkID, catalogID: String(1_800_000_001 + offset))
+            // -screenshotLongNames: long invented names for the song shown, and the next one.
+            let long = ProcessInfo.processInfo.arguments.contains("-screenshotLongNames")
+            if long, offset == songIndex {
+                return TrackMetadata(id: track.id, title: "The Long Way Round Through the Harbour Lights (Extended Version)",
+                                     artist: "Brennan & Hale featuring The Small Holdings",
+                                     album: "Estuary: Songs from the Low Tide Sessions, Vol. 2",
+                                     duration: track.duration, artworkID: track.artworkID, catalogID: String(1_800_000_001 + offset))
+            }
+            if long, offset == songIndex + 1 {
+                return TrackMetadata(id: track.id, title: "Everything We Left at the Allotment Gate (Live at the Corn Exchange)",
+                                     artist: "The Small Holdings and the Seed Catalogue Orchestra", album: track.album,
+                                     duration: track.duration, artworkID: track.artworkID, catalogID: String(1_800_000_001 + offset))
+            }
+            return TrackMetadata(id: track.id, title: track.title, artist: track.artist, album: track.album,
+                                 duration: track.duration, artworkID: track.artworkID, catalogID: String(1_800_000_001 + offset))
         })
     }
 

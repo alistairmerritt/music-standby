@@ -24,32 +24,22 @@ struct NowPlayingPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
+    @Environment(\.compactHome) private var compact
     let attributes: MacPlaybackAttributes?
     let mode: NowPlayingMode
-    /// The song's More menu (5 December 2026); nil shows none.
+    /// Add to Library, beside the song (7 December 2026; it was in the
+    /// song's ••• menu); nil shows none.
     var songActions: SongActions? = nil
-    /// Opens Up Next; nil leaves it out of the menu.
+    /// Opens the queue; nil leaves out the Up Next line.
     var showUpNext: (() -> Void)? = nil
 
     var body: some View {
         if let attributes, let track = attributes.track {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: compact ? 14 : 20) {
                 header(track: track)
                 switch mode {
                 case .live, .iPhonePlaysOther:
-                    VStack(spacing: 14) {
-                        SeekBar(attributes: attributes, duration: track.duration) { seconds in
-                            Task { await model.seek(to: seconds) }
-                        }
-                        TransportControls(isPlaying: attributes.isPlaying) { kind in
-                            Task { await model.send(kind) }
-                        }
-                        if let volume = attributes.volume {
-                            VolumeRow(level: volume) { level in
-                                Task { await model.setVolume(level) }
-                            }
-                        }
-                    }
+                    controls(attributes: attributes, track: track)
                     // The Mac's paused song while the iPhone plays another: its
                     // controls aren't what's playing, so they step back (as
                     // before the redesign, 17 November 2026).
@@ -88,11 +78,53 @@ struct NowPlayingPanel: View {
         let stacked = typeSize.isAccessibilitySize
         HStack(alignment: stacked ? .top : .center, spacing: 4) {
             song(track: track, stacked: stacked)
-            // Not for the last song of a Mac that can't be reached.
+            // Where Apple Music has its own song action, the star. Not for
+            // the last song of a Mac that can't be reached.
             if let songActions, mode != .lastKnown {
-                SongMenu(actions: songActions, trackID: track.id, showUpNext: showUpNext)
-                    .transition(.opacity)
+                LibraryButton(state: libraryState(of: track, songActions)) { [trackID = track.id] in
+                    Task { await songActions.addToLibrary(expecting: trackID) }
+                }
+                .transition(.opacity)
             }
+        }
+    }
+
+    /// Apple Music's order (7 December 2026): the position, the transport,
+    /// the volume, then what plays next. A little tighter than Apple Music's
+    /// spacing, and tighter still on a short screen, so Continue Listening
+    /// stays in view on an iPhone SE.
+    private func controls(attributes: MacPlaybackAttributes, track: SessionTrack) -> some View {
+        VStack(spacing: 0) {
+            SeekBar(attributes: attributes, duration: track.duration) { seconds in
+                Task { await model.seek(to: seconds) }
+            }
+            TransportControls(isPlaying: attributes.isPlaying, compact: compact) { kind in
+                Task { await model.send(kind) }
+            }
+            .padding(.top, 6)
+            if let volume = attributes.volume {
+                VolumeRow(level: volume) { level in
+                    Task { await model.setVolume(level) }
+                }
+                .padding(.top, compact ? 0 : 4)
+            }
+            if let showUpNext {
+                UpNextLine(upNext: model.macUpNext, currentTitle: track.title, action: showUpNext)
+                    .padding(.top, compact ? 2 : 6)
+            }
+        }
+    }
+
+    /// What the + shows for this song: only what can be told for sure.
+    private func libraryState(of track: SessionTrack, _ actions: SongActions) -> LibraryControlState {
+        guard actions.isAbout(track.id) else { return .checking }
+        switch (actions.library, actions.adding) {
+        case (_, .adding): return .adding
+        case (.inLibrary, _): return actions.adding == .added ? .added : .inLibrary
+        case (.notInLibrary, _): return actions.canAddToLibrary ? .available : .unavailable
+        // Unknown: not looked up yet, or it can't be told (no Apple Music
+        // access, a song Apple Music doesn't have, or the Mac's own file).
+        case (.unknown, _): return actions.checked ? .unavailable : .checking
         }
     }
 
@@ -206,6 +238,25 @@ private struct Artwork: View {
     }
 }
 
+/// The look both sliders share (7 December 2026): a capsule with no thumb,
+/// filled to the value, which thickens and brightens while it's adjusted, as
+/// Apple Music's do on iPhone.
+struct ThumblessTrack: View {
+    let fraction: Double
+    let active: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.primary.opacity(active ? 0.28 : 0.2))
+                Capsule().fill(.primary.opacity(active ? 1 : 0.75))
+                    .frame(width: geo.size.width * min(max(fraction, 0), 1))
+            }
+        }
+        .frame(height: active ? 12 : 7)
+    }
+}
+
 /// The progress bar, draggable. While dragging it shows the finger's position;
 /// when the drag ends the Mac is asked to seek there, and the bar stays where
 /// the finger left it until the Mac's own state reaches that position. Then
@@ -223,7 +274,8 @@ private struct Artwork: View {
 /// position, with the spring meant for its thickness. When the Mac's new
 /// position arrived during that spring, the fill shot past it by the length
 /// of the drag, often to the end of the bar, and sprang back. `dropped` holds
-/// the position instead.
+/// the position instead. Later that day: the times sit closer, in Apple
+/// Music's weight, and the bar takes a touch 44 points tall.
 struct SeekBar: View {
     let attributes: MacPlaybackAttributes
     let duration: TimeInterval
@@ -252,34 +304,28 @@ struct SeekBar: View {
     var body: some View {
         let elapsed = dragging ? dragValue : dropped?.seconds ?? attributes.elapsed(at: now)
         let range = max(duration, 1)
-        VStack(spacing: 6) {
-            // Apple Music's look (iPhone): a capsule with no thumb, which
-            // thickens while dragged. The drag is relative, as in Music: it
-            // moves the position from where it was, not to the finger.
+        VStack(spacing: 2) {
+            // The drag is relative, as in Apple Music: it moves the position
+            // from where it was, not to the finger.
             GeometryReader { geo in
-                let fraction = min(max(elapsed / range, 0), 1)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.primary.opacity(0.2))
-                    Capsule().fill(.primary.opacity(dragging ? 1 : 0.75))
-                        .frame(width: geo.size.width * fraction)
-                }
-                .frame(height: dragging ? 12 : 7)
-                .frame(maxHeight: .infinity)
-                .contentShape(.rect)
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { drag in
-                            guard duration > 0 else { return }
-                            if !dragging {
-                                dragStart = elapsed
-                                dragValue = elapsed
-                                dragging = true
+                ThumblessTrack(fraction: elapsed / range, active: dragging)
+                    .frame(maxHeight: .infinity)
+                    // 44 points tall to the finger; 24 to the eye.
+                    .contentShape(Rectangle().inset(by: -10))
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { drag in
+                                guard duration > 0 else { return }
+                                if !dragging {
+                                    dragStart = elapsed
+                                    dragValue = elapsed
+                                    dragging = true
+                                }
+                                let delta = drag.translation.width / max(geo.size.width, 1) * range
+                                dragValue = min(max(dragStart + delta, 0), range)
                             }
-                            let delta = drag.translation.width / max(geo.size.width, 1) * range
-                            dragValue = min(max(dragStart + delta, 0), range)
-                        }
-                        .onEnded { _ in finishDrag() }
-                )
+                            .onEnded { _ in finishDrag() }
+                    )
             }
             .frame(height: 24)
             .animation(.spring(duration: 0.25), value: dragging)
@@ -295,9 +341,9 @@ struct SeekBar: View {
             HStack {
                 Text(Duration.seconds(elapsed), format: .time(pattern: .minuteSecond))
                 Spacer()
-                Text("−") + Text(Duration.seconds(max(0, duration - elapsed)), format: .time(pattern: .minuteSecond))
+                Text("−\(Text(Duration.seconds(max(0, duration - elapsed)), format: .time(pattern: .minuteSecond)))")
             }
-            .font(.caption.monospacedDigit())
+            .font(.caption.monospacedDigit().weight(.medium))
             .foregroundStyle(dragging ? .primary : .secondary)
             .accessibilityHidden(true)
         }
@@ -331,49 +377,114 @@ struct SeekBar: View {
     }
 }
 
-/// Music's own volume on the Mac. Sent once when the drag ends. Quieter
-/// than the transport: secondary tint, small glyphs.
+/// Music's own volume on the Mac. Quieter than the transport: secondary
+/// tint, small glyphs.
+///
+/// 7 December 2026: no longer a `Slider`, which drew a thumb. It is the seek
+/// bar's capsule, with a relative drag. The level is sent once, when the drag
+/// ends, as before, and the bar holds it until the Mac's own level arrives,
+/// as the seek bar holds a position, so it never slides back first. One
+/// adjustable element for VoiceOver, named on itself (it was named on its
+/// container: Issue 7, 6 December 2026).
 struct VolumeRow: View {
     let level: Double
     let onChange: (Double) -> Void
     @State private var dragging = false
     @State private var dragValue = 0.0
+    @State private var dragStart = 0.0
+    @State private var dropped: Dropped?
+    @ScaledMetric(relativeTo: .caption) private var speakerSize: CGFloat = 12
+
+    /// The level sent, while the Mac's own is on its way.
+    private struct Dropped: Equatable {
+        var level: Double
+        var at: Date
+
+        /// The Mac counts as there once it's this close.
+        static let closeEnough = 0.02
+        /// Show the Mac's own level after this long, there or not.
+        static let patience: Duration = .seconds(5)
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "speaker.fill").font(.caption).foregroundStyle(.secondary)
-            Slider(
-                value: Binding(get: { dragging ? dragValue : level }, set: { dragValue = $0 }),
-                in: 0...1,
-                onEditingChanged: { editing in
-                    if editing {
-                        dragValue = level
-                    } else {
-                        onChange(dragValue)
-                    }
-                    dragging = editing
-                }
-            )
-            .tint(.secondary)
-            Image(systemName: "speaker.wave.3.fill").font(.caption).foregroundStyle(.secondary)
+        let shown = dragging ? dragValue : dropped?.level ?? level
+        HStack(spacing: 12) {
+            speaker("speaker.fill")
+            GeometryReader { geo in
+                ThumblessTrack(fraction: shown, active: dragging)
+                    .frame(maxHeight: .infinity)
+                    // 44 points tall to the finger; 32 to the eye.
+                    .contentShape(Rectangle().inset(by: -6))
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { drag in
+                                if !dragging {
+                                    dragStart = shown
+                                    dragValue = shown
+                                    dragging = true
+                                }
+                                dragValue = min(max(dragStart + drag.translation.width / max(geo.size.width, 1), 0), 1)
+                            }
+                            .onEnded { _ in finishDrag() }
+                    )
+            }
+            .frame(height: 32)
+            speaker("speaker.wave.3.fill")
         }
-        .accessibilityElement(children: .contain)
+        .animation(.spring(duration: 0.25), value: dragging)
+        .onChange(of: level) {
+            if let dropped, abs(level - dropped.level) <= Dropped.closeEnough { self.dropped = nil }
+        }
+        .task(id: dropped) {
+            guard dropped != nil else { return }
+            try? await Task.sleep(for: Dropped.patience)
+            if !Task.isCancelled { dropped = nil }
+        }
+        .accessibilityElement()
         .accessibilityLabel("Volume on your Mac")
+        .accessibilityValue(Text(shown, format: .percent.precision(.fractionLength(0))))
+        .accessibilityAdjustableAction { direction in
+            let next = min(max(shown + (direction == .increment ? 0.1 : -0.1), 0), 1)
+            dropped = Dropped(level: next, at: Date())
+            onChange(next)
+        }
+    }
+
+    private func speaker(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: min(speakerSize, 20), weight: .medium))
+            .foregroundStyle(dragging ? .primary : .secondary)
+            // Pictures, not buttons: VoiceOver adjusts the row itself.
+            .accessibilityHidden(true)
+    }
+
+    private func finishDrag() {
+        guard dragging else { return }
+        dropped = Dropped(level: dragValue, at: Date())
+        dragging = false
+        onChange(dragValue)
     }
 }
 
-/// Previous, play or pause, next. Neutral, not tinted: the accent is kept
-/// for Continue Listening.
+/// Previous, play or pause, next, in Apple Music's proportions (7 December
+/// 2026): previous and next wide and lighter, play or pause taller, and the
+/// three a little closer together than equal thirds. Neutral, not tinted:
+/// the accent is kept for Continue Listening.
 struct TransportControls: View {
     let isPlaying: Bool
+    /// Home on a short screen: a little less height for each.
+    var compact = false
     let action: (CommandKind) -> Void
+    /// Each control's column: previous and next sit about where Apple Music's do.
+    static let column: CGFloat = 104
 
     var body: some View {
         HStack(spacing: 0) {
-            button("backward.fill", "Previous", .previous, size: 26)
-            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: 40)
-            button("forward.fill", "Next", .next, size: 26)
+            button("backward.fill", "Previous", .previous, size: 30)
+            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: 42)
+            button("forward.fill", "Next", .next, size: 30)
         }
+        .frame(maxWidth: .infinity)
         .foregroundStyle(.primary)
     }
 
@@ -384,7 +495,7 @@ struct TransportControls: View {
             Image(systemName: symbol)
                 .font(.system(size: size))
                 .contentTransition(.symbolEffect(.replace))
-                .frame(maxWidth: .infinity, minHeight: 60)
+                .frame(width: Self.column, height: compact ? 48 : 56)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

@@ -19,6 +19,39 @@ import Testing
         #expect(MacUpNext(state([queued("A")], track: nil)) == nil, "no song")
     }
 
+    @Test func theUpNextLineNamesTheNextSong() throws {
+        var upNext = try #require(MacUpNext(state([queued("Tidewater"), queued("Allotment")])))
+        #expect(upNext.nextLine(currentTitle: "Rooftop Season") == "Tidewater · Fen Lights")
+        upNext.repeatMode = .one
+        #expect(upNext.nextLine(currentTitle: "Rooftop Season") == "Rooftop Season · Repeat One",
+                "Repeat One plays this song again first")
+        upNext.repeatMode = .all
+        upNext.songs = []
+        #expect(upNext.nextLine(currentTitle: "Rooftop Season") == nil, "nothing queued: nothing to name")
+    }
+
+    @Test func theQueuesContextSaysWhereFromAndHow() throws {
+        var upNext = try #require(MacUpNext(state([queued("A")])))
+        upNext.source = .appleMusic
+        upNext.isShuffled = false
+        upNext.repeatMode = .off
+        #expect(upNext.context == nil, "Apple Music alone says nothing")
+        upNext.source = .playlist(name: "Sunday Kitchen")
+        upNext.isShuffled = true
+        upNext.repeatMode = .all
+        #expect(upNext.context == "From Sunday Kitchen · Shuffle · Repeat")
+        upNext.source = .album(title: "Daylight Savings")
+        upNext.isShuffled = false
+        upNext.repeatMode = .one
+        #expect(upNext.context == "From Daylight Savings · Repeat One")
+        upNext.source = .library
+        upNext.isShuffled = true
+        upNext.repeatMode = .off
+        #expect(upNext.context == "From your library · Shuffle")
+        upNext.source = nil
+        #expect(upNext.context == "Shuffle")
+    }
+
     @Test func anEmptyQueueIsNotUnknown() throws {
         let upNext = try #require(MacUpNext(state([])))
         #expect(upNext.songs.isEmpty)

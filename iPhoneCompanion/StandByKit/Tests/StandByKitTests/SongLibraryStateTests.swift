@@ -1,7 +1,7 @@
 import Testing
 @testable import StandByKit
 
-/// The song menu's library state (5 December 2026): never a guess.
+/// Add to Library's library state (5 December 2026): never a guess.
 @Suite struct SongLibraryStateTests {
     private func assess(mac: String? = "1", resolved: String? = "1", source: MacUpNext.Source? = nil,
                         has: Bool? = false) -> SongLibraryState {
