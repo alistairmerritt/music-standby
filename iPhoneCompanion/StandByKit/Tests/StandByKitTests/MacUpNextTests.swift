@@ -170,6 +170,29 @@ import Testing
         await eventually("published") { h.controller.published.last?.isPlaying == false }
     }
 
+    /// A slow first read (7 December 2026): the state went out without the
+    /// queue, which came at the same revision with its controls. The queue
+    /// gets its buttons; the session still isn't told again.
+    @Test func aQueueResentWithItsControlsGetsTheButtons() async throws {
+        let h = Harness()
+        let task = await h.run()
+        defer { task.cancel() }
+        await h.connected()
+        let first = message(revision: 5)
+        await h.transport.emit(.playback(first))
+        await eventually("the session") { h.controller.isActive }
+        let told = h.controller.activations.count + h.controller.published.count
+        var again = first
+        again.upNext = [QueuedTrack(catalogID: "1", title: "Low Sun", artist: "Drift Hotel", duration: 214)]
+        again.queueControls = true
+        again.canShuffle = false
+        again.canRepeat = false
+        await h.transport.emit(.playback(again))
+        await eventually("the buttons") { h.model.macUpNext?.takesCommands == true }
+        #expect(h.model.macUpNext?.canShuffle == false)
+        #expect(h.controller.activations.count + h.controller.published.count == told, "the session isn't told again")
+    }
+
     @Test func aSlowReadKeepsTheSongsLastUpNext() async throws {
         let h = Harness()
         let task = await h.run()

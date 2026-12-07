@@ -89,14 +89,29 @@ public struct PlaybackMessage: Codable, Equatable, Sendable {
     public var fromAppleMusic: Bool?
     /// Music's repeat setting. Added 17 November 2026.
     public var repeatMode: RepeatMode?
-    /// Music's shuffle setting, for an Apple Music source (`fromAppleMusic`):
-    /// a library playlist or album says so in its place. Added 17 November 2026.
+    /// Music's shuffle setting. Added 17 November 2026, for an Apple Music
+    /// source (`fromAppleMusic`), when a library playlist or album said so
+    /// in its place. A Mac that sends `queueControls` sends it whenever it
+    /// reads Music's queue, for the queue's Shuffle button (7 December 2026).
     public var shuffled: Bool?
     /// When the Mac began playing from Apple Music outside its library, with
     /// `fromAppleMusic`. Apple Music's recently played, which the phone
     /// reads to tell what that is, took 25–40 s to list a station the Mac
     /// had started (17 November 2026), and named the one before meanwhile.
     public var appleMusicSince: Date?
+    /// True when the Mac takes the queue's commands: `playQueueItem`,
+    /// `setShuffle`, `setRepeat` and `clearUpNext`. Sent with `upNext`, so
+    /// only while the Mac can read Music's queue. Added 7 December 2026.
+    public var queueControls: Bool?
+    /// Where Autoplay's songs begin in `upNext`, from 0: Music's Clear
+    /// leaves them, and tops them up again. Absent when none are in it.
+    /// Added 7 December 2026.
+    public var autoplayFrom: Int?
+    /// False when Music won't change its shuffle or repeat for what's
+    /// playing: in Autoplay it takes the request and changes nothing (7
+    /// December 2026). Sent with `queueControls`; absent means it can.
+    public var canShuffle: Bool?
+    public var canRepeat: Bool?
 
     /// The most `upNext` entries a Mac sends.
     public static let upNextLimit = 25
@@ -110,7 +125,8 @@ public struct PlaybackMessage: Codable, Equatable, Sendable {
                 volume: Double? = nil, outputs: [AudioOutput]? = nil, upNext: [QueuedTrack]? = nil,
                 musicConnection: MusicConnection? = nil, playlist: PlaylistPlace? = nil, album: AlbumPlace? = nil,
                 shuffledLibrary: Bool? = nil, fromAppleMusic: Bool? = nil, repeatMode: RepeatMode? = nil, shuffled: Bool? = nil,
-                appleMusicSince: Date? = nil) {
+                appleMusicSince: Date? = nil, queueControls: Bool? = nil, autoplayFrom: Int? = nil,
+                canShuffle: Bool? = nil, canRepeat: Bool? = nil) {
         self.revision = revision
         self.state = state
         self.elapsedTime = elapsedTime
@@ -131,6 +147,10 @@ public struct PlaybackMessage: Codable, Equatable, Sendable {
         self.repeatMode = repeatMode
         self.shuffled = shuffled
         self.appleMusicSince = appleMusicSince
+        self.queueControls = queueControls
+        self.autoplayFrom = autoplayFrom
+        self.canShuffle = canShuffle
+        self.canRepeat = canRepeat
     }
 
     /// The temporary contract's initialiser. A non-playing message with a
@@ -148,7 +168,8 @@ public struct PlaybackMessage: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case revision, state, isPlaying, elapsedTime, capturedAt, track, canGoNext, canGoPrevious, listeningSessionID, detail, volume, outputs,
-             upNext, musicConnection, playlist, album, shuffledLibrary, fromAppleMusic, repeatMode, shuffled, appleMusicSince
+             upNext, musicConnection, playlist, album, shuffledLibrary, fromAppleMusic, repeatMode, shuffled, appleMusicSince,
+             queueControls, autoplayFrom, canShuffle, canRepeat
     }
 
     public init(from decoder: Decoder) throws {
@@ -172,6 +193,10 @@ public struct PlaybackMessage: Codable, Equatable, Sendable {
         repeatMode = try c.decodeIfPresent(RepeatMode.self, forKey: .repeatMode)
         shuffled = try c.decodeIfPresent(Bool.self, forKey: .shuffled)
         appleMusicSince = try c.decodeIfPresent(Date.self, forKey: .appleMusicSince)
+        queueControls = try c.decodeIfPresent(Bool.self, forKey: .queueControls)
+        autoplayFrom = try c.decodeIfPresent(Int.self, forKey: .autoplayFrom)
+        canShuffle = try c.decodeIfPresent(Bool.self, forKey: .canShuffle)
+        canRepeat = try c.decodeIfPresent(Bool.self, forKey: .canRepeat)
         // `state` wins when present. Without it this is the temporary contract.
         if let state = try c.decodeIfPresent(PlaybackState.self, forKey: .state) {
             self.state = state
@@ -203,6 +228,10 @@ public struct PlaybackMessage: Codable, Equatable, Sendable {
         try c.encodeIfPresent(repeatMode, forKey: .repeatMode)
         try c.encodeIfPresent(shuffled, forKey: .shuffled)
         try c.encodeIfPresent(appleMusicSince, forKey: .appleMusicSince)
+        try c.encodeIfPresent(queueControls, forKey: .queueControls)
+        try c.encodeIfPresent(autoplayFrom, forKey: .autoplayFrom)
+        try c.encodeIfPresent(canShuffle, forKey: .canShuffle)
+        try c.encodeIfPresent(canRepeat, forKey: .canRepeat)
     }
 }
 

@@ -21,6 +21,23 @@ public enum CommandKind: String, Codable, Sendable, CaseIterable {
     /// can't be told to play. Music usually starts the station with that
     /// song. Added 15 November 2026; an older Mac answers `unsupported_command`.
     case playStation
+    /// The queue's controls (7 December 2026), as Apple Music's own queue
+    /// has them. A Mac that takes them says so in `PlaybackMessage.queueControls`;
+    /// an older one answers `unsupported_command`.
+    ///
+    /// Play the Up Next song at `RemoteCommand.queueIndex` (from 0, in the
+    /// phone's `upNext`) now. Music drops the songs above it from Up Next
+    /// (5 December 2026). `title`, and `catalogID`
+    /// when the phone has one, say which song was meant: when Up Next has
+    /// moved on, the Mac plays that song where it is now, or answers
+    /// `queue_changed` when it's gone.
+    case playQueueItem
+    /// Turn Music's shuffle on or off: `RemoteCommand.shuffle`.
+    case setShuffle
+    /// Set Music's repeat: `RemoteCommand.repeatMode`.
+    case setRepeat
+    /// Empty Up Next. The song playing carries on.
+    case clearUpNext
 
     /// The field a command of this kind must carry, if any.
     public var requiredValue: String? {
@@ -30,6 +47,10 @@ public enum CommandKind: String, Codable, Sendable, CaseIterable {
         case .setVolume: "level"
         case .selectOutput: "outputID"
         case .playStation: "catalogID"
+        case .playQueueItem: "queueIndex"
+        case .setShuffle: "shuffle"
+        case .setRepeat: "repeatMode"
+        case .clearUpNext: nil
         }
     }
 }
@@ -82,6 +103,11 @@ public struct RemoteCommand: Codable, Equatable, Sendable, Identifiable {
     /// the Mac seeks to exactly `position` rather than adding the time since
     /// `issuedAt`. Added 19 November 2026; an older Mac ignores it.
     public var positionIsPaused: Bool?
+    /// For `playQueueItem`: the song's place in the phone's `upNext`, from 0.
+    /// Added 7 December 2026.
+    public var queueIndex: Int?
+    /// For `setShuffle`: on or off. Added 7 December 2026.
+    public var shuffle: Bool?
 
     public static let maximumAge: TimeInterval = 10
 
@@ -89,7 +115,7 @@ public struct RemoteCommand: Codable, Equatable, Sendable, Identifiable {
                 position: TimeInterval? = nil, level: Double? = nil, outputID: String? = nil,
                 catalogID: String? = nil, title: String? = nil, reason: CommandReason? = nil, playlist: PlaylistPlace? = nil,
                 album: AlbumPlace? = nil, station: StationPlace? = nil, shuffledLibrary: Bool? = nil, repeatMode: RepeatMode? = nil,
-                positionIsPaused: Bool? = nil) {
+                positionIsPaused: Bool? = nil, queueIndex: Int? = nil, shuffle: Bool? = nil) {
         self.id = id
         self.kind = kind
         self.issuedAt = issuedAt
@@ -105,6 +131,8 @@ public struct RemoteCommand: Codable, Equatable, Sendable, Identifiable {
         self.shuffledLibrary = shuffledLibrary
         self.repeatMode = repeatMode
         self.positionIsPaused = positionIsPaused
+        self.queueIndex = queueIndex
+        self.shuffle = shuffle
     }
 
     public static func seek(to position: TimeInterval, id: UUID = UUID(), issuedAt: Date? = nil) -> RemoteCommand {
@@ -132,6 +160,24 @@ public struct RemoteCommand: Codable, Equatable, Sendable, Identifiable {
                       positionIsPaused: positionIsPaused)
     }
 
+    /// Plays the Up Next song at `index`, from 0, as the phone has it.
+    public static func playQueueItem(at index: Int, title: String, catalogID: String?, id: UUID = UUID(),
+                                     issuedAt: Date? = nil) -> RemoteCommand {
+        RemoteCommand(id: id, kind: .playQueueItem, issuedAt: issuedAt, catalogID: catalogID, title: title, queueIndex: index)
+    }
+
+    public static func setShuffle(_ on: Bool, id: UUID = UUID(), issuedAt: Date? = nil) -> RemoteCommand {
+        RemoteCommand(id: id, kind: .setShuffle, issuedAt: issuedAt, shuffle: on)
+    }
+
+    public static func setRepeat(_ mode: RepeatMode, id: UUID = UUID(), issuedAt: Date? = nil) -> RemoteCommand {
+        RemoteCommand(id: id, kind: .setRepeat, issuedAt: issuedAt, repeatMode: mode)
+    }
+
+    public static func clearUpNext(id: UUID = UUID(), issuedAt: Date? = nil) -> RemoteCommand {
+        RemoteCommand(id: id, kind: .clearUpNext, issuedAt: issuedAt)
+    }
+
     /// False when `issuedAt` is missing: the temporary contract never sent it.
     public func isExpired(at now: Date, maximumAge: TimeInterval = RemoteCommand.maximumAge) -> Bool {
         guard let issuedAt else { return false }
@@ -148,8 +194,21 @@ public struct RemoteCommand: Codable, Equatable, Sendable, Identifiable {
         case .setVolume: level.map(\.isFinite) ?? false
         case .selectOutput: !(outputID ?? "").isEmpty
         // Digits only: it becomes part of a URL on the Mac.
-        case .playStation: catalogID.map { !$0.isEmpty && $0.count <= 20 && $0.allSatisfy { $0.isASCII && $0.isNumber } } ?? false
+        case .playStation: catalogID.map(Self.isCatalogID) ?? false
+        // A place in what the Mac sent, a song's title to check it by, and a
+        // catalogue ID, when there is one, that could go in a URL.
+        case .playQueueItem:
+            (queueIndex.map { $0 >= 0 && $0 < PlaybackMessage.upNextLimit } ?? false)
+                && !(title ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+                && (catalogID.map(Self.isCatalogID) ?? true)
+        case .setShuffle: shuffle != nil
+        case .setRepeat: repeatMode.map { [RepeatMode.off, .one, .all].contains($0) } ?? false
+        case .clearUpNext: true
         }
+    }
+
+    static func isCatalogID(_ text: String) -> Bool {
+        !text.isEmpty && text.count <= 20 && text.allSatisfy { $0.isASCII && $0.isNumber }
     }
 }
 

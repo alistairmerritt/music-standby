@@ -244,6 +244,17 @@ Idempotency-Key: 5C1F7A9E-2B4D-4C61-8E3F-0A9B8C7D6E5F
     - `repeatMode`.
   - The Mac reads these again every 15 s while a song plays, and sends a state when shuffle,
     repeat or the source changed.
+- **The queue's commands (7 December 2026, Mac 0.5.0).** `playQueueItem` (`queueIndex`, `title`,
+  optionally `catalogID`), `setShuffle` (`shuffle`), `setRepeat` (`repeatMode`) and
+  `clearUpNext`, for the app's Queue sheet. The relay passes them through untouched, as any
+  kind: no relay change. A Mac that takes them sends `playback.queueControls: true`, and then
+  `playback.shuffled` for every source, `playback.autoplayFrom` (where Autoplay's songs begin in
+  `upNext`) and `playback.canShuffle` and `playback.canRepeat` (false when Music won't change
+  them for what's playing, as in Autoplay). `playQueueItem` may answer `queue_changed` when the
+  song has left Up Next, `setShuffle` and `setRepeat` `unavailable` when Music won't change
+  them, and `clearUpNext` `unavailable` during a station, which clearing would end. Shuffle and repeat changes reach the phone as a new revision with a
+  push; Up Next alone at the same revision, read on the app's next poll. The Queue sheet shows
+  each result at once, as Apple Music does, and the Mac's state then stands.
 - **`sessionID` names the session the command came from.** One that names a session must name
   the current one (`409 no_session` or `session_mismatch` otherwise), so a stale Lock Screen
   can't act on a newer session; the extension always sends it. Since 16 November 2026 it may be

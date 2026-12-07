@@ -29,11 +29,23 @@ public struct RemoteQueue: Equatable, Sendable {
     public var shuffledLibrary: Bool?
     public var fromAppleMusic: Bool?
     public var repeatMode: RepeatMode?
-    /// Music's shuffle, sent with `fromAppleMusic`.
+    /// Music's shuffle. Sent with `fromAppleMusic` until 7 December 2026,
+    /// with any source since.
     public var shuffled: Bool?
+    /// True when the remote that read this takes the queue's commands
+    /// (`MusicRemoteQueueing`): the phone then shows its controls.
+    public var queueControls: Bool?
+    /// Where Autoplay's songs begin in `upNext`, from 0. Nil when none of
+    /// them are in it.
+    public var autoplayFrom: Int?
+    /// False when Music won't change its shuffle or repeat for what's
+    /// playing, as in Autoplay (`caas` and `caar`, 7 December 2026).
+    public var canShuffle: Bool?
+    public var canRepeat: Bool?
 
     public init(catalogID: String?, upNext: [QueuedTrack], playlist: PlaylistPlace? = nil, album: AlbumPlace? = nil,
-                shuffledLibrary: Bool? = nil, fromAppleMusic: Bool? = nil, repeatMode: RepeatMode? = nil, shuffled: Bool? = nil) {
+                shuffledLibrary: Bool? = nil, fromAppleMusic: Bool? = nil, repeatMode: RepeatMode? = nil, shuffled: Bool? = nil,
+                queueControls: Bool? = nil, autoplayFrom: Int? = nil, canShuffle: Bool? = nil, canRepeat: Bool? = nil) {
         self.catalogID = catalogID
         self.upNext = upNext
         self.playlist = playlist
@@ -42,13 +54,19 @@ public struct RemoteQueue: Equatable, Sendable {
         self.fromAppleMusic = fromAppleMusic
         self.repeatMode = repeatMode
         self.shuffled = shuffled
+        self.queueControls = queueControls
+        self.autoplayFrom = autoplayFrom
+        self.canShuffle = canShuffle
+        self.canRepeat = canRepeat
     }
 
     /// What a hand-over carries apart from the songs: where they come from,
-    /// shuffle and repeat.
+    /// shuffle and repeat. With whether Music will change those two, for
+    /// the queue's buttons.
     public var context: [String] {
         [playlist.map { "\($0.name)|\($0.isShuffled)" } ?? "-", album.map { "\($0.title)|\($0.isShuffled)" } ?? "-",
-         "\(shuffledLibrary == true)", "\(fromAppleMusic == true)", repeatMode?.rawValue ?? "-", "\(shuffled == true)"]
+         "\(shuffledLibrary == true)", "\(fromAppleMusic == true)", repeatMode?.rawValue ?? "-", "\(shuffled == true)",
+         "\(canShuffle ?? true)", "\(canRepeat ?? true)"]
     }
 
     /// Where the song plays from, for the queue log: never a name.
@@ -86,6 +104,32 @@ extension MusicRemotePlaying {
     public func playInLibrary(_ catalogID: String, beforeStart: @escaping @Sendable () async -> Void) async -> PlaylistPlayOutcome {
         .failed("this remote can't play from the library")
     }
+}
+
+/// The queue's controls (7 December 2026): play a song from Up Next, as
+/// tapping it in Music does, and clear Up Next. Shuffle and repeat go by
+/// AppleScript, as for a hand-over.
+public protocol MusicRemoteQueueing: Sendable {
+    /// Plays the song the phone showed at `index` of Up Next (from 0). Music
+    /// is read first: a song that has moved since is found again by its
+    /// title and catalogue ID. Music drops the songs above it from Up Next.
+    func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome
+    /// Empties Up Next. The song playing carries on.
+    func clearUpNext() async -> QueueEditOutcome
+    /// Whether Music will change its shuffle and repeat now, read afresh;
+    /// nil when it can't say. In Autoplay it takes the change and does
+    /// nothing (7 December 2026).
+    func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?)
+}
+
+public enum QueueEditOutcome: Equatable, Sendable {
+    case done
+    /// Up Next no longer has the song.
+    case changed
+    /// Music shouldn't be asked: Clear would end a station.
+    case unavailable
+    /// Music couldn't be reached, or refused.
+    case failed(String)
 }
 
 public enum PlaylistPlayOutcome: Equatable, Sendable {
@@ -152,7 +196,7 @@ public struct URLSessionLocalHTTP: LocalHTTP {
 /// starts a library playlist from a song (`playspec`), and `playAlbum` and
 /// `playInLibrary` start a library album from one (`cue`). Everything else
 /// only reads: it never skips or changes volume.
-public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
+public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRemoteQueueing {
     public static let libraryRefreshInterval: TimeInterval = 60
 
     private let pairing: MusicRemotePairing
@@ -218,11 +262,17 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
             case .playlist(let place)?: queue.playlist = place
             case .album(let place)?: queue.album = place
             case .shuffledLibrary?: queue.shuffledLibrary = true
-            case .appleMusic?:
-                queue.fromAppleMusic = true
-                queue.shuffled = modes.map { $0.shuffled ? true : false }
+            case .appleMusic?: queue.fromAppleMusic = true
             case .unknown?, nil: break
             }
+            // Whatever the source, since the queue's Shuffle button shows it
+            // (7 December 2026). Before, only with `fromAppleMusic`: the
+            // phone's hand-over still reads it only then.
+            queue.shuffled = modes?.shuffled
+            queue.canShuffle = modes?.canShuffle
+            queue.canRepeat = modes?.canRepeat
+            queue.queueControls = true
+            queue.autoplayFrom = Self.autoplayFrom(in: queueSections(in: body), upNext: upNext.count)
             return queue
         } catch Failure.unpaired {
             status = .unpaired
@@ -288,10 +338,17 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
     /// Up Next's songs, each with its item number and the title Music
     /// gives it there.
     private func queueItems(in body: Data) -> [(entry: DMAPNode, item: UInt64, title: String)] {
-        (DMAPNode.parse(body).first("mlcl")?.all("mlit") ?? []).compactMap { entry in
+        let items = (DMAPNode.parse(body).first("mlcl")?.all("mlit") ?? []).compactMap { entry -> (entry: DMAPNode, item: UInt64, title: String)? in
             guard let spec = entry.all("ceQs").first?.value, spec.count == 16 else { return nil }
             return (entry, spec.suffix(4).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }, entry.all("ceQn").first?.string ?? "")
         }
+        // Only as many as Up Next's sections count. With a station's next
+        // song cleared, Music listed the song playing as an item outside
+        // every section (7 December 2026), and the phone showed it as next.
+        let sections = queueSections(in: body)
+        guard !sections.isEmpty else { return items }
+        let counted = sections.filter { ![Self.historySection, Self.currentSection].contains($0.key) }.reduce(0) { $0 + Int(clamping: $1.count) }
+        return Array(items.prefix(counted))
     }
 
     /// The table's catalogue ID for an Up Next song, unless the table names
@@ -327,16 +384,39 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
         case playlist(PlaylistPlace), album(AlbumPlace), shuffledLibrary, appleMusic, unknown
     }
 
-    /// Music's shuffle (`cash`) and repeat (`carp`: 0 off, 1 one, 2 all).
-    private func playModes() async throws -> (shuffled: Bool, repeatMode: RepeatMode?) {
-        let status = DMAPNode.parse(try await get("/ctrl-int/1/playstatusupdate?revision-number=1"))
+    /// Music's shuffle (`cash`) and repeat (`carp`: 0 off, 1 one, 2 all),
+    /// and whether it will change them (`caas` and `caar`).
+    private func playModes() async throws -> PlayModes {
+        Self.playModes(in: DMAPNode.parse(try await get("/ctrl-int/1/playstatusupdate?revision-number=1")))
+    }
+
+    public func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?) {
+        guard let modes = try? await playModes() else { return (nil, nil) }
+        return (modes.canShuffle, modes.canRepeat)
+    }
+
+    struct PlayModes: Equatable {
+        var shuffled: Bool
+        var repeatMode: RepeatMode?
+        var canShuffle: Bool?
+        var canRepeat: Bool?
+    }
+
+    /// `caas` and `caar` look like the shuffle and repeat states Music
+    /// offers, a bit each, with 1 for off. They were 2 and 6 with a playlist
+    /// or album, and 1 and 1 in Autoplay, where Music took `set shuffle
+    /// enabled`, `set song repeat` and `dacp.shufflestate` and changed
+    /// nothing (7 December 2026). Any state besides off means it can.
+    static func playModes(in status: [DMAPNode]) -> PlayModes {
         let repeatMode: RepeatMode? = switch status.first("carp")?.integer {
         case 0?: .off
         case 1?: .one
         case 2?: .all
         default: nil
         }
-        return ((status.first("cash")?.integer ?? 0) != 0, repeatMode)
+        return PlayModes(shuffled: (status.first("cash")?.integer ?? 0) != 0, repeatMode: repeatMode,
+                         canShuffle: status.first("caas")?.integer.map { $0 & ~1 != 0 },
+                         canRepeat: status.first("caar")?.integer.map { $0 & ~1 != 0 })
     }
 
     /// Where the current song plays from. Music doesn't say (`canp` names
@@ -566,6 +646,124 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying {
         status = .connected
         guard answer == 200 || answer == 204 else { return .failed("Music answered cue with \(answer)") }
         return .played(index: index)
+    }
+
+    // MARK: The queue's controls (7 December 2026)
+
+    private static let editLog = Logger(subsystem: "com.alistairmerritt.MusicStandBy.Mac", category: "queue")
+
+    public func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome {
+        do {
+            // Catalogue IDs tell apart songs of the same name. The companion's
+            // queue reads have usually read the library already.
+            if catalogByItemID.isEmpty { try await refreshLibrary() }
+            let body = try await get("/ctrl-int/1/playqueue-contents?span=\(PlaybackMessage.upNextLimit)")
+            status = .connected
+            let songs = upNext(from: body)
+            guard let place = Self.locate(title: title, catalogID: catalogID, near: index, in: songs) else {
+                // Never the title. Once on 7 December 2026 a tap on Autoplay's
+                // first song was refused, and the next one wasn't.
+                let named = songs.filter { $0.title.compare(title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }.count
+                Self.editLog.log("playnow: place \(index, privacy: .public) not found among \(songs.count, privacy: .public); \(named, privacy: .public) of that name, another catalogue ID")
+                return .changed
+            }
+            let answer = try await control("/ctrl-int/1/playqueue-edit?command=playnow&index=\(place + Self.playNowFirst)")
+            guard answer == 200 || answer == 204 else { return .failed("Music answered playnow with \(answer)") }
+            return .done
+        } catch Failure.unpaired {
+            status = .unpaired
+            return .failed("Music has forgotten this remote")
+        } catch {
+            status = .unreachable
+            port = nil
+            session = nil
+            return .failed("Music's remote protocol didn't answer")
+        }
+    }
+
+    public func clearUpNext() async -> QueueEditOutcome {
+        do {
+            let body = try await get("/ctrl-int/1/playqueue-contents?span=\(PlaybackMessage.upNextLimit)")
+            status = .connected
+            let sections = queueSections(in: body)
+            if Self.isStation(sections, canShuffle: try? await playModes().canShuffle) { return .unavailable }
+            for section in sections where Self.clearable(section.key) {
+                let answer = try await control("/ctrl-int/1/playqueue-edit?command=clear&mode=0x\(String(format: "%08x", section.key))")
+                guard answer == 200 || answer == 204 else { return .failed("Music answered clear with \(answer)") }
+            }
+            return .done
+        } catch Failure.unpaired {
+            status = .unpaired
+            return .failed("Music has forgotten this remote")
+        } catch {
+            status = .unreachable
+            port = nil
+            session = nil
+            return .failed("Music's remote protocol didn't answer")
+        }
+    }
+
+    /// `playnow`'s index for Up Next's first song: Music counts Up Next
+    /// from 1, with or without a song loaded (7 December 2026).
+    static let playNowFirst = 1
+
+    /// One of Up Next's sections, as `playqueue-contents` heads them (`ceQS`):
+    /// its key, where it starts and how many songs it has. Seen on 7
+    /// December 2026: `hist` (played), `curr` (the song loaded), `main`
+    /// (what plays next) and `auto` (Autoplay's songs).
+    struct QueueSection: Equatable, Sendable {
+        var key: UInt64
+        var start: UInt64
+        var count: UInt64
+    }
+
+    static let historySection: UInt64 = 0x6869_7374   // hist
+    static let currentSection: UInt64 = 0x6375_7272   // curr
+    static let autoplaySection: UInt64 = 0x6175_746F  // auto
+
+    func queueSections(in body: Data) -> [QueueSection] {
+        (DMAPNode.parse(body).first("mlcl")?.all("ceQS") ?? []).flatMap { $0.all("mlit") }.compactMap { header in
+            guard let key = header.all("ceQk").first?.integer else { return nil }
+            return QueueSection(key: key, start: header.all("ceQi").first?.integer ?? 0, count: header.all("ceQm").first?.integer ?? 0)
+        }
+    }
+
+    /// `playqueue-edit?command=clear&mode=<key>` empties that section, and
+    /// the song loaded stays, paused or playing (7 December 2026, on `main`).
+    /// Not the history, the song loaded or Autoplay: Music's own Clear leaves
+    /// Autoplay, and Music tops it up again at once.
+    /// A station keeps its next song in Up Next's own section (`main`), and
+    /// clearing it ends the station when the song playing does: Next did
+    /// nothing, then Music stopped (7 December 2026). Music won't shuffle a
+    /// station, as in Autoplay, but a station has no Autoplay section.
+    static func isStation(_ sections: [QueueSection], canShuffle: Bool?) -> Bool {
+        canShuffle == false && !sections.contains { $0.key == autoplaySection } && sections.contains { clearable($0.key) }
+    }
+
+    static func clearable(_ key: UInt64) -> Bool {
+        ![historySection, currentSection, autoplaySection].contains(key)
+    }
+
+    /// Where Autoplay begins in Up Next: after the songs of the sections
+    /// before it. Nil without Autoplay's songs in the part read.
+    static func autoplayFrom(in sections: [QueueSection], upNext count: Int) -> Int? {
+        guard sections.contains(where: { $0.key == autoplaySection }) else { return nil }
+        let before = sections.filter { clearable($0.key) }.reduce(0) { $0 + Int(clamping: $1.count) }
+        return before < count ? before : nil
+    }
+
+    /// Where the song the phone showed at `index` is in Up Next now: still
+    /// there, or the nearest place with the same song (a song that ends in
+    /// between moves the rest up by one), or nil when it has gone. The same
+    /// title, ignoring case and accents, and the same catalogue ID when both
+    /// have one.
+    static func locate(title: String, catalogID: String?, near index: Int, in songs: [QueuedTrack]) -> Int? {
+        func same(_ song: QueuedTrack) -> Bool {
+            guard song.title.compare(title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame else { return false }
+            if let catalogID, let other = song.catalogID { return catalogID == other }
+            return true
+        }
+        return songs.indices.filter { same(songs[$0]) }.min { abs($0 - index) < abs($1 - index) }
     }
 
     private func libraryDatabase() async throws -> UInt64 {

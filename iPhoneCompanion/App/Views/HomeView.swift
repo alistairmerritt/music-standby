@@ -142,6 +142,28 @@ struct HomeView: View {
             guard ProcessInfo.processInfo.arguments.contains("-screenshotUpNext") else { return }
             try? await Task.sleep(for: .seconds(2))
             showsUpNext = true
+            // -screenshotQueueModes shuffle,unshuffle,all,one,off,clear,play2: the queue's controls, as
+            // the buttons and rows send them, 3 s apart; with the demo or a real Mac (device tests).
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let at = arguments.firstIndex(of: "-screenshotQueueModes"), arguments.count > at + 1 else { return }
+            for mode in arguments[at + 1].split(separator: ",") {
+                let action: QueueAction? = switch mode {
+                case "shuffle": .shuffle(true)
+                case "unshuffle": .shuffle(false)
+                case "all": .repeatMode(.all)
+                case "one": .repeatMode(.one)
+                case "off": .repeatMode(.off)
+                case "clear": .clear
+                default:
+                    mode.hasPrefix("play") ? Int(mode.dropFirst(4)).flatMap { place in
+                        model.queueUpNext?.rows.first { $0.position == place - 1 }.map(QueueAction.play)
+                    } : nil
+                }
+                guard let action else { continue }
+                let failure = await model.perform(action)
+                print("PPROBE queue \(mode): \(failure.map { "\($0.title): \($0.message)" } ?? "sent")")
+                try? await Task.sleep(for: .seconds(3))
+            }
         }
         #endif
         .task {

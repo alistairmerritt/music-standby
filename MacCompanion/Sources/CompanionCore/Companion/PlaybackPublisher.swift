@@ -68,11 +68,22 @@ public struct PlaybackPublisher: Sendable {
     /// slower than `Companion.remoteWait`, whose state went out without Up
     /// Next. Only Up Next: shuffle, repeat and the source stay as they were
     /// sent, so Continue on iPhone chooses where to play from as before.
+    ///
+    /// Since 7 December 2026 the queue's controls go with the songs: where
+    /// Autoplay begins, `queueControls`, `canShuffle` and `canRepeat`.
+    /// Without them, a station song without a catalogue ID (read in 707 ms)
+    /// had a queue without buttons. Shuffle and repeat still stay as sent.
     public mutating func refreshingUpNext(from queue: RemoteQueue, trackID: String) -> PlaybackMessage? {
-        guard var message = lastSent, message.track?.id == trackID, message.upNext != queue.upNext else {
+        guard var message = lastSent, message.track?.id == trackID,
+              message.upNext != queue.upNext || message.autoplayFrom != queue.autoplayFrom || message.queueControls != queue.queueControls
+                || message.canShuffle != queue.canShuffle || message.canRepeat != queue.canRepeat else {
             return nil
         }
         message.upNext = queue.upNext
+        message.autoplayFrom = queue.autoplayFrom
+        message.queueControls = queue.queueControls
+        message.canShuffle = queue.canShuffle
+        message.canRepeat = queue.canRepeat
         lastSent = message
         return message
     }
@@ -86,6 +97,8 @@ public struct PlaybackPublisher: Sendable {
             || message.album?.title != previous.album?.title || message.album?.isShuffled != previous.album?.isShuffled
             || message.shuffledLibrary != previous.shuffledLibrary || message.fromAppleMusic != previous.fromAppleMusic
             || message.repeatMode != previous.repeatMode || message.shuffled != previous.shuffled
+            // Unknown counts as able, as the phone takes it: a failed read isn't news.
+            || (message.canShuffle ?? true) != (previous.canShuffle ?? true) || (message.canRepeat ?? true) != (previous.canRepeat ?? true)
     }
 
     static func message(for snapshot: MusicSnapshot, artworkID: String?, queue: RemoteQueue? = nil, session: UUID?,
@@ -105,6 +118,8 @@ public struct PlaybackPublisher: Sendable {
             upNext: track == nil ? nil : queue?.upNext, musicConnection: musicConnection,
             playlist: track == nil ? nil : queue?.playlist, album: track == nil ? nil : queue?.album,
             shuffledLibrary: track == nil ? nil : queue?.shuffledLibrary, fromAppleMusic: track == nil ? nil : queue?.fromAppleMusic,
-            repeatMode: track == nil ? nil : queue?.repeatMode, shuffled: track == nil ? nil : queue?.shuffled)
+            repeatMode: track == nil ? nil : queue?.repeatMode, shuffled: track == nil ? nil : queue?.shuffled,
+            queueControls: track == nil ? nil : queue?.queueControls, autoplayFrom: track == nil ? nil : queue?.autoplayFrom,
+            canShuffle: track == nil ? nil : queue?.canShuffle, canRepeat: track == nil ? nil : queue?.canRepeat)
     }
 }

@@ -10,15 +10,21 @@ import SwiftUI
 /// Up Next above what follows, as bold headings; where the music plays from,
 /// and shuffle and repeat, as one line of words under Up Next; no divider
 /// above the song playing, and no space to spare before the list.
+///
+/// Later on 7 December 2026, the queue's controls, as Apple Music's queue
+/// has them, for a Mac that takes them: Shuffle and Repeat buttons under
+/// the song playing, a song tapped plays now, and Clear empties Up Next.
+/// Each shows done at once; the Mac's state then stands.
 struct UpNextSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var detent: PresentationDetent = .medium
+    @State private var failure: QueueFailure?
 
     var body: some View {
         NavigationStack {
             Group {
-                if macIsReachable, let upNext = model.macUpNext, let track = model.macTrack {
+                if macIsReachable, let upNext = model.queueUpNext, let track = model.macTrack {
                     list(upNext, track: track)
                 } else {
                     unavailable
@@ -37,6 +43,11 @@ struct UpNextSheet: View {
         // Opaque, not glass: through glass, Home's bright Continue on iPhone
         // button showed as a blue band across the list (6 December 2026).
         .presentationBackground(Color(uiColor: .systemBackground))
+        .alert(failure?.title ?? "", isPresented: failureShown, presenting: failure) { _ in
+            Button("OK") {}
+        } message: { failure in
+            Text(failure.message)
+        }
         #if DEBUG
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-screenshotQueueLarge") { detent = .large } }
         #endif
@@ -47,9 +58,25 @@ struct UpNextSheet: View {
     private func list(_ upNext: MacUpNext, track: TrackMetadata) -> some View {
         List {
             Section {
-                QueueRow(title: track.title, artist: track.artist, cover: .current(model.artwork),
-                         current: model.macIsPlaying ? .playing : .paused)
-                    .listRowSeparator(.hidden)
+                // Shuffle and Repeat in the song's row, so they line up with
+                // its cover, 16 points under it, as in Apple Music.
+                VStack(alignment: .leading, spacing: 16) {
+                    if let starting = model.queueSongStarting {
+                        // The song just tapped, until the Mac says it plays.
+                        QueueRow(title: starting.title, artist: starting.artist,
+                                 cover: .queued(starting, isDemo: model.isDemo || isScreenshot), current: .playing)
+                    } else {
+                        QueueRow(title: track.title, artist: track.artist, cover: .current(model.artwork),
+                                 current: model.macIsPlaying ? .playing : .paused)
+                    }
+                    if upNext.takesCommands {
+                        QueueModes(isShuffled: upNext.isShuffled, repeatMode: upNext.repeatMode,
+                                   canShuffle: upNext.canShuffle, canRepeat: upNext.canRepeat) { act($0) }
+                    }
+                }
+                .listRowSeparator(.hidden)
+                // Apple Music has 20 points from the buttons to the next heading.
+                .listRowInsets(.bottom, upNext.takesCommands ? 0 : nil)
             } header: {
                 QueueHeading(title: "Now Playing", context: nil)
             }
@@ -60,11 +87,25 @@ struct UpNextSheet: View {
                         .listRowSeparator(.hidden)
                 }
                 ForEach(upNext.rows) { row in
-                    QueueRow(title: row.song.title, artist: row.song.artist,
-                             cover: .queued(row.song, isDemo: model.isDemo || isScreenshot))
+                    let song = QueueRow(title: row.song.title, artist: row.song.artist,
+                                        cover: .queued(row.song, isDemo: model.isDemo || isScreenshot))
+                    if upNext.takesCommands {
+                        Button { act(.play(row)) } label: { song }
+                            .tint(.primary)
+                            .accessibilityHint("Plays this song now.")
+                    } else {
+                        song
+                    }
                 }
             } header: {
-                QueueHeading(title: "Up Next", context: upNext.context)
+                QueueHeading(title: "Up Next", context: upNext.context) {
+                    if upNext.takesCommands, upNext.clearable, !upNext.songs.isEmpty {
+                        Button("Clear") { act(.clear) }
+                            .font(.body)
+                            .buttonStyle(.borderless)
+                            .accessibilityHint("Removes every song from Up Next.")
+                    }
+                }
             } footer: {
                 if let note = note(upNext) {
                     Text(note)
@@ -80,6 +121,16 @@ struct UpNextSheet: View {
         .task(id: upNext.songs.compactMap(\.catalogID)) {
             await CatalogArtwork.shared.load(upNext.songs.compactMap(\.catalogID))
         }
+    }
+
+    private func act(_ action: QueueAction) {
+        Task {
+            if let failure = await model.perform(action) { self.failure = failure }
+        }
+    }
+
+    private var failureShown: Binding<Bool> {
+        Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
     }
 
     private func note(_ upNext: MacUpNext) -> String? {
@@ -127,29 +178,98 @@ struct UpNextSheet: View {
 }
 
 /// A section's bold heading, as Apple Music's queue has them, with an
-/// optional line of context under it.
-private struct QueueHeading: View {
+/// optional line of context under it, and a button at its end.
+private struct QueueHeading<Trailing: View>: View {
     let title: String
     let context: String?
+    let trailing: Trailing
+
+    init(title: String, context: String?, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
+        self.title = title
+        self.context = context
+        self.trailing = trailing()
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(.title3.weight(.bold))
-                .foregroundStyle(Color.primary)
-            if let context {
-                Text(context)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(2)
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Color.primary)
+                if let context {
+                    Text(context)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(2)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            trailing
         }
         .textCase(nil)
         .padding(.top, 2)
         .padding(.bottom, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Shuffle and Repeat, as Apple Music's queue has them (7 December 2026):
+/// capsules 72 by 37 points, 13 apart, measured from its queue on an
+/// iPhone. Off, a faint fill under the symbol; on, the symbol cut out of a
+/// solid one. Repeat goes round off, all, one, as Apple Music's does.
+/// Dimmed when Music won't change them for what's playing, as in Autoplay.
+private struct QueueModes: View {
+    let isShuffled: Bool
+    let repeatMode: RepeatMode
+    let canShuffle: Bool
+    let canRepeat: Bool
+    let act: (QueueAction) -> Void
+
+    var body: some View {
+        HStack(spacing: 13) {
+            QueueModeButton(symbol: "shuffle", isOn: isShuffled) { act(.shuffle(!isShuffled)) }
+                .disabled(!canShuffle)
+                .accessibilityLabel("Shuffle")
+                .accessibilityValue(isShuffled ? "On" : "Off")
+            QueueModeButton(symbol: repeatMode == .one ? "repeat.1" : "repeat", isOn: repeatMode != .off) {
+                act(.repeatMode(QueueAction.nextRepeat(after: repeatMode)))
+            }
+            .disabled(!canRepeat)
+            .accessibilityLabel("Repeat")
+            .accessibilityValue(repeatMode == .one ? "One" : repeatMode == .all ? "All" : "Off")
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+private struct QueueModeButton: View {
+    let symbol: String
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(isOn ? Color(uiColor: .systemBackground) : Color.primary)
+                .frame(width: 72, height: 37)
+                .background(isOn ? AnyShapeStyle(Color.primary) : AnyShapeStyle(Color(uiColor: .tertiarySystemFill)), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(QueueModeButtonStyle())
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .animation(.smooth(duration: 0.2), value: isOn)
+    }
+}
+
+/// Dims while pressed, as Apple Music's buttons do, and further while
+/// disabled.
+private struct QueueModeButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(!isEnabled ? 0.35 : configuration.isPressed ? 0.6 : 1)
     }
 }
 

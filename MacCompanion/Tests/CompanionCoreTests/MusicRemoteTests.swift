@@ -251,6 +251,42 @@ private func standardMusic() -> FakeDACP {
         #expect(library.appleMusicSince == nil)
     }
 
+    /// A first read slower than the Mac waits went out without the queue.
+    /// Its re-send at the same revision brings the queue's controls with the
+    /// songs (7 December 2026). Shuffle and repeat stay as sent, for
+    /// Continue on iPhone.
+    @Test func aSlowFirstReadSendsTheQueuesControlsWithItsSongs() throws {
+        var p = PlaybackPublisher(revisions: RevisionCounter(lastPersisted: nil, now: Date(timeIntervalSince1970: 1000)))
+        let firstOut = p.ingest(snap(), artworkID: nil, queue: nil)
+        let first = try #require(firstOut)
+        #expect(first.queueControls == nil && first.shuffled == nil)
+        let upNext = [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312)]
+        let read = RemoteQueue(catalogID: nil, upNext: upNext, repeatMode: .all, shuffled: true, queueControls: true,
+                               canShuffle: false, canRepeat: false)
+        let resentOut = p.refreshingUpNext(from: read, trackID: track.trackID)
+        let resent = try #require(resentOut)
+        #expect(resent.revision == first.revision)
+        #expect(resent.upNext == upNext && resent.queueControls == true)
+        #expect(resent.canShuffle == false && resent.canRepeat == false)
+        #expect(resent.shuffled == nil && resent.repeatMode == nil, "as sent")
+    }
+
+    /// In Autoplay Music won't change shuffle or repeat (7 December 2026):
+    /// the phone dims its buttons as soon as it's told. A failed read of
+    /// whether it can (nil) is no news.
+    @Test func whetherMusicWillChangeShuffleOrRepeatIsSent() throws {
+        var p = PlaybackPublisher(revisions: RevisionCounter(lastPersisted: nil, now: Date(timeIntervalSince1970: 1000)))
+        let upNext = [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312)]
+        let able = RemoteQueue(catalogID: "1000000418", upNext: upNext, canShuffle: true, canRepeat: true)
+        #expect(p.ingest(snap(), artworkID: nil, queue: able) != nil)
+        let unknown = RemoteQueue(catalogID: "1000000418", upNext: upNext)
+        #expect(p.ingest(snap(1001), artworkID: nil, queue: unknown) == nil, "unknown counts as able")
+        let locked = RemoteQueue(catalogID: "1000000418", upNext: upNext, canShuffle: false, canRepeat: false)
+        let lockedOut = p.ingest(snap(1002), artworkID: nil, queue: locked)
+        let sent = try #require(lockedOut)
+        #expect(sent.canShuffle == false && sent.canRepeat == false)
+    }
+
     /// 17 November 2026: the phone needs these for Continue on iPhone.
     @Test func aChangeOfRepeatShuffleOrSourceOnTheSameSongIsSent() throws {
         var p = PlaybackPublisher(revisions: RevisionCounter(lastPersisted: nil, now: Date(timeIntervalSince1970: 1000)))
@@ -682,5 +718,166 @@ private enum Sources {
             == "/ctrl-int/1/cue?command=play&query='daap.songalbumid:\(Sources.album)'&index=3&sort=album&session-id=850003812")
         #expect(await client(music).playInLibrary("99", beforeStart: { await calls.add() }) == .notHere)
         #expect(await calls.count == 1)
+    }
+}
+
+// MARK: The queue's controls (7 December 2026)
+
+@Suite struct MusicRemoteQueueControlTests {
+    private func edits(_ music: FakeDACP) -> [String] {
+        music.asked.withLock { $0 }.filter { $0.hasPrefix("/ctrl-int/1/playqueue-edit") || $0.hasPrefix("/ctrl-int/1/cue") }
+    }
+
+    private func music() -> FakeDACP {
+        let music = standardMusic()
+        music.setAnswer("/ctrl-int/1/playqueue-edit", 204, Data())
+        music.setAnswer("/ctrl-int/1/cue", 204, Data())
+        return music
+    }
+
+    @Test func playsTheSongWhereThePhoneSawIt() async {
+        let music = music()
+        #expect(await client(music).playUpNext(at: 1, title: "Not in the library", catalogID: nil) == .done)
+        #expect(edits(music) == ["/ctrl-int/1/playqueue-edit?command=playnow&index=\(1 + MusicRemoteClient.playNowFirst)&session-id=850003812"])
+    }
+
+    /// A song that ends in between moves Up Next up by one.
+    @Test func findsTheSongWhereItIsNow() async {
+        let music = music()
+        #expect(await client(music).playUpNext(at: 1, title: "ticket hall", catalogID: "1000000994") == .done)
+        #expect(edits(music).first?.contains("index=\(0 + MusicRemoteClient.playNowFirst)&") == true)
+    }
+
+    @Test func saysUpNextHasChangedWhenTheSongHasGone() async {
+        let music = music()
+        #expect(await client(music).playUpNext(at: 0, title: "Small Hours", catalogID: nil) == .changed)
+        #expect(await client(music).playUpNext(at: 0, title: "Ticket Hall", catalogID: "1000000001") == .changed,
+                "the same title, another song")
+        #expect(edits(music).isEmpty, "Music isn't told anything")
+    }
+
+    @Test func aRefusalIsAFailure() async {
+        let music = music()
+        music.setAnswer("/ctrl-int/1/playqueue-edit", 403, Data())
+        #expect(await client(music).playUpNext(at: 0, title: "Ticket Hall", catalogID: nil) == .failed("Music answered playnow with 403"))
+        #expect(await client(music).clearUpNext() == .failed("Music answered clear with 403"), "Up Next's own section (`main`) is cleared")
+    }
+
+    /// Measured on 7 December 2026: clearing Up Next's own section (`main`)
+    /// empties it and leaves the song loaded; Autoplay's is left, as Music's
+    /// own Clear leaves it.
+    @Test func clearsUpNextsOwnSectionsButNotAutoplayOrTheHistory() async {
+        let music = music()
+        music.setAnswer("/ctrl-int/1/playqueue-contents", 200, Fake.node("ceQR", Fake.u32("mstt", 200), Fake.node("mlcl",
+            Fake.node("ceQS",
+                      Fake.node("mlit", Fake.u32("ceQk", 0x6869_7374), Fake.u32("ceQi", 0), Fake.u32("ceQm", 200)),
+                      Fake.node("mlit", Fake.u32("ceQk", 0x6375_7272), Fake.u32("ceQi", 0), Fake.u32("ceQm", 1)),
+                      Fake.node("mlit", Fake.u32("ceQk", 0x6D61_696E), Fake.u32("ceQi", 1), Fake.u32("ceQm", 9)),
+                      Fake.node("mlit", Fake.u32("ceQk", 0x6175_746F), Fake.u32("ceQi", 10), Fake.u32("ceQm", 10))))))
+        #expect(await client(music).clearUpNext() == .done)
+        #expect(edits(music) == ["/ctrl-int/1/playqueue-edit?command=clear&mode=0x6d61696e&session-id=850003812"])
+    }
+
+    /// A station, measured on 7 December 2026: its next song in `main`,
+    /// shuffle and repeat unavailable (`caas`, `caar` 1), no Autoplay.
+    private func station(next: Bool) -> Data {
+        let sections = [Fake.node("mlit", Fake.u32("ceQk", 0x6869_7374), Fake.u32("ceQi", 0), Fake.u32("ceQm", 200)),
+                        Fake.node("mlit", Fake.u32("ceQk", 0x6375_7272), Fake.u32("ceQi", 0), Fake.u32("ceQm", 1))]
+            + (next ? [Fake.node("mlit", Fake.u32("ceQk", 0x6D61_696E), Fake.u32("ceQi", 1), Fake.u32("ceQm", 1))] : [])
+        // Music lists one song either way: the next, or once that's cleared,
+        // the song playing, outside every section.
+        return Fake.node("ceQR", Fake.u32("mstt", 200), Fake.node("mlcl", DMAPNode.encode("ceQS", children: sections),
+            Fake.node("mlit", Fake.spec(item: 99999), Fake.text("ceQn", next ? "Harbour Lights" : "Paper Lanterns"), Fake.text("ceQr", "Nobody"))))
+    }
+
+    @Test func aStationsUpNextIsntCleared() async {
+        let music = music()
+        music.setAnswer("/ctrl-int/1/playqueue-contents", 200, station(next: true))
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 200,
+                        Fake.node("cmst", Fake.u32("mstt", 200), Fake.u32("caas", 1), Fake.u32("caar", 1)))
+        #expect(await client(music).clearUpNext() == .unavailable)
+        #expect(edits(music).isEmpty, "clearing would end the station")
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 200,
+                        Fake.node("cmst", Fake.u32("mstt", 200), Fake.u32("caas", 2), Fake.u32("caar", 6)))
+        #expect(await client(music).clearUpNext() == .done, "a playlist with Autoplay off is cleared")
+    }
+
+    @Test func theSongPlayingListedOutsideEverySectionIsntUpNext() async throws {
+        let music = music()
+        music.setAnswer("/ctrl-int/1/playqueue-contents", 200, station(next: false))
+        let queue = try #require(await client(music).queue(current: song("71f8d70086b0c8d9")))
+        #expect(queue.upNext.isEmpty)
+        music.setAnswer("/ctrl-int/1/playqueue-contents", 200, station(next: true))
+        #expect(try #require(await client(music).queue(current: song("71f8d70086b0c8d9"))).upNext.map(\.title) == ["Harbour Lights"])
+        #expect(MusicRemoteClient.isStation([], canShuffle: false) == false, "nothing to clear")
+    }
+
+    @Test func autoplayBeginsAfterUpNextsOwnSongs() {
+        typealias Section = MusicRemoteClient.QueueSection
+        let main = Section(key: 0x6D61_696E, start: 1, count: 9), auto = Section(key: 0x6175_746F, start: 10, count: 10)
+        let history = Section(key: 0x6869_7374, start: 0, count: 200), current = Section(key: 0x6375_7272, start: 0, count: 1)
+        #expect(MusicRemoteClient.autoplayFrom(in: [history, current, main, auto], upNext: 19) == 9)
+        #expect(MusicRemoteClient.autoplayFrom(in: [history, current, auto], upNext: 10) == 0, "only Autoplay, as after a clear")
+        #expect(MusicRemoteClient.autoplayFrom(in: [history, current, main], upNext: 9) == nil, "Autoplay is off")
+        #expect(MusicRemoteClient.autoplayFrom(in: [current, Section(key: 0x6D61_696E, start: 1, count: 40), auto], upNext: 25) == nil,
+                "Autoplay starts past what's read")
+    }
+
+    /// The app wraps its client: the queue's commands must reach it.
+    @Test func theAppsWrapperPassesTheCommandsOn() async {
+        let music = music()
+        let wrapped = CatalogFillingRemote(remote: client(music), lookup: ListedLookup())
+        #expect(await wrapped.playUpNext(at: 0, title: "Ticket Hall", catalogID: nil) == .done)
+        #expect(await wrapped.clearUpNext() == .done)
+        #expect(edits(music).count == 2)
+    }
+
+    @Test func locatesTheNearestCopyOfTheSong() {
+        let songs = ["A", "B", "A", "Café"].map { QueuedTrack(catalogID: nil, title: $0, artist: "X", duration: 1) }
+        #expect(MusicRemoteClient.locate(title: "A", catalogID: nil, near: 3, in: songs) == 2)
+        #expect(MusicRemoteClient.locate(title: "a", catalogID: nil, near: 1, in: songs) == 0, "a tie goes to the earlier: songs move up")
+        #expect(MusicRemoteClient.locate(title: "cafe", catalogID: nil, near: 0, in: songs) == 3)
+        #expect(MusicRemoteClient.locate(title: "D", catalogID: nil, near: 0, in: songs) == nil)
+    }
+
+    /// The phone's Shuffle button shows Music's shuffle whatever the source;
+    /// it used to come only for Apple Music outside the library.
+    @Test func sendsShuffleWhateverTheSourceAndSaysItTakesTheControls() async throws {
+        let music = music()
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 200, Fake.node("cmst", Fake.u32("mstt", 200), Fake.u32("cash", 1), Fake.u32("carp", 2)))
+        let queue = try #require(await client(music).queue(current: song("71f8d70086b0c8d9")))
+        #expect(queue.fromAppleMusic == nil)
+        #expect(queue.shuffled == true)
+        #expect(queue.repeatMode == .all)
+        #expect(queue.queueControls == true)
+        #expect(queue.canShuffle == nil && queue.canRepeat == nil, "Music didn't say")
+    }
+
+    /// `caas` and `caar` were 2 and 6 with a library playlist and 1 and 1
+    /// in Autoplay, where Music changed neither (7 December 2026).
+    @Test func saysWhetherMusicWillChangeShuffleAndRepeat() async throws {
+        let music = music()
+        func status(_ shuffles: UInt32, _ repeats: UInt32) -> Data {
+            Fake.node("cmst", Fake.u32("mstt", 200), Fake.u32("cash", 0), Fake.u32("carp", 0), Fake.u32("caas", shuffles), Fake.u32("caar", repeats))
+        }
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 200, status(1, 1))
+        var queue = try #require(await client(music).queue(current: song("71f8d70086b0c8d9")))
+        #expect(queue.canShuffle == false && queue.canRepeat == false)
+        #expect(await client(music).modesAvailable() == (false, false))
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 200, status(2, 6))
+        queue = try #require(await client(music).queue(current: song("71f8d70086b0c8d9")))
+        #expect(queue.canShuffle == true && queue.canRepeat == true)
+        #expect(await client(music).modesAvailable() == (true, true))
+        music.setAnswer("/ctrl-int/1/playstatusupdate", 500, Data())
+        #expect(await client(music).modesAvailable() == (nil, nil), "unknown: the Mac tries anyway")
+    }
+
+    @Test func aChangeInWhatMusicWillChangeIsANewContext() {
+        var queue = RemoteQueue(catalogID: nil, upNext: [], canShuffle: true, canRepeat: true)
+        let before = queue.context
+        queue.canShuffle = false
+        #expect(queue.context != before)
+        queue.canShuffle = nil
+        #expect(queue.context == before, "unknown counts as able")
     }
 }

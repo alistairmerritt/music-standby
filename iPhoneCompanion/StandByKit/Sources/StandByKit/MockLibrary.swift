@@ -63,7 +63,7 @@ public struct MockLibrary: Sendable {
         case .setVolume:
             guard let level = command.level else { return attributes }
             result.volume = min(1, max(0, level))
-        case .selectOutput, .playStation:
+        case .selectOutput, .playStation, .playQueueItem, .setShuffle, .setRepeat, .clearUpNext:
             break
         }
         return result

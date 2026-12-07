@@ -1,9 +1,10 @@
 import Foundation
 
 /// What Music on the Mac plays after its current song, for the Up Next sheet
-/// (5 December 2026). Read-only: it shows Music's own queue, as Music's
-/// remote protocol gives it, in the order Music will play it (shuffled
-/// already when Music shuffles), and nothing is ever sent back.
+/// (5 December 2026). It shows Music's own queue, as Music's remote protocol
+/// gives it, in the order Music will play it (shuffled already when Music
+/// shuffles). Read-only until 7 December 2026; since then a Mac that says
+/// `queueControls` takes the queue's controls (`QueueAction`).
 ///
 /// Built from the Mac's latest state. Up Next on its own isn't a visible
 /// change, so a Mac re-sends an edited queue at the same revision about every
@@ -26,6 +27,16 @@ public struct MacUpNext: Equatable, Sendable {
     public var source: Source?
     public var isShuffled: Bool
     public var repeatMode: RepeatMode
+    /// True when the Mac takes the queue's controls: a song tapped plays,
+    /// and Shuffle, Repeat and Clear change Music's queue (7 December 2026).
+    public var takesCommands: Bool
+    /// Where Autoplay's songs begin in `songs`, from 0, or nil when none
+    /// are there. Music's Clear leaves them (7 December 2026).
+    public var autoplayFrom: Int?
+    /// False when Music won't change its shuffle or repeat for what's
+    /// playing, as in Autoplay: the buttons are dimmed (7 December 2026).
+    public var canShuffle: Bool
+    public var canRepeat: Bool
 
     /// Nil when the Mac has no song, or can't read its queue (it isn't
     /// connected to Music, or the read failed).
@@ -49,8 +60,19 @@ public struct MacUpNext: Equatable, Sendable {
             source = nil
             isShuffled = message.shuffled == true
         }
+        // Music's own shuffle, from a Mac that sends it for every source.
+        if let shuffled = message.shuffled { isShuffled = shuffled }
         repeatMode = message.repeatMode ?? .off
+        takesCommands = message.queueControls == true
+        canShuffle = message.canShuffle ?? true
+        canRepeat = message.canRepeat ?? true
+        autoplayFrom = message.autoplayFrom.flatMap { songs.indices.contains($0) ? $0 : nil }
     }
+
+    /// True when Clear has songs to take: Up Next's own, not Autoplay's.
+    /// Not for a station, where clearing ends it when the song playing does
+    /// (7 December 2026): Music won't shuffle one, and it has no Autoplay.
+    public var clearable: Bool { (autoplayFrom ?? songs.count) > 0 && (canShuffle || autoplayFrom != nil) }
 
     /// The Mac sends at most `PlaybackMessage.upNextLimit` songs, so a full
     /// list may go on past its end.
@@ -69,9 +91,10 @@ public struct MacUpNext: Equatable, Sendable {
     }
 
     /// Under the queue's Up Next heading: where the music plays from, when
-    /// that says something, then shuffle and repeat. Words, not switches:
-    /// they're shown, never changed from here. Apple Music, without a
+    /// that says something, then shuffle and repeat. Apple Music, without a
     /// playlist or album, says nothing, so it's left out (7 December 2026).
+    /// When the Mac takes the queue's controls, their buttons show shuffle
+    /// and repeat, and only the source is left here, as in Apple Music.
     public var context: String? {
         var parts: [String] = []
         switch source {
@@ -80,6 +103,7 @@ public struct MacUpNext: Equatable, Sendable {
         case .library?: parts.append("From your library")
         case .appleMusic?, nil: break
         }
+        if takesCommands { return parts.first }
         if isShuffled { parts.append("Shuffle") }
         switch repeatMode {
         case .one: parts.append("Repeat One")
