@@ -2,24 +2,29 @@ import StandByKit
 import SwiftUI
 
 /// What Music on the Mac plays next, read-only (5 December 2026). Opened
-/// from the song's More menu on Home, so Home itself doesn't change. It
-/// follows the Mac while open: a song change at once, an edit to Up Next
-/// within about 20 s (the Mac re-reads its queue every 15 s, the app polls
-/// every 5 s).
+/// from the Up Next line on Home. It follows the Mac while open: a song
+/// change at once, an edit to Up Next within about 20 s (the Mac re-reads
+/// its queue every 15 s, the app polls every 5 s).
+///
+/// 7 December 2026: titled Queue, with Now Playing above the song playing and
+/// Up Next above what follows, as bold headings; where the music plays from,
+/// and shuffle and repeat, as one line of words under Up Next; no divider
+/// above the song playing, and no space to spare before the list.
 struct UpNextSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var detent: PresentationDetent = .medium
 
     var body: some View {
         NavigationStack {
             Group {
-                if macIsReachable, let upNext = model.macUpNext {
-                    list(upNext)
+                if macIsReachable, let upNext = model.macUpNext, let track = model.macTrack {
+                    list(upNext, track: track)
                 } else {
                     unavailable
                 }
             }
-            .navigationTitle("Up Next")
+            .navigationTitle("Queue")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -27,36 +32,39 @@ struct UpNextSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
         .presentationDragIndicator(.visible)
         // Opaque, not glass: through glass, Home's bright Continue on iPhone
         // button showed as a blue band across the list (6 December 2026).
         .presentationBackground(Color(uiColor: .systemBackground))
+        #if DEBUG
+        .onAppear { if ProcessInfo.processInfo.arguments.contains("-screenshotQueueLarge") { detent = .large } }
+        #endif
     }
 
     // MARK: The list
 
-    private func list(_ upNext: MacUpNext) -> some View {
+    private func list(_ upNext: MacUpNext, track: TrackMetadata) -> some View {
         List {
-            if let track = model.macTrack {
-                // At the large size Home's song is covered: it heads the list,
-                // as in Music.
-                Section {
-                    UpNextRow(title: track.title, artist: track.artist, cover: .current(model.artwork),
-                              current: model.macIsPlaying ? .playing : .paused)
-                }
+            Section {
+                QueueRow(title: track.title, artist: track.artist, cover: .current(model.artwork),
+                         current: model.macIsPlaying ? .playing : .paused)
+                    .listRowSeparator(.hidden)
+            } header: {
+                QueueHeading(title: "Now Playing", context: nil)
             }
             Section {
                 if upNext.songs.isEmpty {
                     Text("Nothing is queued after this song.")
                         .foregroundStyle(.secondary)
+                        .listRowSeparator(.hidden)
                 }
                 ForEach(upNext.rows) { row in
-                    UpNextRow(title: row.song.title, artist: row.song.artist,
-                              cover: .queued(row.song, isDemo: model.isDemo || isScreenshot))
+                    QueueRow(title: row.song.title, artist: row.song.artist,
+                             cover: .queued(row.song, isDemo: model.isDemo || isScreenshot))
                 }
             } header: {
-                header(upNext)
+                QueueHeading(title: "Up Next", context: upNext.context)
             } footer: {
                 if let note = note(upNext) {
                     Text(note)
@@ -64,47 +72,13 @@ struct UpNextSheet: View {
             }
         }
         .listStyle(.plain)
+        .listSectionSpacing(4)
+        .headerProminence(.increased)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .environment(\.defaultMinListHeaderHeight, 0)
         .animation(.smooth(duration: 0.35), value: upNext.rows.map(\.id))
         .task(id: upNext.songs.compactMap(\.catalogID)) {
             await CatalogArtwork.shared.load(upNext.songs.compactMap(\.catalogID))
-        }
-    }
-
-    /// Where the music plays from, then shuffle and repeat, as Music has them.
-    @ViewBuilder private func header(_ upNext: MacUpNext) -> some View {
-        let source = sourceText(upNext.source)
-        if source != nil || upNext.isShuffled || upNext.repeatMode != .off {
-            VStack(alignment: .leading, spacing: 8) {
-                if let source {
-                    Text(source)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .textCase(nil)
-                }
-                if upNext.isShuffled || upNext.repeatMode != .off {
-                    HStack(spacing: 6) {
-                        if upNext.isShuffled { StatusCapsule(symbol: "shuffle", text: "Shuffle") }
-                        switch upNext.repeatMode {
-                        case .one: StatusCapsule(symbol: "repeat.1", text: "Repeat One")
-                        case .all: StatusCapsule(symbol: "repeat", text: "Repeat")
-                        default: EmptyView()
-                        }
-                    }
-                    .textCase(nil)
-                }
-            }
-            .padding(.vertical, 4)
-        }
-    }
-
-    private func sourceText(_ source: MacUpNext.Source?) -> String? {
-        switch source {
-        case .playlist(let name)?: "Playing from \(name)"
-        case .album(let title)?: "Playing from \(title)"
-        case .library?: "Playing from your library"
-        case .appleMusic?: "Playing from Apple Music"
-        case nil: nil
         }
     }
 
@@ -118,7 +92,7 @@ struct UpNextSheet: View {
 
     private var unavailable: some View {
         ContentUnavailableView {
-            Label("Up Next", systemImage: "list.bullet")
+            Label("Queue", systemImage: "list.bullet")
         } description: {
             Text(unavailableText)
         }
@@ -152,8 +126,35 @@ struct UpNextSheet: View {
     }
 }
 
-/// One song in Up Next: its cover, title and artist.
-private struct UpNextRow: View {
+/// A section's bold heading, as Apple Music's queue has them, with an
+/// optional line of context under it.
+private struct QueueHeading: View {
+    let title: String
+    let context: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(Color.primary)
+            if let context {
+                Text(context)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .textCase(nil)
+        .padding(.top, 2)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// One song in the queue: its cover, title and artist.
+private struct QueueRow: View {
     enum Cover {
         /// The song playing, with the artwork Home shows.
         case current(CGImage?)
@@ -165,18 +166,18 @@ private struct UpNextRow: View {
     let title: String
     let artist: String
     let cover: Cover
-    /// Set for the song playing now, which heads the list.
+    /// Set for the song playing now.
     var current: Current?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 12) {
             coverView
-                .frame(width: 44, height: 44)
+                .frame(width: current == nil ? 44 : 48, height: current == nil ? 44 : 48)
                 .clipShape(.rect(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator, lineWidth: 0.5) }
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(current == nil ? .body : .body.weight(.semibold))
                     .lineLimit(lines)
@@ -194,7 +195,6 @@ private struct UpNextRow: View {
                     .accessibilityLabel(current == .playing ? "Now Playing" : "Paused")
             }
         }
-        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
 

@@ -1,26 +1,28 @@
 import MediaPlayer
 import MusicKit
 import Observation
+import os
 import StandByKit
 
-/// What the song menu on Home can do with the Mac's song (5 December 2026):
-/// open it, or its artist, in Apple Music here, and add it to the library.
-/// All on the phone, through MusicKit: the library is the account's, so the
-/// Mac sees an added song once Sync Library brings it there. Nothing here is
-/// ever removed from the library.
+private let libraryLog = Logger(subsystem: "com.alistairmerritt.MusicStandBy", category: "library")
+
+/// Add to Library for the Mac's song, the + beside it on Home (7 December
+/// 2026; until then an item in the song's ••• menu). All on the phone,
+/// through MusicKit: the library is the account's, so the Mac sees an added
+/// song once Sync Library brings it there. Nothing is ever removed from the
+/// library: a song already in it shows a checkmark that does nothing.
 ///
-/// The song is looked up once it has played a moment while Home shows: by
-/// the Mac's catalogue ID (one request), or by title, artist and length when
-/// the Mac has none (a search, then that request). Answers are kept in
-/// memory for the last 64 songs, so a song played again isn't asked about
-/// twice, and a lookup for a song that has since changed is cancelled.
-/// Without Apple Music access, nothing is looked up and the menu offers
-/// only Up Next.
-///
-/// Why not look up only when the menu opens (review, 5 December 2026):
-/// SwiftUI says nothing when a `Menu` opens. Its items' `onAppear` ran once
-/// across two openings in the Simulator, so the menu would open without
-/// the song's items and gain them while open.
+/// The + is always on Home, so it asks Apple Music as little as it can:
+/// - When the Mac sends the song's Apple Music ID, which it does for library
+///   songs and looks up for Apple Music ones, the phone's library is checked
+///   with that ID, on the phone, and nothing is requested. The song itself
+///   is fetched only when + is tapped.
+/// - Without an ID, one catalogue search, by title, artist and length.
+/// - Only while the app is open on screen (`HomeView`), once a song has
+///   played a moment. Answers are kept in memory for the last 64 songs, so a
+///   song played again isn't asked about twice, and a lookup for a song that
+///   has since changed is cancelled.
+/// Without Apple Music access, nothing is looked up and the + stays dimmed.
 @MainActor
 @Observable
 final class SongActions {
@@ -28,12 +30,19 @@ final class SongActions {
         case idle, adding, added
     }
 
+    enum Failure: Equatable {
+        /// Apple Music no longer has the song, or not in this country.
+        case notInAppleMusic
+        /// MusicKit's own description of why the add failed.
+        case error(String)
+    }
+
     /// The Mac's song this is about (`TrackMetadata.id`).
     private(set) var trackID: String?
-    /// Apple Music's page for the song, which is its album's, with the song picked out.
-    private(set) var songURL: URL?
-    private(set) var artistURL: URL?
     private(set) var library: SongLibraryState = .unknown
+    /// Whether this song has been looked up: until then, `.unknown` means
+    /// "checking", and after it, "can't be told".
+    private(set) var checked = false
     /// Whether this phone can add to the library: Sync Library is on
     /// (`MusicSubscription.hasCloudLibraryEnabled`). Asked again with the
     /// library, so turning it on in Settings shows on coming back.
@@ -43,27 +52,42 @@ final class SongActions {
     private(set) var adding: Adding = .idle
     /// Why the last Add to Library failed, for the alert. Kept if the song
     /// changes meanwhile, so a failure is never silent.
-    private(set) var failure: String?
+    private(set) var failure: Failure?
+    /// The song an add failed for, when another one plays now.
+    private(set) var failedSong: String?
     /// For an Add to Library that finished: shown briefly on Home.
     private(set) var confirmation: String?
+    /// The Mac's title for the song: named if the song changes while adding.
+    private(set) var trackTitle: String?
 
-    /// What Apple Music said about a song.
+    /// What's known of a song in Apple Music.
     enum Found: Sendable {
+        /// Fetched, ready to add.
         case song(Song)
-        /// Apple Music has no such song: nothing to offer.
+        /// The Mac's Apple Music ID, not fetched: enough to check the
+        /// library, and fetched only to add.
+        case macID(String)
+        /// Apple Music has no such song: nothing to add.
         case absent
+
+        var catalogID: String? {
+            switch self {
+            case .song(let song): song.id.rawValue
+            case .macID(let id): id
+            case .absent: nil
+            }
+        }
     }
 
-    @ObservationIgnored private var song: Song?
-    /// The Mac's title for the song: the menu's heading, and named if the
-    /// song changes while adding.
-    private(set) var trackTitle: String?
+    @ObservationIgnored private var found: Found?
     /// The lookup for this song and the Mac's catalogue ID, shared by every
-    /// follow of it, so an older follow can't leave another song behind. Nil
-    /// when it couldn't be told (no access, offline, cancelled): asked again.
+    /// follow of it, so an older follow can't leave another song behind. Its
+    /// answer is nil when it couldn't be told (no access, offline,
+    /// cancelled): asked again.
     @ObservationIgnored private var lookup: (key: String, task: Task<Found?, Never>)?
-    /// Answers for recent songs, by `key`. Memory only.
-    @ObservationIgnored private var found = RecentCache<String, Found>(limit: 64)
+    /// Answers for recent songs, by `key`: fetched songs and absences only,
+    /// since a Mac's ID costs nothing to know again. Memory only.
+    @ObservationIgnored private var answers = RecentCache<String, Found>(limit: 64)
     /// Counts follows: only the newest one changes anything.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var confirmationTask: Task<Void, Never>?
@@ -73,9 +97,9 @@ final class SongActions {
         trackID != nil && self.trackID == trackID
     }
 
-    /// The Mac's song changed: the last one's items go at once, before the
-    /// lookup, which waits until the song has played a moment. So the menu
-    /// never offers a song that has gone for the one playing now.
+    /// The Mac's song changed: the last one's state goes at once, before the
+    /// lookup, which waits until the song has played a moment. So the + never
+    /// shows a song that has gone as the one playing now.
     func songChanged(to track: TrackMetadata?) {
         guard lookup?.key != track.map(Self.key) || trackID != track?.id else { return }
         generation += 1
@@ -99,7 +123,7 @@ final class SongActions {
             clear()
             trackID = track.id
             trackTitle = track.title
-            let known = found.value(for: key)
+            let known = answers.value(for: key)
             lookup = (key, Task { () -> Found? in
                 if let known { return known }
                 return await Self.find(track)
@@ -108,14 +132,16 @@ final class SongActions {
         guard let task = lookup?.task else { return }
         let answer = await task.value
         guard current == generation else { return }
-        if let answer { found.insert(answer, for: key) }
-        let resolvedSong: Song? = if case .song(let match)? = answer { match } else { nil }
-        song = resolvedSong
-        songURL = resolvedSong?.url
-        artistURL = ArtistLink.page(resolvedSong?.artistURL)
+        if let answer {
+            switch answer {
+            case .song, .absent: answers.insert(answer, for: key)
+            case .macID: break
+            }
+        }
+        found = answer
         // An add under way, or done, decides this song's state.
         guard adding == .idle else { return }
-        let resolved = resolvedSong?.id.rawValue
+        let resolved = answer?.catalogID
         // Off the main thread: the scan reads every song's details.
         let has: Bool? = if let resolved { await Task.detached { Self.phoneLibraryHas(resolved) }.value } else { nil }
         let canAdd = resolved != nil ? await Self.syncLibraryIsOn() : false
@@ -123,33 +149,50 @@ final class SongActions {
         canAddToLibrary = canAdd
         library = SongLibraryState.assess(macCatalogID: track.catalogID, resolvedCatalogID: resolved, source: source,
                                           phoneLibraryHas: { _ in has })
+        checked = answer != nil
     }
 
-    /// Adds the song to the Apple Music library: the one the menu showed
+    /// Adds the song to the Apple Music library: the one Home showed
     /// (`expected`), or nothing if it has changed since. One at a time; a
-    /// second tap while adding does nothing.
+    /// second tap while adding does nothing. A song known only by the Mac's
+    /// ID is fetched first: the one request it needs.
     func addToLibrary(expecting expected: String) async {
-        guard trackID == expected, let song, library == .notInLibrary, canAddToLibrary, adding == .idle else { return }
-        let title = trackTitle ?? song.title
+        guard trackID == expected, let found, library == .notInLibrary, canAddToLibrary, adding == .idle else { return }
+        let title = trackTitle ?? ""
+        let key = lookup?.key
         adding = .adding
+        let song: Song
+        switch found {
+        case .song(let known):
+            song = known
+        case .macID(let id):
+            libraryLog.debug("Add to Library: fetching the song from Apple Music to add it")
+            switch await Self.fetch(id) {
+            case .song(let fetched)?:
+                song = fetched
+                if let key { answers.insert(.song(fetched), for: key) }
+                if trackID == expected { self.found = .song(fetched) }
+            case .absent?:
+                if let key { answers.insert(.absent, for: key) }
+                return failAdding(.notInAppleMusic, expected: expected, title: title, absent: true)
+            case .macID?, nil:
+                return failAdding(.error("The song couldn’t be fetched."), expected: expected, title: title, absent: false)
+            }
+        case .absent:
+            return failAdding(.notInAppleMusic, expected: expected, title: title, absent: true)
+        }
         do {
             try await MusicLibrary.shared.add(song)
-            finishAdding(song, added: true)
+            finishAdding(expected, added: true)
             confirm(trackID == expected ? "Added to Library" : "Added \u{201C}\(title)\u{201D} to Library")
         } catch MusicLibrary.Error.itemAlreadyAdded {
             // Added elsewhere since the library was checked: it's there, as asked.
-            finishAdding(song, added: true)
+            finishAdding(expected, added: true)
             confirm(trackID == expected ? "Already in Library" : "\u{201C}\(title)\u{201D} Already in Library")
         } catch {
-            finishAdding(song, added: false)
-            failure = SystemMusicPhonePlayer.describe(addError: error)
-            // Named if another song plays now, so the alert isn't read as about that one.
-            failedSong = trackID == expected ? nil : title
+            failAdding(.error(SystemMusicPhonePlayer.describe(addError: error)), expected: expected, title: title, absent: false)
         }
     }
-
-    /// The song an add failed for, when another one plays now.
-    private(set) var failedSong: String?
 
     func dismissFailure() {
         failure = nil
@@ -157,10 +200,22 @@ final class SongActions {
     }
 
     /// The song may have changed while adding: its state is left alone then.
-    private func finishAdding(_ target: Song, added: Bool) {
-        guard song?.id == target.id, adding == .adding else { return }
+    private func finishAdding(_ expected: String, added: Bool) {
+        guard trackID == expected, adding == .adding else { return }
         adding = added ? .added : .idle
         if added { library = .inLibrary }
+    }
+
+    /// The + comes back, or dims for a song Apple Music doesn't have, and the
+    /// alert says why: named if another song plays now, so it isn't read as
+    /// about that one.
+    private func failAdding(_ reason: Failure, expected: String, title: String, absent: Bool) {
+        if trackID == expected, adding == .adding {
+            adding = .idle
+            if absent { library = .unknown }
+        }
+        failure = reason
+        failedSong = trackID == expected ? nil : title
     }
 
     private func confirm(_ text: String) {
@@ -177,26 +232,46 @@ final class SongActions {
         trackID = nil
         trackTitle = nil
         lookup = nil
-        song = nil
-        songURL = nil
-        artistURL = nil
+        found = nil
         library = .unknown
+        checked = false
         canAddToLibrary = false
         adding = .idle
     }
 
     #if DEBUG
-    /// `-screenshotSongMenu`: the menu as it is for a song Apple Music has
-    /// and the library hasn't, for the demo's invented songs. Its items open
-    /// Apple Music's front page; Add to Library does nothing (no song).
-    func showDemo(trackID: String, title: String) {
+    /// `-screenshotLibrary STATE`: the + as it is for the demo's invented
+    /// songs, for screenshots. `available` (the default), `checking`,
+    /// `adding`, `added`, `inLibrary`, `unavailable` or `failed`. Tapping
+    /// adds nothing: the demo's songs aren't in Apple Music.
+    func showDemo(trackID: String, title: String, state: String) {
         clear()
         self.trackID = trackID
         trackTitle = title
-        songURL = URL(string: "https://music.apple.com/")
-        artistURL = songURL
-        library = .notInLibrary
-        canAddToLibrary = true
+        checked = state != "checking"
+        switch state {
+        case "checking":
+            break
+        case "adding":
+            library = .notInLibrary
+            canAddToLibrary = true
+            adding = .adding
+        case "added":
+            library = .inLibrary
+            adding = .added
+            confirmation = "Added to Library"
+        case "inLibrary":
+            library = .inLibrary
+        case "unavailable":
+            library = .notInLibrary
+        case "failed":
+            library = .notInLibrary
+            canAddToLibrary = true
+            failure = .error("capabilities")
+        default:
+            library = .notInLibrary
+            canAddToLibrary = true
+        }
     }
     #endif
 
@@ -206,28 +281,31 @@ final class SongActions {
         "\(track.id)|\(track.catalogID ?? "")"
     }
 
-    /// The catalogue's song: by the Mac's ID, else the artist's own song of
-    /// about the same length (`CatalogCandidate.best`, as Continue on iPhone
-    /// finds one). `.absent` for a song Apple Music doesn't have; nil when it
+    /// What the library check needs. With the Mac's ID, nothing is
+    /// requested. Otherwise the artist's own song of about the same length
+    /// (`CatalogCandidate.best`, as Continue on iPhone finds one), from one
+    /// search. `.absent` for a song Apple Music doesn't have; nil when it
     /// can't be told (no Apple Music access, offline, or cancelled), so it's
     /// asked again rather than remembered.
     private static func find(_ track: TrackMetadata) async -> Found? {
         guard MusicAuthorization.currentStatus == .authorized, !Task.isCancelled else { return nil }
-        var id = track.catalogID
-        if id == nil {
-            var request = MusicCatalogSearchRequest(term: "\(track.title) \(track.artist)", types: [Song.self])
-            request.limit = 15
-            guard let songs = try? await request.response().songs else { return nil }
-            let candidates = songs.map { CatalogCandidate(id: $0.id.rawValue, title: $0.title, artist: $0.artistName, duration: $0.duration) }
-            id = CatalogCandidate.best(title: track.title, artist: track.artist, duration: track.duration, in: candidates)?.id
-            guard id != nil else { return .absent }
-        }
-        // Not for a song that has changed while searching.
-        guard let id, !Task.isCancelled else { return nil }
-        var request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
-        // The artist's link is an extended attribute: nil unless asked for.
-        request.properties = [.artistURL]
-        guard let songs = try? await request.response().items, !Task.isCancelled else { return nil }
+        if let id = track.catalogID { return .macID(id) }
+        libraryLog.debug("Add to Library: searching Apple Music for the Mac's song, which has no Apple Music ID")
+        var request = MusicCatalogSearchRequest(term: "\(track.title) \(track.artist)", types: [Song.self])
+        request.limit = 15
+        guard let songs = try? await request.response().songs, !Task.isCancelled else { return nil }
+        let candidates = songs.map { CatalogCandidate(id: $0.id.rawValue, title: $0.title, artist: $0.artistName, duration: $0.duration) }
+        guard let best = CatalogCandidate.best(title: track.title, artist: track.artist, duration: track.duration, in: candidates),
+              let song = songs.first(where: { $0.id.rawValue == best.id }) else { return .absent }
+        return .song(song)
+    }
+
+    /// The song with this Apple Music ID, to add it. `.absent` when Apple
+    /// Music has none; nil when it can't be told.
+    private static func fetch(_ id: String) async -> Found? {
+        guard MusicAuthorization.currentStatus == .authorized else { return nil }
+        let request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
+        guard let songs = try? await request.response().items else { return nil }
         return songs.first.map(Found.song) ?? .absent
     }
 

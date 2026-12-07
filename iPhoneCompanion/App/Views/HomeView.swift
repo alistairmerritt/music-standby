@@ -18,13 +18,16 @@ struct HomeView: View {
     @State private var showsSettings = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
-    /// The song menu's Apple Music side, and Up Next (5 December 2026).
+    /// Add to Library, beside the song (7 December 2026).
     @State private var songActions = SongActions()
     @State private var showsUpNext = false
+    /// A short screen, such as an iPhone SE's: Home's spacing tightens so
+    /// Continue Listening stays in view (7 December 2026).
+    @State private var compact = false
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: compact ? 18 : 28) {
                 if isDemoLayout { demoBanner }
                 if !model.isDemo, !onboarding.progress.snapshot.playerHasShown { finishSetupBanner }
                 ConnectionCard(macName: model.pairedMac?.name ?? "Your Mac", connection: connection, isDemo: isDemoLayout) {
@@ -63,6 +66,12 @@ struct HomeView: View {
             .padding(.bottom, 32)
             .animation(.smooth(duration: 0.45), value: nowPlayingMode)
         }
+        // The whole screen's height, bars included: under 700 points is an
+        // iPhone SE or the like.
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom < 700
+        } action: { compact = $0 }
+        .environment(\.compactHome, compact)
         // The song’s artwork, blurred, behind
         // Home, as Apple Music's player does, with a dark band at the top
         // behind the title and the Mac's card.
@@ -105,19 +114,21 @@ struct HomeView: View {
             Text(addFailureText)
         }
         // Once per song, and again on coming back, so an add made in Apple
-        // Music shows. Not for the demo's invented songs, and not while
-        // songs are skipped past: only once one has played a moment.
+        // Music shows. Not for the demo's invented songs, not while songs are
+        // skipped past (only once one has played a moment), and only while
+        // Second Chair is open on screen: the + is always there, so it
+        // mustn't ask Apple Music about songs nobody is looking at.
         .task(id: SongKey(model.macTrack, model.macUpNext?.source)) {
             #if DEBUG
-            if model.isDemo, ProcessInfo.processInfo.arguments.contains("-screenshotSongMenu"), let track = model.macTrack {
-                songActions.showDemo(trackID: track.id, title: track.title)
+            if model.isDemo, let state = HomeScreenshot.library, let track = model.macTrack {
+                songActions.showDemo(trackID: track.id, title: track.title, state: state)
             }
             #endif
             guard !model.isDemo else { return }
-            // The last song's items go at once; the lookup waits.
+            // The last song's state goes at once; the lookup waits.
             songActions.songChanged(to: model.macTrack)
             try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, scenePhase == .active else { return }
             await songActions.follow(model.macTrack, source: model.macUpNext?.source)
         }
         .onChange(of: scenePhase) { _, phase in
@@ -159,7 +170,7 @@ struct HomeView: View {
 
     // MARK: State
 
-    /// What the song menu's lookup depends on.
+    /// What Add to Library's lookup depends on.
     private struct SongKey: Equatable {
         var trackID: String?
         var catalogID: String?
@@ -179,17 +190,23 @@ struct HomeView: View {
     /// Why an add failed, in a person's words. The usual cause, seen on 28
     /// November 2026, is Sync Library being off on this iPhone.
     private var addFailureText: String {
-        guard let reason = songActions.failure else { return "" }
+        guard let failure = songActions.failure else { return "" }
         // Named when another song plays now, so it isn't read as about that one.
-        if let song = songActions.failedSong { return "\u{201C}\(song)\u{201D} wasn’t added. " + addFailureAdvice(reason) }
-        return addFailureAdvice(reason)
+        if let song = songActions.failedSong { return "\u{201C}\(song)\u{201D} wasn’t added. " + addFailureAdvice(failure) }
+        return addFailureAdvice(failure)
     }
 
-    private func addFailureAdvice(_ reason: String) -> String {
-        if reason.localizedCaseInsensitiveContains("capabilit") || reason.localizedCaseInsensitiveContains("not enabled") {
-            return "Turn on Sync Library in Settings › Apps › Music, then try again."
+    private func addFailureAdvice(_ failure: SongActions.Failure) -> String {
+        switch failure {
+        case .notInAppleMusic:
+            // As Continue on iPhone says it (ContinueListeningArea).
+            return "This song couldn’t be found in Apple Music."
+        case .error(let reason):
+            if reason.localizedCaseInsensitiveContains("capabilit") || reason.localizedCaseInsensitiveContains("not enabled") {
+                return "Turn on Sync Library in Settings › Apps › Music, then try again."
+            }
+            return "Check your connection and try again."
         }
-        return "Check your connection and try again."
     }
 
     /// Same song, same playing or paused: only the position differs.
@@ -403,6 +420,15 @@ enum HomeScreenshot {
 
     static var nothingPlaying: Bool { state == "nothing" }
 
+    /// `-screenshotLibrary [STATE]`: the + beside the song in that state
+    /// (`SongActions.showDemo`); `available` when no state follows.
+    static var library: String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: "-screenshotLibrary") else { return nil }
+        guard arguments.indices.contains(at + 1), !arguments[at + 1].hasPrefix("-") else { return "available" }
+        return arguments[at + 1]
+    }
+
     static var continueListening: ContinueListeningStatus? {
         switch state {
         case "notSetUp": .setUpOnMac
@@ -479,4 +505,9 @@ struct HomeBackground: View {
             Color(.systemBackground).ignoresSafeArea()
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Home on a short screen, such as an iPhone SE's (7 December 2026).
+    @Entry var compactHome = false
 }

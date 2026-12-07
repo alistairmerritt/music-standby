@@ -1,7 +1,7 @@
 import Testing
 @testable import StandByKit
 
-/// The song menu's lookup cache (5 December 2026): bounded, least recently used out first.
+/// Add to Library's lookup cache (5 December 2026): bounded, least recently used out first.
 @Suite struct RecentCacheTests {
     @Test func keepsNoMoreThanItsLimit() {
         var cache = RecentCache<String, Int>(limit: 3)

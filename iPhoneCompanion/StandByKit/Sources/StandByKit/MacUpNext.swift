@@ -59,6 +59,36 @@ public struct MacUpNext: Equatable, Sendable {
     /// Repeat One plays the current song again before any of `songs`.
     public var repeatsCurrentSong: Bool { repeatMode == .one }
 
+    /// What the Up Next line on Home names (7 December 2026): the next song
+    /// and its artist, or under Repeat One the song playing, again. Nil when
+    /// there's none to name, and the line says only "Up Next".
+    public func nextLine(currentTitle: String) -> String? {
+        if repeatsCurrentSong { return "\(currentTitle) · Repeat One" }
+        guard let next = songs.first else { return nil }
+        return "\(next.title) · \(next.artist)"
+    }
+
+    /// Under the queue's Up Next heading: where the music plays from, when
+    /// that says something, then shuffle and repeat. Words, not switches:
+    /// they're shown, never changed from here. Apple Music, without a
+    /// playlist or album, says nothing, so it's left out (7 December 2026).
+    public var context: String? {
+        var parts: [String] = []
+        switch source {
+        case .playlist(let name)?: parts.append("From \(name)")
+        case .album(let title)?: parts.append("From \(title)")
+        case .library?: parts.append("From your library")
+        case .appleMusic?, nil: break
+        }
+        if isShuffled { parts.append("Shuffle") }
+        switch repeatMode {
+        case .one: parts.append("Repeat One")
+        case .all: parts.append("Repeat")
+        default: break
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     /// A row's identity: the same song can be queued twice, so its place counts.
     public struct Row: Identifiable, Equatable, Sendable {
         public var id: String
