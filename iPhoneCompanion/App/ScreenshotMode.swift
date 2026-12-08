@@ -48,7 +48,8 @@ enum ScreenshotMode {
     /// `-screenshotPhone pausedOnMacSong|playsOther`: Apple Music here as
     /// Home reads it, since the simulator has none (8 December 2026): paused
     /// on the Mac's song, as when both Continue buttons show; or playing
-    /// another song, "Morning Ferry". Home's own rules take it from there.
+    /// another song, "Morning Ferry" (a long name with `-screenshotLongNames`).
+    /// Home's own rules take it from there.
     static func stagedPhone(macCatalogID: String?) -> PhoneNowPlaying? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let at = arguments.firstIndex(of: "-screenshotPhone"), arguments.count > at + 1 else { return nil }
@@ -56,7 +57,9 @@ enum ScreenshotMode {
         case "pausedOnMacSong":
             return macCatalogID.map { PhoneNowPlaying(catalogID: $0, position: 72, isPlaying: false) }
         case "playsOther":
-            return PhoneNowPlaying(catalogID: "1799999999", position: 40, isPlaying: true, title: "Morning Ferry")
+            let title = arguments.contains("-screenshotLongNames")
+                ? "Morning Ferry to the Outer Islands (Slow Crossing, Live at the Harbour Hall)" : "Morning Ferry"
+            return PhoneNowPlaying(catalogID: "1799999999", position: 40, isPlaying: true, title: title)
         default:
             return nil
         }

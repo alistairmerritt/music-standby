@@ -40,10 +40,13 @@ struct NowPlayingPanel: View {
     /// Mac's card): the capsule above the title may rise into it, to 8
     /// points short of what's above.
     var roomAbove: CGFloat = 0
+    /// What the label above the title says while the Mac's session is live:
+    /// "Playing on Mac" or "Paused on Mac" only from a current state.
+    var liveWording: MacSessionWording = .unconfirmed
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
-    /// The capsule above the title ("Last played on Mac"), as laid out.
+    /// The label above the title ("Playing on Mac"), as laid out.
     @State private var labelHeight: CGFloat = 24
     /// The title, artist and album, as laid out.
     @State private var textHeight: CGFloat = 0
@@ -198,6 +201,7 @@ struct NowPlayingPanel: View {
             VStack(alignment: .leading, spacing: SongLabelPlacement.gap) {
                 if let label {
                     label.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                        .padding(.trailing, -labelOverhang)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { labelHeight = $0 }
                 }
                 // Apple Music's player: the title and artist the same size,
@@ -244,6 +248,15 @@ struct NowPlayingPanel: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// How far the label above the title may run past the text column: over
+    /// the +'s column, to the panel's edge. The + sits on the artwork's
+    /// middle, below the label, so they don't meet (8 December 2026).
+    private var labelOverhang: CGFloat {
+        guard songActions != nil, mode != .lastKnown else { return 0 }
+        // The +'s 44-point square, less the part past the right margin.
+        return textToLibrary + 22 + LibraryButton.glyph / 2
+    }
+
     /// The iPhone plays while the Mac is paused: the Mac's song greys out.
     private var dimsMacSong: Bool {
         switch mode {
@@ -252,10 +265,15 @@ struct NowPlayingPanel: View {
         }
     }
 
-    /// A small capsule above the title, saying where the music is.
+    /// Above the title, where the music is, in every state (8 December 2026,
+    /// direction R of the playback-source review). The Mac's own session in
+    /// plain words beside the Mac's symbol; a capsule when the music isn't
+    /// where it usually is. The same height either way, so nothing moves.
     private var label: StatusCapsule? {
         switch mode {
-        case .live: nil
+        case .live:
+            StatusCapsule(symbol: "laptopcomputer", text: liveWording.text, style: .plain,
+                          heightOf: MacSessionWording.allCases.map(\.text))
         case .onIPhone: StatusCapsule(symbol: "iphone", text: "Playing on iPhone")
         case .iPhonePlaysOther(let title):
             StatusCapsule(symbol: "iphone", text: title.map { "iPhone is playing “\($0)”" } ?? "iPhone is playing")
@@ -279,18 +297,56 @@ struct NowPlayingPanel: View {
     }
 }
 
+/// The words above the song's title, saying where the music is: in a
+/// capsule, or plain at the capsule's height.
+///
+/// One line when it fits, which may run over the +'s column. When it
+/// doesn't, a long song's name or a large text size, the words wrap onto
+/// two lines, as the title does (four at accessibility sizes), and the
+/// capsule keeps its corners and grows taller, never into an oval. Past
+/// that, the song's name ends in an ellipsis, so a long one can't push the
+/// player off the screen; VoiceOver reads it whole (8 December 2026).
 struct StatusCapsule: View {
+    enum Style { case capsule, plain }
+
     let symbol: String
     let text: String
+    var style: Style = .capsule
+    /// Other words this label changes to in place. It keeps the height of
+    /// the tallest, so a change of words never moves the song: at the
+    /// largest sizes "Playing on Mac" takes two lines where "On Mac" takes
+    /// one (9 December 2026).
+    var heightOf: [String] = []
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// A one-line capsule's half-height, or a little over: on one line the
+    /// corners meet in a capsule, on more they stay a capsule's corners.
+    @ScaledMetric(relativeTo: .caption) private var cornerRadius: CGFloat = 12
 
     var body: some View {
-        Label(text, systemImage: symbol)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(.fill.tertiary, in: .capsule)
-            .padding(.bottom, 2)
+        ZStack(alignment: .topLeading) {
+            ForEach(heightOf, id: \.self) { Label($0, systemImage: symbol).hidden().accessibilityHidden(true) }
+            Label(text, systemImage: symbol)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(wordsStyle)
+        .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, style == .capsule ? 8 : 0)
+        .padding(.vertical, 3)
+        .background(.fill.tertiary.opacity(style == .capsule ? 1 : 0),
+                    in: .rect(cornerRadius: cornerRadius, style: .circular))
+        .padding(.bottom, 2)
+    }
+
+    /// The capsule's words are secondary, on its fill. Plain words have no
+    /// fill behind them, so they're stronger: three-quarters of the primary
+    /// colour (white over the artwork). Measured from the pixels, 9 to 11 : 1
+    /// on every demo cover and at every size, where secondary was about
+    /// 6 : 1 and Apple's accessibility audit flagged it. Still small, and
+    /// quieter than the title (8 December 2026).
+    private var wordsStyle: AnyShapeStyle {
+        style == .plain ? AnyShapeStyle(.primary.opacity(0.75)) : AnyShapeStyle(.secondary)
     }
 }
 
