@@ -121,26 +121,11 @@ struct HomeView: View {
         // the dark player.
         .sheet(isPresented: $showsUpNext) {
             // The sheet's own presentation, bars included; nil follows the system.
-            UpNextSheet().preferredColorScheme(homeScheme == .dark ? .dark : nil)
+            UpNextSheet(songActions: songActions).preferredColorScheme(homeScheme == .dark ? .dark : nil)
         }
-        .overlay(alignment: .bottom) {
-            if let confirmation = songActions.confirmation {
-                ConfirmationCapsule(text: confirmation)
-                    .padding(.bottom, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.smooth(duration: 0.35), value: songActions.confirmation)
-        .sensoryFeedback(.success, trigger: songActions.confirmation) { _, new in new != nil }
-        // Said aloud too: VoiceOver doesn't read the capsule on its own.
-        .onChange(of: songActions.confirmation) { _, new in
-            if let new { AccessibilityNotification.Announcement(new).post() }
-        }
-        .alert(LibraryChoiceSheet.failedTitle, isPresented: addFailed) {
-            Button("OK") { songActions.dismissFailure() }
-        } message: {
-            Text(addFailureText)
-        }
+        // The capsule, the tap felt and spoken, or the alert, for Add to
+        // Library: here, unless the Queue is in front and says it.
+        .modifier(LibraryFeedback(songActions: songActions, isInFront: !showsUpNext))
         // Once per song, and again on coming back, so an add made in Apple
         // Music shows. Not for the demo's invented songs, not while songs are
         // skipped past (only once one has played a moment), and only while
@@ -367,33 +352,6 @@ struct HomeView: View {
             trackID = track?.id
             catalogID = track?.catalogID
             self.source = source
-        }
-    }
-
-    private var addFailed: Binding<Bool> {
-        Binding(get: { songActions.failure != nil },
-                set: { if !$0 { songActions.dismissFailure() } })
-    }
-
-    /// Why an add failed, in a person's words. The usual cause, seen on 28
-    /// November 2026, is Sync Library being off on this iPhone.
-    private var addFailureText: String {
-        guard let failure = songActions.failure else { return "" }
-        // Named when another song plays now, so it isn't read as about that one.
-        if let song = songActions.failedSong { return "\u{201C}\(song)\u{201D} wasn’t added. " + addFailureAdvice(failure) }
-        return addFailureAdvice(failure)
-    }
-
-    private func addFailureAdvice(_ failure: SongActions.Failure) -> String {
-        switch failure {
-        case .notInAppleMusic:
-            // As Continue on iPhone says it (ContinueListeningArea).
-            return "This song couldn’t be found in Apple Music."
-        case .error(let reason):
-            if reason.localizedCaseInsensitiveContains("capabilit") || reason.localizedCaseInsensitiveContains("not enabled") {
-                return "Turn on Sync Library in Settings › Apps › Music, then try again."
-            }
-            return "Check your connection and try again."
         }
     }
 

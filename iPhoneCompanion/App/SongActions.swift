@@ -325,3 +325,43 @@ final class SongActions {
         return items.contains { $0.playbackStoreID == catalogID }
     }
 }
+
+// MARK: What Home and the Queue show
+
+extension SongActions {
+    /// What the + shows for this song: only what can be told for sure. Home
+    /// and the Queue's song playing show the same one (8 December 2026).
+    func libraryControl(for trackID: String) -> LibraryControlState {
+        guard isAbout(trackID) else { return .checking }
+        switch (library, adding) {
+        case (_, .adding): return .adding
+        case (.inLibrary, _): return adding == .added ? .added : .inLibrary
+        case (.notInLibrary, _): return canAddToLibrary ? .available : .unavailable
+        // Unknown: not looked up yet, or it can't be told (no Apple Music
+        // access, a song Apple Music doesn't have, or the Mac's own file).
+        case (.unknown, _): return checked ? .unavailable : .checking
+        }
+    }
+
+    /// Why the last add failed, in a person's words. The usual cause, seen on
+    /// 28 November 2026, is Sync Library being off on this iPhone.
+    var failureText: String {
+        guard let failure else { return "" }
+        // Named when another song plays now, so it isn't read as about that one.
+        if let failedSong { return "\u{201C}\(failedSong)\u{201D} wasn’t added. " + Self.advice(failure) }
+        return Self.advice(failure)
+    }
+
+    private static func advice(_ failure: Failure) -> String {
+        switch failure {
+        case .notInAppleMusic:
+            // As Continue on iPhone says it (ContinueListeningArea).
+            return "This song couldn’t be found in Apple Music."
+        case .error(let reason):
+            if reason.localizedCaseInsensitiveContains("capabilit") || reason.localizedCaseInsensitiveContains("not enabled") {
+                return "Turn on Sync Library in Settings › Apps › Music, then try again."
+            }
+            return "Check your connection and try again."
+        }
+    }
+}

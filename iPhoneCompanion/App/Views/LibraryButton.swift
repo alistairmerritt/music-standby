@@ -81,6 +81,43 @@ struct LibraryButton: View {
     }
 }
 
+/// What Add to Library says when it finishes: a capsule, a tap felt and
+/// spoken; or an alert when it failed. Home and the Queue both have the +,
+/// and only the one in front says it, so nothing comes twice and nothing
+/// hides under the Queue (8 December 2026). An alert left when the Queue
+/// closes shows on Home, so a failure is never silent.
+struct LibraryFeedback: ViewModifier {
+    let songActions: SongActions
+    let isInFront: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .bottom) {
+                if isInFront, let confirmation = songActions.confirmation {
+                    ConfirmationCapsule(text: confirmation)
+                        .padding(.bottom, 12)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.smooth(duration: 0.35), value: songActions.confirmation)
+            .sensoryFeedback(.success, trigger: songActions.confirmation) { _, new in isInFront && new != nil }
+            // Said aloud too: VoiceOver doesn't read the capsule on its own.
+            .onChange(of: songActions.confirmation) { _, new in
+                if isInFront, let new { AccessibilityNotification.Announcement(new).post() }
+            }
+            .alert(LibraryChoiceSheet.failedTitle, isPresented: failed) {
+                Button("OK") { songActions.dismissFailure() }
+            } message: {
+                Text(songActions.failureText)
+            }
+    }
+
+    private var failed: Binding<Bool> {
+        Binding(get: { isInFront && songActions.failure != nil },
+                set: { if !$0 { songActions.dismissFailure() } })
+    }
+}
+
 /// A short confirmation at the foot of Home, as Apple Music shows one.
 struct ConfirmationCapsule: View {
     let text: String
