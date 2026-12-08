@@ -218,7 +218,11 @@ struct HomeView: View {
             var lastRead: PhoneNowPlaying?
             var steadyReads = 0
             while !Task.isCancelled {
+                #if DEBUG
+                let fresh = ScreenshotMode.stagedPhone(macCatalogID: model.macTrack?.catalogID) ?? phoneMusic.nowPlaying()
+                #else
                 let fresh = phoneMusic.nowPlaying()
+                #endif
                 steadyReads = Self.sameMusic(fresh, lastRead) ? steadyReads + 1 : 0
                 lastRead = fresh
                 if tick == 0 || steadyReads >= 2 || Self.sameMusic(fresh, phoneNowPlaying) { phoneNowPlaying = fresh }
@@ -259,7 +263,9 @@ struct HomeView: View {
                             // The Mac's queue isn't what plays while the iPhone has its song.
                             showUpNext: nowPlayingMode == .onIPhone ? nil : { showsUpNext = true },
                             attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
-                            roomAbove: roomAbovePanel)
+                            roomAbove: roomAbovePanel,
+                            liveWording: MacSessionWording.assess(connection: connection, macReportsSong: model.macTrack != nil,
+                                                                  isPlaying: attributes?.isPlaying == true))
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { playerBlockHeight = $0 }
     }
