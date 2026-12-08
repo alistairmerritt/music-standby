@@ -12,6 +12,7 @@ import UIKit
 ///         com.alistairmerritt.MusicStandBy -- -screenshotDemo [-screenshotSong N] [-screenshotAt S] [-screenshotPaused] [-screenshotIntro]
 ///         [-screenshotLongNames] [-screenshotLibrary STATE] [-screenshotUpNext [-screenshotQueueLarge]]
 ///         [-screenshotMacName NAME] [-screenshotUpNextState STATE] [-screenshotConnectionCycle]
+///         [-screenshotPhone pausedOnMacSong|playsOther]
 ///
 /// `N` is 1 to 6, in `MockLibrary.standard`'s order. The song starts `S` seconds in (1:12 by default)
 /// and shows in Now Playing straight away. The interface stays portrait,
@@ -42,6 +43,23 @@ enum ScreenshotMode {
         let arguments = ProcessInfo.processInfo.arguments
         guard let at = arguments.firstIndex(of: "-screenshotScroll"), arguments.count > at + 1 else { return nil }
         return arguments[at + 1]
+    }
+
+    /// `-screenshotPhone pausedOnMacSong|playsOther`: Apple Music here as
+    /// Home reads it, since the simulator has none (8 December 2026): paused
+    /// on the Mac's song, as when both Continue buttons show; or playing
+    /// another song, "Morning Ferry". Home's own rules take it from there.
+    static func stagedPhone(macCatalogID: String?) -> PhoneNowPlaying? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: "-screenshotPhone"), arguments.count > at + 1 else { return nil }
+        switch arguments[at + 1] {
+        case "pausedOnMacSong":
+            return macCatalogID.map { PhoneNowPlaying(catalogID: $0, position: 72, isPlaying: false) }
+        case "playsOther":
+            return PhoneNowPlaying(catalogID: "1799999999", position: 40, isPlaying: true, title: "Morning Ferry")
+        default:
+            return nil
+        }
     }
 
     static let suite = "com.alistairmerritt.MusicStandBy.screenshots"
