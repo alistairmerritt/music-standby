@@ -16,12 +16,12 @@ import SwiftUI
 /// the song playing, a song tapped plays now, and Clear empties Up Next.
 /// Each shows done at once; the Mac's state then stands.
 ///
-/// 8 December 2026: sized and spaced as Apple Music's queue, measured from
-/// a screenshot of it on an iPhone 15 Pro: 32-point margins; the
-/// song playing at the top with a 72-point cover and no heading; Shuffle and
-/// Repeat 15 points under it; Up Next as a 17-point heading; rows of
-/// 48-point covers every 56 points, with no separators. Add to Library sits
-/// where Apple Music has its star. The heading stays Up Next, not Continue
+/// 8 December 2026: sized as Apple Music's queue, measured from a
+/// screenshot of it on an iPhone 15 Pro, with every gap a third wider than
+/// Apple's: 32-point margins; the song playing at the top with a 72-point
+/// cover and no heading; Shuffle and Repeat 20 points under it; Up Next as a
+/// 17-point heading; rows of 48-point covers every 58⅔ points, with no
+/// separators. Add to Library sits where Apple Music has its star. The heading stays Up Next, not Continue
 /// Playing, as asked; no reordering, favourites or fade.
 struct UpNextSheet: View {
     /// Home's, so the + here and on Home are one.
@@ -115,10 +115,10 @@ struct UpNextSheet: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, QueueMetrics.margin)
-                        .padding(.top, 12)
+                        .padding(.top, 12 * QueueMetrics.spread)
                 }
             }
-            .padding(.bottom, 24)
+            .padding(.bottom, 24 * QueueMetrics.spread)
             .animation(.smooth(duration: 0.35), value: upNext.rows.map(\.id))
         }
         .task(id: upNext.songs.compactMap(\.catalogID)) {
@@ -243,35 +243,44 @@ struct UpNextSheet: View {
 }
 
 /// Apple Music's queue, measured from a screenshot of it on an iPhone 15
-/// Pro (8 December 2026). Points; fonts are text styles, so they
-/// grow with the text size, and these stay.
+/// Pro (8 December 2026), then every gap a third wider, as Apple's felt
+/// tight (asked on 8 December 2026): the covers, the buttons and the text
+/// keep Apple's sizes. Points; fonts are text styles, so they grow with the
+/// text size, and these stay.
 private enum QueueMetrics {
+    /// Every gap, against Apple Music's.
+    static let spread: CGFloat = 4.0 / 3.0
     /// Each side, as Apple Music's player and queue have them.
     static let margin: CGFloat = 32
     /// Under the bar, before the song playing.
-    static let top: CGFloat = 8
+    static let top: CGFloat = 8 * spread
     static let currentCover: CGFloat = 72
     static let currentCorner: CGFloat = 10
     static let rowCover: CGFloat = 48
     static let rowCorner: CGFloat = 5
-    static let coverToText: CGFloat = 12
-    static let coverToModes: CGFloat = 15
-    /// Between the buttons and Up Next's heading: 21⅔ points to the top of
-    /// its capitals, less the room above them in the heading's line.
-    static let modesToHeading: CGFloat = 17
+    static let coverToText: CGFloat = 12 * spread
+    static let coverToModes: CGFloat = 15 * spread
+    /// Room above the heading's capitals in its line, and under the source
+    /// line's baseline in its: the gaps below are measured to the letters.
+    private static let aboveCapitals: CGFloat = 4.67
+    private static let belowBaseline: CGFloat = 3.67
+    /// From the buttons to the top of Up Next's capitals (Apple: 21⅔).
+    static let modesToHeading: CGFloat = 21.67 * spread - aboveCapitals
     /// The same, without the buttons (a Mac before 0.5.0).
-    static let coverToHeading: CGFloat = 20
-    /// 18⅔ points from the line under the heading to the first cover, less
-    /// the room under that line and a row's padding.
-    static let headingToRows: CGFloat = 11
-    /// Above and below each row: 48-point covers every 56 points.
-    static let rowPadding: CGFloat = 4
-    /// The capsules: four would fill the width, 13 apart, as Apple Music has
-    /// Shuffle, Repeat, Autoplay and AutoMix; there are two here.
+    static let coverToHeading: CGFloat = 24.67 * spread - aboveCapitals
+    /// Above and below each row (Apple: 48-point covers every 56 points).
+    static let rowPadding: CGFloat = 4 * spread
+    /// From the line under the heading to the first cover (Apple: 18⅔).
+    static let headingToRows: CGFloat = 18.67 * spread - belowBaseline - rowPadding
+    /// Between a row's title and artist.
+    static let rowLines: CGFloat = 2 * spread
+    /// The capsules: as wide as a quarter of the row with Apple's 13-point
+    /// gaps, as Apple Music has Shuffle, Repeat, Autoplay and AutoMix; there
+    /// are two here, the gap between them a third wider.
     static let modeHeight: CGFloat = 37
-    static let modeGap: CGFloat = 13
+    static let modeGap: CGFloat = 13 * spread
     static func modeWidth(in width: CGFloat) -> CGFloat {
-        max(56, (width - 2 * margin - 3 * modeGap) / 4)
+        max(56, (width - 2 * margin - 3 * 13) / 4)
     }
 }
 
@@ -414,7 +423,7 @@ private struct QueueRow: View {
                 .clipShape(.rect(cornerRadius: corner))
                 .overlay { RoundedRectangle(cornerRadius: corner).strokeBorder(.separator, lineWidth: 0.5) }
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: isCurrent ? 0 : 2) {
+            VStack(alignment: .leading, spacing: isCurrent ? 0 : QueueMetrics.rowLines) {
                 Text(title)
                     .font(isCurrent ? .body.weight(.semibold) : .body)
                     .lineLimit(lines)
