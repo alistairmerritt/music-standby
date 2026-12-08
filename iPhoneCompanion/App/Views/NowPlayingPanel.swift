@@ -272,14 +272,21 @@ struct NowPlayingPanel: View {
     private var label: StatusCapsule? {
         switch mode {
         case .live:
-            StatusCapsule(symbol: "laptopcomputer", text: liveWording.text, style: .plain,
-                          heightOf: MacSessionWording.allCases.map(\.text))
-        case .onIPhone: StatusCapsule(symbol: "iphone", text: "Playing on iPhone")
+            StatusCapsule(symbol: "laptopcomputer", text: liveWording.text, style: .plain, heightOf: Self.handOverWords)
+        case .onIPhone: StatusCapsule(symbol: "iphone", text: "Playing on iPhone", heightOf: Self.handOverWords)
         case .iPhonePlaysOther(let title):
             StatusCapsule(symbol: "iphone", text: title.map { "iPhone is playing “\($0)”" } ?? "iPhone is playing")
         case .lastKnown: StatusCapsule(symbol: "clock", text: "Last played on Mac")
         }
     }
+
+    /// What the label says as the Mac plays, pauses and hands over, each
+    /// as it shows. They share one height, so none of those moves the song:
+    /// at the larger accessibility sizes the capsule's "Playing on iPhone"
+    /// takes two lines where "Playing on Mac" takes one (9 December 2026).
+    private static let handOverWords: [StatusCapsule.Words] =
+        MacSessionWording.allCases.map { StatusCapsule.Words(symbol: "laptopcomputer", text: $0.text, style: .plain) }
+            + [StatusCapsule.Words(symbol: "iphone", text: "Playing on iPhone", style: .capsule)]
 
     private var emptyState: some View {
         HStack(alignment: .center, spacing: 16) {
@@ -309,14 +316,20 @@ struct NowPlayingPanel: View {
 struct StatusCapsule: View {
     enum Style { case capsule, plain }
 
+    /// Words the label may show, with their symbol and style.
+    struct Words: Hashable {
+        let symbol: String
+        let text: String
+        let style: Style
+    }
+
     let symbol: String
     let text: String
     var style: Style = .capsule
-    /// Other words this label changes to in place. It keeps the height of
-    /// the tallest, so a change of words never moves the song: at the
-    /// largest sizes "Playing on Mac" takes two lines where "On Mac" takes
-    /// one (9 December 2026).
-    var heightOf: [String] = []
+    /// Words this label changes to in place. It keeps the height of the
+    /// tallest, each laid out as it would show, so a change of words never
+    /// moves the song (9 December 2026).
+    var heightOf: [Words] = []
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorSchemeContrast) private var contrast
     /// A one-line capsule's half-height, or a little over: on one line the
@@ -325,7 +338,13 @@ struct StatusCapsule: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(heightOf, id: \.self) { Label($0, systemImage: symbol).hidden().accessibilityHidden(true) }
+            ForEach(heightOf, id: \.self) { words in
+                // At the width it would have: a capsule's is 16 points narrower.
+                Label(words.text, systemImage: words.symbol)
+                    .padding(.horizontal, Self.inset(words.style) - Self.inset(style))
+                    .hidden()
+                    .accessibilityHidden(true)
+            }
             Label(text, systemImage: symbol)
         }
         .font(.caption.weight(.semibold))
@@ -333,12 +352,14 @@ struct StatusCapsule: View {
         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, style == .capsule ? 8 : 0)
+        .padding(.horizontal, Self.inset(style))
         .padding(.vertical, 3)
         .background(.fill.tertiary.opacity(style == .capsule ? 1 : 0),
                     in: .rect(cornerRadius: cornerRadius, style: .circular))
         .padding(.bottom, 2)
     }
+
+    private static func inset(_ style: Style) -> CGFloat { style == .capsule ? 8 : 0 }
 
     /// The capsule's words are secondary, on its fill. Plain words have no
     /// fill behind them, so they're stronger: three-quarters of the primary
