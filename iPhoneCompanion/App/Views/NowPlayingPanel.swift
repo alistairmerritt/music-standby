@@ -318,6 +318,7 @@ struct StatusCapsule: View {
     /// one (9 December 2026).
     var heightOf: [String] = []
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorSchemeContrast) private var contrast
     /// A one-line capsule's half-height, or a little over: on one line the
     /// corners meet in a capsule, on more they stay a capsule's corners.
     @ScaledMetric(relativeTo: .caption) private var cornerRadius: CGFloat = 12
@@ -344,9 +345,11 @@ struct StatusCapsule: View {
     /// colour (white over the artwork). Measured from the pixels, 9 to 11 : 1
     /// on every demo cover and at every size, where secondary was about
     /// 6 : 1 and Apple's accessibility audit flagged it. Still small, and
-    /// quieter than the title (8 December 2026).
+    /// quieter than the title (8 December 2026). With Increase Contrast on,
+    /// the full primary colour, as secondary grows stronger then too.
     private var wordsStyle: AnyShapeStyle {
-        style == .plain ? AnyShapeStyle(.primary.opacity(0.75)) : AnyShapeStyle(.secondary)
+        guard style == .plain else { return AnyShapeStyle(.secondary) }
+        return AnyShapeStyle(.primary.opacity(contrast == .increased ? 1 : 0.75))
     }
 }
 
