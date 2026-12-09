@@ -117,7 +117,7 @@ struct NowPlayingPanel: View {
             // Where Apple Music has its own song action, the star. Not for
             // the last song of a Mac that can't be reached.
             if let songActions, mode != .lastKnown {
-                LibraryButton(state: libraryState(of: track, songActions)) { [trackID = track.id] in
+                LibraryButton(state: songActions.libraryControl(for: track.id)) { [trackID = track.id] in
                     Task { await songActions.addToLibrary(expecting: trackID) }
                 }
                 .transition(.opacity)
@@ -164,19 +164,6 @@ struct NowPlayingPanel: View {
                 UpNextLine(action: showUpNext)
                     .padding(.top, spacing.volumeToUpNext + (attributes.volume == nil ? spacing.extra * 0.15 : 0))
             }
-        }
-    }
-
-    /// What the + shows for this song: only what can be told for sure.
-    private func libraryState(of track: SessionTrack, _ actions: SongActions) -> LibraryControlState {
-        guard actions.isAbout(track.id) else { return .checking }
-        switch (actions.library, actions.adding) {
-        case (_, .adding): return .adding
-        case (.inLibrary, _): return actions.adding == .added ? .added : .inLibrary
-        case (.notInLibrary, _): return actions.canAddToLibrary ? .available : .unavailable
-        // Unknown: not looked up yet, or it can't be told (no Apple Music
-        // access, a song Apple Music doesn't have, or the Mac's own file).
-        case (.unknown, _): return actions.checked ? .unavailable : .checking
         }
     }
 
