@@ -18,7 +18,8 @@ import SwiftUI
 ///
 /// 8 December 2026: sized as Apple Music's queue, measured from a
 /// screenshot of it on an iPhone 15 Pro, with every gap a third wider than
-/// Apple's: 32-point margins; the song playing at the top with a 72-point
+/// Apple's; 9 December 2026, the margins a third narrower than Apple's
+/// 32 points, at 21⅓. The song playing at the top with a 72-point
 /// cover and no heading; Shuffle and Repeat 20 points under it; Up Next as a
 /// 17-point heading; rows of 48-point covers every 58⅔ points, with no
 /// separators. Add to Library sits where Apple Music has its star. The heading stays Up Next, not Continue
@@ -250,8 +251,11 @@ struct UpNextSheet: View {
 private enum QueueMetrics {
     /// Every gap, against Apple Music's.
     static let spread: CGFloat = 4.0 / 3.0
-    /// Each side, as Apple Music's player and queue have them.
-    static let margin: CGFloat = 32
+    /// Each side: Apple Music's 32 points, less a third (asked on 9
+    /// December 2026, from the iPhone: the list felt too inset).
+    static let margin: CGFloat = appleMargin * 2 / 3
+    /// Apple Music's queue's own margins, which the capsules' width follows.
+    private static let appleMargin: CGFloat = 32
     /// Under the bar, before the song playing.
     static let top: CGFloat = 8 * spread
     static let currentCover: CGFloat = 72
@@ -279,8 +283,9 @@ private enum QueueMetrics {
     /// are two here, the gap between them a third wider.
     static let modeHeight: CGFloat = 37
     static let modeGap: CGFloat = 13 * spread
+    /// Measured from Apple's row, so the narrower margins don't widen them.
     static func modeWidth(in width: CGFloat) -> CGFloat {
-        max(56, (width - 2 * margin - 3 * 13) / 4)
+        max(56, (width - 2 * appleMargin - 3 * 13) / 4)
     }
 }
 

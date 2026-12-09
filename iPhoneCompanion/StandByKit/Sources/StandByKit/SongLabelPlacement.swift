@@ -1,32 +1,28 @@
 import CoreGraphics
 
-/// Where Home's capsule above the song ("Last played on Mac", "Playing on
-/// iPhone") goes (8 December 2026).
+/// Where Home's label above the song ("Playing on Mac", "Last played on
+/// Mac", "Playing on iPhone") goes.
 ///
-/// The song's title, artist and album keep their middle on the artwork's
-/// in every state, so the title doesn't move when the capsule comes. The
-/// capsule goes above the title. When the text is nearly as tall as the
-/// artwork (two lines of title, the artist, two lines of album), there's no
-/// room for it inside the artwork's height, and it rises past the artwork's
-/// top into the gap above the song, as far as that gap allows less a margin.
-/// Only past that does the text go down, as little as it can (on an iPhone 15
-/// Pro it went down 21 points before).
+/// The song's title, artist and album keep their middle on the artwork's,
+/// and the label goes above the title. The label never starts above the
+/// artwork's top (9 December 2026, from the iPhone: rising past it looked
+/// wrong). When the label and the text don't both fit inside the artwork's
+/// height that way, the text goes down, as little as it can, so the label's
+/// top meets the artwork's.
 public enum SongLabelPlacement {
-    /// The space kept between the capsule and whatever is above the song.
-    public static let margin: CGFloat = 8
-    /// Between the capsule and the title.
+    /// Between the label and the title.
     public static let gap: CGFloat = 4
 
-    /// How far the capsule rises past the artwork's top: 0 when it fits
-    /// inside the artwork's height.
+    /// Where the text's middle goes, measured from the text's top: the
+    /// point lined up with the artwork's middle. Half the text's height when
+    /// the label fits above it inside the artwork's height; less when it
+    /// doesn't, which moves the text down.
     ///
     /// - Parameters:
-    ///   - labelHeight: the capsule's height.
     ///   - textHeight: the title, artist and album together.
+    ///   - labelHeight: the label's height.
     ///   - artwork: the artwork's height.
-    ///   - roomAbove: the gap between the song and what's above it.
-    public static func rise(labelHeight: CGFloat, textHeight: CGFloat, artwork: CGFloat, roomAbove: CGFloat) -> CGFloat {
-        let needed = labelHeight + gap + textHeight / 2 - artwork / 2
-        return min(max(0, needed), max(0, roomAbove - margin))
+    public static func textMiddle(textHeight: CGFloat, labelHeight: CGFloat, artwork: CGFloat) -> CGFloat {
+        min(textHeight / 2, artwork / 2 - (labelHeight + gap))
     }
 }
