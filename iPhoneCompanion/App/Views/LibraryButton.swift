@@ -84,8 +84,10 @@ struct LibraryButton: View {
 /// What Add to Library says when it finishes: a capsule, a tap felt and
 /// spoken; or an alert when it failed. Home and the Queue both have the +,
 /// and only the one in front says it, so nothing comes twice and nothing
-/// hides under the Queue (8 December 2026). An alert left when the Queue
-/// closes shows on Home, so a failure is never silent.
+/// hides under the Queue (8 December 2026). A failure that lands while the
+/// Queue is opening can go unsaid, and the + then stays a +: seen only with
+/// a debug hook that fails an add at that moment (9 December 2026). A
+/// failure with the Queue open shows there, and not again on Home.
 struct LibraryFeedback: ViewModifier {
     let songActions: SongActions
     let isInFront: Bool
