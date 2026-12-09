@@ -36,10 +36,6 @@ struct NowPlayingPanel: View {
     /// The Mac's card, while the Mac can't be reached: below the last song,
     /// where the controls were, so the song doesn't move (8 December 2026).
     var attentionCard: AnyView? = nil
-    /// The gap above the panel (under the title row, or a banner, or the
-    /// Mac's card): the capsule above the title may rise into it, to 8
-    /// points short of what's above.
-    var roomAbove: CGFloat = 0
     /// What the label above the title says while the Mac's session is live:
     /// "Playing on Mac" or "Paused on Mac" only from a current state.
     var liveWording: MacSessionWording = .unconfirmed
@@ -48,8 +44,6 @@ struct NowPlayingPanel: View {
     @State private var seekBarHeight: CGFloat = 40
     /// The label above the title ("Playing on Mac"), as laid out.
     @State private var labelHeight: CGFloat = 24
-    /// The title, artist and album, as laid out.
-    @State private var textHeight: CGFloat = 0
 
     var body: some View {
         if let attributes, let track = attributes.track {
@@ -171,12 +165,6 @@ struct NowPlayingPanel: View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
                              : AnyLayout(HStackLayout(alignment: .songMiddle, spacing: 16))
         let artworkSize = stacked ? 180 : spacing.artwork
-        // How far the capsule rises past the artwork's top, so a song whose
-        // text is as tall as the artwork keeps its place too (8 December
-        // 2026, seen on an iPhone 15 Pro: the title dropped 21 points).
-        let rise = stacked || label == nil ? 0
-            : SongLabelPlacement.rise(labelHeight: labelHeight, textHeight: textHeight,
-                                      artwork: artworkSize, roomAbove: roomAbove)
         layout {
             HandoffArtwork {
                 Artwork(image: model.artwork, size: artworkSize)
@@ -215,20 +203,15 @@ struct NowPlayingPanel: View {
                         .padding(.top, 3)
                 }
                 .opacity(dimsMacSong ? 0.45 : 1)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
-                // The song stays where it was when the capsule comes above it
-                // (8 December 2026): the title, artist and album keep their
-                // middle on the artwork's, and the capsule takes room above
-                // them, rising past the artwork's top as far as `roomAbove`
-                // allows. Only past that does the text go down.
+                // The title, artist and album keep their middle on the
+                // artwork's, with the label above them. The label never
+                // starts above the artwork's top (9 December 2026): when
+                // there isn't room, the text goes down instead.
                 .alignmentGuide(.songMiddle) { block in
                     guard label != nil else { return block.height / 2 }
-                    return min(block.height / 2, artworkSize / 2 - (labelHeight + SongLabelPlacement.gap) + rise)
+                    return SongLabelPlacement.textMiddle(textHeight: block.height, labelHeight: labelHeight, artwork: artworkSize)
                 }
             }
-            // The rise takes no room: the artwork stays level with the
-            // panel's top, and the capsule draws above it.
-            .padding(.top, -rise)
             .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
