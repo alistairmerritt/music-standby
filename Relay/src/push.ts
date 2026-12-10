@@ -30,10 +30,10 @@ export interface PushSender {
   sendBackground(push: BackgroundPush): Promise<PushResult>;
   /** With `environment`, sent there only, with no retry in the other (a start naming a channel of that environment). */
   sendActivity(push: ActivityPush, environment?: APNsEnvironment): Promise<PushResult>;
-  /** Where pushes go first: the environment learned for the pairing, else the configured one. */
-  environment(): Promise<APNsEnvironment>;
-  /** Keeps `environment` for the pairing, as a push delivered there would. */
-  learnEnvironment(environment: APNsEnvironment): Promise<void>;
+  /** Where card pushes and channels go first: the environment learned for the pairing's cards, else the configured one. See ActivityChannel. */
+  activityEnvironment(): Promise<APNsEnvironment>;
+  /** Keeps `environment` for the pairing's cards, as a card push delivered there would. */
+  learnActivityEnvironment(environment: APNsEnvironment): Promise<void>;
   /** A new channel for one card; see ActivityChannel. */
   createChannel(environment: APNsEnvironment): Promise<ChannelResult>;
   deleteChannel(channel: ActivityChannel): Promise<PushResult>;
@@ -49,6 +49,12 @@ export interface PushSender {
  * December 2026 it didn't, twice, with the app suspended in memory: those
  * cards never changed again. A channel belongs to the APNs environment it was
  * made in.
+ *
+ * Cards have an environment of their own. On a TestFlight build that day, the
+ * phone's Live Activity tokens worked only in the sandbox while its Now
+ * Playing tokens worked only in production, so with one environment per
+ * pairing each kind of push switched it back for the other, and every card
+ * start first went to the wrong one (3.7 s at 16:27).
  */
 export interface ActivityChannel {
   id: string;
@@ -307,7 +313,10 @@ export type MockRecord = Push | AlertPush | BackgroundPush | (ActivityPush & { c
 
 /** Records pushes instead of sending them. `record` may answer for APNs, as tests do for a dead token; otherwise success. */
 export class MockPushSender implements PushSender {
-  constructor(private readonly record: (push: MockRecord) => Promise<PushResult | void>) {}
+  constructor(
+    private readonly record: (push: MockRecord) => Promise<PushResult | void>,
+    private readonly activityEnvironments?: EnvironmentStore,
+  ) {}
   async send(push: Push): Promise<PushResult> {
     return (await this.record(push)) ?? { status: 200 };
   }
@@ -320,10 +329,12 @@ export class MockPushSender implements PushSender {
   async sendActivity(push: ActivityPush, environment?: APNsEnvironment): Promise<PushResult> {
     return (await this.record(environment ? { ...push, environment } : push)) ?? { status: 200 };
   }
-  async environment(): Promise<APNsEnvironment> {
-    return "development";
+  async activityEnvironment(): Promise<APNsEnvironment> {
+    return (await this.activityEnvironments?.get()) ?? "development";
   }
-  async learnEnvironment(): Promise<void> {}
+  async learnActivityEnvironment(environment: APNsEnvironment): Promise<void> {
+    await this.activityEnvironments?.put(environment);
+  }
   async createChannel(environment: APNsEnvironment): Promise<ChannelResult> {
     const channel = { id: btoa(`mock-${crypto.randomUUID()}`), environment };
     const refused = await this.record({ operation: "create", channel });
@@ -385,6 +396,7 @@ const PROVIDER_TOKEN_REUSE_MS = 30 * 60 * 1000;
 export class APNsPushSender implements PushSender {
   private jwt?: ProviderToken;
   private learned?: APNsEnvironment;
+  private learnedForCards?: APNsEnvironment;
 
   constructor(
     private readonly config: APNsConfig,
@@ -393,6 +405,8 @@ export class APNsPushSender implements PushSender {
     private readonly fetcher: typeof fetch = (input, init) => fetch(input, init),
     private readonly store?: ProviderTokenStore,
     private readonly environments?: EnvironmentStore,
+    /** The pairing's cards' own; see ActivityChannel. */
+    private readonly activityEnvironments?: EnvironmentStore,
   ) {}
 
   /** The host pushes go to first: the environment learned, else the configured one. */
@@ -404,6 +418,11 @@ export class APNsPushSender implements PushSender {
   async environment(): Promise<APNsEnvironment> {
     this.learned ??= await this.environments?.get();
     return this.learned ?? this.config.environment;
+  }
+
+  async activityEnvironment(): Promise<APNsEnvironment> {
+    this.learnedForCards ??= await this.activityEnvironments?.get();
+    return this.learnedForCards ?? this.config.environment;
   }
 
   async send(push: Push): Promise<PushResult> {
@@ -421,12 +440,13 @@ export class APNsPushSender implements PushSender {
   async sendActivity(push: ActivityPush, environment?: APNsEnvironment): Promise<PushResult> {
     const headers = this.activityHeaders(push, await this.providerToken());
     if (environment) return this.attempt(environment, push.token, headers, push.payload);
-    return this.post(push.token, headers, push.payload);
+    return this.post(push.token, headers, push.payload, "cards");
   }
 
-  async learnEnvironment(environment: APNsEnvironment): Promise<void> {
-    this.learned = environment;
-    await this.environments?.put(environment);
+  async learnActivityEnvironment(environment: APNsEnvironment): Promise<void> {
+    if (this.learnedForCards !== environment) console.log(`push: cards' tokens are for APNs ${environment}; using it for cards from now on`);
+    this.learnedForCards = environment;
+    await this.activityEnvironments?.put(environment);
   }
 
   /**
@@ -525,18 +545,23 @@ export class APNsPushSender implements PushSender {
    * APNs answers BadDeviceToken to a token sent to the wrong environment
    * (Apple: "…and that the token matches the environment"), so that answer is
    * tried once against the other one. Delivered there, that environment is
-   * kept for the pairing. Refused by both, the token is dead as before.
+   * kept for the pairing, or for its cards (see ActivityChannel). Refused by
+   * both, the token is dead as before.
    */
-  private async post(token: string, headers: Record<string, string>, payload: unknown): Promise<PushResult> {
-    const first = await this.environment();
+  private async post(token: string, headers: Record<string, string>, payload: unknown, kind: "pushes" | "cards" = "pushes"): Promise<PushResult> {
+    const first = kind === "cards" ? await this.activityEnvironment() : await this.environment();
     const result = await this.attempt(first, token, headers, payload);
     if (result.status !== 400 || result.reason !== "BadDeviceToken") return result;
     const other: APNsEnvironment = first === "production" ? "development" : "production";
     const retry = await this.attempt(other, token, headers, payload);
     if (retry.status >= 200 && retry.status < 300) {
-      console.log(`push: token is for APNs ${other}, not ${first}; using ${other} from now on`);
-      this.learned = other;
-      await this.environments?.put(other);
+      if (kind === "cards") {
+        await this.learnActivityEnvironment(other);
+      } else {
+        console.log(`push: token is for APNs ${other}, not ${first}; using ${other} from now on`);
+        this.learned = other;
+        await this.environments?.put(other);
+      }
     }
     return retry;
   }

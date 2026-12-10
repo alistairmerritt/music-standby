@@ -222,6 +222,21 @@ const ARTWORK_DOWNLOAD_FOLLOW_UP_MS = 1000;
  * the download comes within a few hundred ms of the update.
  */
 const ARTWORK_REPEAT_MS = 1500;
+/**
+ * The Mac can say it's playing a moment before it says what: at 16:27 on 10
+ * December 2026 its first state had no song, a new Now Playing session had
+ * none to fall back on, and the card started on it said "Nothing playing"
+ * for about 20 s. So a card waits for a state with the song, or this long.
+ */
+const ACTIVITY_SONG_WAIT_MS = 5_000;
+/**
+ * A card started on its channel listens there only once iOS has started it,
+ * so an update in the first moments can miss it: that day the catch-up sent
+ * 0.9 s after the start never showed, and the song came only with the next
+ * update, 11 s later. Whatever the card was sent in this long after its start
+ * goes again at the end of it.
+ */
+const ACTIVITY_SETTLE_MS = 2_500;
 /** A card the relay started less than this long ago isn't replaced when music starts again; see `musicStarted`. */
 const ACTIVITY_START_GAP_MS = 30_000;
 const ACKS_KEEP = 50;
@@ -239,6 +254,9 @@ export class Pairing extends DurableObject<Env> {
   /** The artwork a download follow-up is waiting or was sent for, and when it started; see ARTWORK_DOWNLOAD_FOLLOW_UP_MS. */
   private downloadFollowUp?: { artworkID: string; startedAt: number };
 
+  private get songWait(): number {
+    return Number(this.env.ACTIVITY_SONG_WAIT_MS ?? ACTIVITY_SONG_WAIT_MS);
+  }
   private get ackTimeout(): number {
     return Number(this.env.ACK_TIMEOUT_MS ?? 1200);
   }
@@ -600,8 +618,13 @@ export class Pairing extends DurableObject<Env> {
       if (!current) await this.startSessionIfPlaying(message);
       return;
     }
+    const waitingSince = await this.ctx.storage.get<number>("cardWaitsForSong");
     if (restarted) await this.musicStarted(session, message);
-    else await this.updateActivity(session, message);
+    else if (waitingSince !== undefined) {
+      // The card waits for the song (see ACTIVITY_SONG_WAIT_MS). It starts once the song is
+      // known, or with this state once the wait is over: its timer is lost if the relay restarts.
+      if (this.activityContent(session, message).title || Date.now() - waitingSince >= this.songWait) await this.musicStarted(session, message, false);
+    } else await this.updateActivity(session, message);
     await this.scheduleAlarm();
   }
 
@@ -910,7 +933,7 @@ export class Pairing extends DurableObject<Env> {
    * iOS shows without the app; otherwise (or if the start is refused) the
    * reminder, as before.
    */
-  private async musicStarted(session: Session, message: PlaybackMessage): Promise<void> {
+  private async musicStarted(session: Session, message: PlaybackMessage, waitForSong = true): Promise<void> {
     // One card for one start: a card started this recently is kept, and told
     // about the change, rather than replaced. Its token may not be here yet,
     // so it couldn't be ended, and two stayed up for one song (26 November
@@ -921,8 +944,30 @@ export class Pairing extends DurableObject<Env> {
       await this.updateActivity(session, message);
       return;
     }
+    if (waitForSong && !this.activityContent(session, message).title && (await this.tokens()).activityStart) {
+      if (!(await this.ctx.storage.get<number>("cardWaitsForSong"))) {
+        await this.ctx.storage.put("cardWaitsForSong", Date.now());
+        console.log(`session ${short(session.sessionID)}: playing before the Mac said which song, so the card waits for it`);
+        void this.startCardAfterWait();
+      }
+      return;
+    }
+    await this.ctx.storage.delete("cardWaitsForSong");
     if (await this.startActivity(session, message)) return;
     await this.remind();
+  }
+
+  /** A card still waiting for the song when the wait is over starts with what there is; see ACTIVITY_SONG_WAIT_MS. */
+  private async startCardAfterWait(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, this.songWait));
+    if (!(await this.ctx.storage.get<number>("cardWaitsForSong"))) return;
+    const session = await this.ctx.storage.get<Session>("session");
+    const playback = await this.ctx.storage.get<PlaybackMessage>("playback");
+    if (!session || !playback) {
+      await this.ctx.storage.delete("cardWaitsForSong");
+      return;
+    }
+    await this.musicStarted(session, playback, false);
   }
 
   /** A fresh card each time, even if one is still up: a card swiped away can't be told from one showing. */
@@ -937,7 +982,7 @@ export class Pairing extends DurableObject<Env> {
     // A channel of its own, so no token is needed (see ActivityChannel).
     // Refused, as without the broadcast capability, the card waits for the
     // phone's token as before.
-    let channel = await this.makeChannel(sender, await sender.environment(), activityID);
+    let channel = await this.makeChannel(sender, await sender.activityEnvironment(), activityID);
     // Recorded before the push: iOS can start the card, and the phone send
     // its token, before APNs answers, and a token for a card the relay
     // doesn't know is refused (409 activity_mismatch), which the phone takes
@@ -955,7 +1000,7 @@ export class Pairing extends DurableObject<Env> {
       const current = await this.ctx.storage.get<ActivityRecord>("activity");
       if (current?.activityID === activityID) await this.ctx.storage.put("activity", { ...current, channel });
       result = await sender.sendActivity(makeActivityStart(tokens.activityStart, attributes, content, channel?.id), channel?.environment);
-      if (channel && result.status >= 200 && result.status < 300) await sender.learnEnvironment(other);
+      if (channel && result.status >= 200 && result.status < 300) await sender.learnActivityEnvironment(other);
     }
     console.log(`activity ${short(activityID)}: start push${channel ? " on a channel" : ""} → ${result.status}${result.reason ? ` ${result.reason}` : ""}`);
     if (tokenIsDead(result)) {
@@ -981,7 +1026,17 @@ export class Pairing extends DurableObject<Env> {
         await this.sendActivityUpdate({ ...current, content: now, shown: this.shownOf(now) }, 10, "catch-up");
       }
     }
+    if (channel) void this.repeatAfterStart(activityID, content);
     return true;
+  }
+
+  /** What the card was sent since its start, again, once it surely listens on its channel; see ACTIVITY_SETTLE_MS. */
+  private async repeatAfterStart(activityID: string, started: ActivityContent): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, Number(this.env.ACTIVITY_SETTLE_MS ?? ACTIVITY_SETTLE_MS)));
+    const current = await this.ctx.storage.get<ActivityRecord>("activity");
+    if (current?.activityID !== activityID || !current.channel) return;
+    if (JSON.stringify(current.content) === JSON.stringify(started)) return;
+    await this.sendActivityUpdate(current, 10, "again, after the start");
   }
 
   /** A channel for one card, or undefined when APNs refuses or can't be reached; see ActivityChannel. */
@@ -1259,6 +1314,7 @@ export class Pairing extends DurableObject<Env> {
           get: () => this.ctx.storage.get<APNsEnvironment>("apnsEnvironment"),
           put: (environment) => this.ctx.storage.put("apnsEnvironment", environment),
         },
+        this.activityEnvironments(),
       );
       return this.apns;
     }
@@ -1298,7 +1354,15 @@ export class Pairing extends DurableObject<Env> {
       );
       await this.ctx.storage.put("pushes", pushes.slice(-PUSHES_KEEP));
       return dead ? { status: 410, reason: "Unregistered" } : wrongEnvironment ? { status: 400, reason: "BadDeviceToken" } : undefined;
-    });
+    }, this.activityEnvironments());
+  }
+
+  /** The environment the pairing's cards turned out to use; see ActivityChannel. */
+  private activityEnvironments() {
+    return {
+      get: () => this.ctx.storage.get<APNsEnvironment>("apnsActivityEnvironment"),
+      put: (environment: APNsEnvironment) => this.ctx.storage.put("apnsActivityEnvironment", environment),
+    };
   }
 
   // MARK: Artwork

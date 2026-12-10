@@ -35,6 +35,10 @@ export interface Env {
   ARTWORK_DOWNLOAD_FOLLOW_UP_MS?: string;
   /** Delay before an update to the card that brings only the cover goes again, unless the phone downloaded the cover meanwhile. Default 1500. */
   ARTWORK_REPEAT_MS?: string;
+  /** How long a card waits for the Mac to say which song is playing. Default 5000. */
+  ACTIVITY_SONG_WAIT_MS?: string;
+  /** When a card's first updates on its channel go again. Default 2500. */
+  ACTIVITY_SETTLE_MS?: string;
   /** Topic for reminder alerts; defaults to APNS_TOPIC without ".push-type.nowplaying". */
   APNS_APP_TOPIC?: string;
   /** Continue from iPhone: how long the background push gets before the notification. Default 5000. */
