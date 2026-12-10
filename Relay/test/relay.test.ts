@@ -1356,10 +1356,11 @@ describe("live activity (experiment)", () => {
     });
   }
 
-  /** Playing Low Sun, paused for 9 minutes, then playing again: the card starts. */
-  async function cardStarted() {
+  /** Playing Low Sun, paused for 9 minutes, then playing again: the card starts, on a channel unless `channels` is false (APNs refusing them). */
+  async function cardStarted({ channels = true } = {}) {
     const setup = await playingSetup();
     const { mac, pairingID, phoneToken } = setup;
+    if (!channels) await editStorage(pairingID, async (storage) => storage.put("mockChannelsRefused", true));
     await call("PUT", "/v1/tokens/alert", { token: phoneToken, body: { token: alertToken } });
     await call("PUT", "/v1/tokens/activity-start", { token: phoneToken, body: { token: startToken } });
     const paused = playback({ state: "paused", isPlaying: false, track: lowSun });
@@ -1390,7 +1391,8 @@ describe("live activity (experiment)", () => {
     expect(aps.attributes).toEqual({ activityID: start.sessionID, macName: "Studio Mac" });
     expect(aps.alert).toEqual({ title: "Music playing on Studio Mac", body: "Play, pause and skip from your Lock Screen." });
     expect(aps.sound).toBeUndefined();
-    expect(aps["input-push-token"]).toBe(1);
+    expect(typeof aps["input-push-channel"]).toBe("string");   // see "on a channel of its own"
+    expect(aps["input-push-token"]).toBeUndefined();
     expect(aps["stale-date"]).toBe(aps.timestamp + 30 * 60);
     expect(aps["content-state"]).toMatchObject({
       title: "Low Sun", artist: "Drift Hotel", album: "Breakwater", artworkID: "c".repeat(64),
@@ -1414,8 +1416,8 @@ describe("live activity (experiment)", () => {
     expect((await pushes(phoneToken)).filter((p) => p.event === "reminder")).toHaveLength(1);
   });
 
-  it("updates the card for what it shows, once the phone sends its token", async () => {
-    const { mac, phoneToken, activityID } = await cardStarted();
+  it("without a channel, updates the card for what it shows once the phone sends its token", async () => {
+    const { mac, phoneToken, activityID } = await cardStarted({ channels: false });
     expect((await call("PUT", "/v1/tokens/activity", { token: phoneToken, body: { activityID: "other", token: activityToken } })).status).toBe(409);
     expect((await call("PUT", "/v1/tokens/activity", { token: phoneToken, body: { activityID, token: activityToken } })).status).toBe(204);
     const before = (await activityPushes(phoneToken)).length;
@@ -1434,6 +1436,7 @@ describe("live activity (experiment)", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0].event).toBe("activity-update");
     expect(sent[0].priority).toBe(10);
+    expect(sent[0].channel).toBeUndefined();
     expect(sent[0].payload.aps["content-state"]).toMatchObject({ title: "Small Hours", artist: "Fen Lights", artworkID: "", isPlaying: true });
 
     // Pause: shown as paused.
@@ -1445,8 +1448,8 @@ describe("live activity (experiment)", () => {
     expect(last.payload.aps["content-state"].isPlaying).toBe(false);
   });
 
-  it("catches the card up when its token arrives after a change", async () => {
-    const { mac, phoneToken, activityID } = await cardStarted();
+  it("without a channel, catches the card up when its token arrives after a change", async () => {
+    const { mac, phoneToken, activityID } = await cardStarted({ channels: false });
     const next = playback({ track: smallHours });
     mac.send({ type: "state", message: next });
     await waitForRevision(phoneToken, next.revision);
@@ -1455,6 +1458,141 @@ describe("live activity (experiment)", () => {
     const sent = (await activityPushes(phoneToken)).slice(before);
     expect(sent).toHaveLength(1);
     expect(sent[0].payload.aps["content-state"].title).toBe("Small Hours");
+  });
+
+  // 10 December 2026: twice iOS didn't wake the app to hand over a pushed
+  // card's token, and those cards never changed again. A card on a channel of
+  // its own needs no token.
+  describe("on a channel of its own", () => {
+    const channelWork = async (phoneToken: string) => (await pushes(phoneToken)).filter((p) => String(p.event).startsWith("channel-"));
+
+    it("makes the channel, then starts the card listening on it", async () => {
+      const { phoneToken, start } = await cardStarted();
+      const made = await channelWork(phoneToken);
+      expect(made.map((p) => p.event)).toEqual(["channel-create"]);
+      expect(made[0].environment).toBe("development");
+      expect(start.channel).toBeUndefined();   // the start goes to the push-to-start token, naming the channel
+      expect(start.environment).toBe("development");   // and only to the channel's environment
+      expect(start.payload.aps["input-push-channel"]).toBe(made[0].channel);
+    });
+
+    it("updates the card on its channel without the phone's token", async () => {
+      const { mac, phoneToken, start } = await cardStarted();
+      const channel = start.payload.aps["input-push-channel"];
+      const before = (await activityPushes(phoneToken)).length;
+      // No PUT /v1/tokens/activity: the app was never woken.
+      const next = playback({ track: smallHours });
+      mac.send({ type: "state", message: next });
+      await waitForRevision(phoneToken, next.revision);
+      const paused = playback({ state: "paused", isPlaying: false, track: smallHours });
+      mac.send({ type: "state", message: paused });
+      await waitForRevision(phoneToken, paused.revision);
+      const sent = (await activityPushes(phoneToken)).slice(before);
+      expect(sent.map((p) => [p.event, p.priority, p.channel])).toEqual([
+        ["activity-update", 10, channel],
+        ["activity-update", 10, channel],
+      ]);
+      expect(sent[0].payload.aps["content-state"]).toMatchObject({ title: "Small Hours", isPlaying: true });
+      expect(sent[1].payload.aps["content-state"]).toMatchObject({ title: "Small Hours", isPlaying: false });
+      expect(sent[1].payload.aps["stale-date"]).toBe(sent[1].payload.aps.timestamp + 30 * 60);
+    });
+
+    it("ends the card on its channel and deletes the channel when the next break replaces it", async () => {
+      const { mac, pairingID, phoneToken, start } = await cardStarted();
+      const first = start.payload.aps["input-push-channel"];
+      const paused = playback({ state: "paused", isPlaying: false, track: lowSun });
+      mac.send({ type: "state", message: paused });
+      await waitForRevision(phoneToken, paused.revision);
+      await pauseFor(pairingID, 20);
+      await ageCard(pairingID, 21);
+      const before = (await pushes(phoneToken)).length;
+      const again = playback({ track: lowSun });
+      mac.send({ type: "state", message: again });
+      await waitForRevision(phoneToken, again.revision);
+      const sent = (await pushes(phoneToken)).slice(before).filter((p) => String(p.event).match(/^(activity|channel)-/));
+      expect(sent.map((p) => p.event)).toEqual(["activity-end", "channel-delete", "channel-create", "activity-start"]);
+      expect(sent[0].channel).toBe(first);
+      expect(sent[0].payload.aps["dismissal-date"]).toBe(sent[0].payload.aps.timestamp);
+      expect(sent[1].channel).toBe(first);
+      expect(sent[2].channel).not.toBe(first);
+      expect(sent[3].payload.aps["input-push-channel"]).toBe(sent[2].channel);
+    });
+
+    it("deletes the channel when the phone ends the card, and sends it nothing more", async () => {
+      const { mac, phoneToken, activityID, start } = await cardStarted();
+      expect((await call("DELETE", `/v1/tokens/activity/${activityID}`, { token: phoneToken })).status).toBe(204);
+      const deleted = (await channelWork(phoneToken)).filter((p) => p.event === "channel-delete");
+      expect(deleted.map((p) => p.channel)).toEqual([start.payload.aps["input-push-channel"]]);
+      const before = (await activityPushes(phoneToken)).length;
+      const next = playback({ track: smallHours });
+      mac.send({ type: "state", message: next });
+      await waitForRevision(phoneToken, next.revision);
+      expect(await activityPushes(phoneToken)).toHaveLength(before);
+    });
+
+    it("without a channel from APNs, starts the card as before, waiting for the phone's token", async () => {
+      const { mac, phoneToken, activityID, start } = await cardStarted({ channels: false });
+      expect((await channelWork(phoneToken)).map((p) => [p.event, p.status])).toEqual([["channel-create", 403]]);
+      expect(start.payload.aps["input-push-token"]).toBe(1);
+      expect(start.payload.aps["input-push-channel"]).toBeUndefined();
+      expect(start.environment).toBeUndefined();   // tried in both environments, as before
+      const next = playback({ track: smallHours });
+      mac.send({ type: "state", message: next });
+      await waitForRevision(phoneToken, next.revision);
+      const before = (await activityPushes(phoneToken)).length;   // nothing sent yet
+      await call("PUT", "/v1/tokens/activity", { token: phoneToken, body: { activityID, token: activityToken } });
+      const sent = (await activityPushes(phoneToken)).slice(before);
+      expect(sent.map((p) => [p.event, p.channel])).toEqual([["activity-update", undefined]]);
+    });
+
+    it("sends the card a song that changed while its channel was being made", async () => {
+      const { mac, pairingID, phoneToken } = await playingSetup();
+      await call("PUT", "/v1/tokens/activity-start", { token: phoneToken, body: { token: startToken } });
+      await editStorage(pairingID, async (storage) => storage.put("mockChannelDelayMs", 400));
+      const paused = playback({ state: "paused", isPlaying: false, track: lowSun });
+      mac.send({ type: "state", message: paused });
+      await waitForRevision(phoneToken, paused.revision);
+      await pauseFor(pairingID, 9);
+      const resumed = playback({ track: lowSun });
+      mac.send({ type: "state", message: resumed });
+      await waitForRevision(phoneToken, resumed.revision);
+      // A skip while APNs is still making the card's channel.
+      const skipped = playback({ track: smallHours });
+      mac.send({ type: "state", message: skipped });
+      await waitForRevision(phoneToken, skipped.revision);
+      await new Promise((r) => setTimeout(r, 700));
+      const sent = await activityPushes(phoneToken);
+      expect(sent.map((p) => [p.event, p.priority])).toEqual([["activity-start", 10], ["activity-update", 10]]);
+      expect(sent[0].payload.aps["content-state"].title).toBe("Low Sun");
+      expect(sent[1].payload.aps["content-state"].title).toBe("Small Hours");
+      expect(sent[1].channel).toBe(sent[0].payload.aps["input-push-channel"]);
+    });
+
+    it("makes the channel again in the other environment when the phone's build uses that one", async () => {
+      const setup = await playingSetup();
+      const { mac, pairingID, phoneToken } = setup;
+      await call("PUT", "/v1/tokens/activity-start", { token: phoneToken, body: { token: startToken } });
+      // A TestFlight build: its tokens are production ones, and the relay hasn't learned that yet.
+      await editStorage(pairingID, async (storage) => storage.put("mockPhoneEnvironment", "production"));
+      const paused = playback({ state: "paused", isPlaying: false, track: lowSun });
+      mac.send({ type: "state", message: paused });
+      await waitForRevision(phoneToken, paused.revision);
+      await pauseFor(pairingID, 9);
+      const before = (await pushes(phoneToken)).length;
+      const resumed = playback({ track: lowSun });
+      mac.send({ type: "state", message: resumed });
+      await waitForRevision(phoneToken, resumed.revision);
+      const sent = (await pushes(phoneToken)).slice(before).filter((p) => String(p.event).match(/^(activity|channel)-/));
+      expect(sent.map((p) => [p.event, p.status, p.environment])).toEqual([
+        ["channel-create", 201, "development"],
+        ["activity-start", 400, "development"],
+        ["channel-delete", 204, "development"],
+        ["channel-create", 201, "production"],
+        ["activity-start", 200, "production"],
+      ]);
+      expect(sent[4].payload.aps["input-push-channel"]).toBe(sent[3].channel);
+      expect(sent[2].channel).toBe(sent[0].channel);
+    });
   });
 
   describe("a song's cover", () => {
@@ -1611,7 +1749,7 @@ describe("live activity (experiment)", () => {
     const before = (await pushes(phoneToken)).length;
     expect((await call("POST", "/v1/activity/start", { token: phoneToken, body: { fresh: true } })).status).toBe(204);
     const sent = (await pushes(phoneToken)).slice(before);
-    expect(sent.map((p) => p.event)).toEqual(["end", "start", "activity-start"]);
+    expect(sent.map((p) => p.event)).toEqual(["end", "start", "channel-create", "activity-start"]);
     expect(sent[0].sessionID).toBe(sessionID);
     expect(sent[1].sessionID).not.toBe(sessionID);   // the same ID came back on screen (24 November 2026)
     expect(sent.filter((p) => p.event === "reminder")).toHaveLength(0);

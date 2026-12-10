@@ -87,6 +87,8 @@ from `playback.outputs` in `session`.
 
 ## Deployment
 
+**Live Activity channels (10 December 2026).** A card the relay starts gets a broadcast channel of its own (API-v1 §15). APNs makes channels only for an app identifier with the Broadcast Capability, turned on at developer.apple.com (Certificates, IDs & Profiles › Identifiers › the app › Push Notifications); it can't be turned on from Xcode, and turning it off deletes every channel. Without it the relay logs `no channel (…)` and starts cards as before. Channel management uses ports 2195 and 2196, which a Worker can reach (`allow_custom_ports`, on since the 2024-09-02 compatibility date).
+
 Deployed on 10 November 2026 to a `workers.dev` hostname on the owner's free Cloudflare
 account. The hostname is left out of this public repository; ask for it. SQLite-backed
 Durable Objects are on Cloudflare's free plan.

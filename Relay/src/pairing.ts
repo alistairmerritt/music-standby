@@ -37,8 +37,10 @@ import {
   makePush,
   makeReminder,
   tokenIsDead,
+  type ActivityChannel,
   type ActivityContent,
   type ActivityPush,
+  type ChannelResult,
   type AlertPush,
   type APNsEnvironment,
   type BackgroundPush,
@@ -126,6 +128,11 @@ interface ActivityRecord {
   content: ActivityContent;
   /** The content last delivered to the phone, as JSON. */
   delivered: string;
+  /**
+   * The card's own broadcast channel, when it was started on one: updates and
+   * the end go there, with no token from the phone. See ActivityChannel.
+   */
+  channel?: ActivityChannel;
 }
 
 /** What both hand-back pushes carry for the app. */
@@ -159,10 +166,15 @@ interface StoredArtwork {
 
 interface RecordedPush {
   at: string;
-  event: PushEvent | "reminder" | "hand-back" | "hand-back-alert" | "activity-start" | "activity-update" | "activity-end";
+  event: PushEvent | "reminder" | "hand-back" | "hand-back-alert" | "activity-start" | "activity-update" | "activity-end" | "channel-create" | "channel-delete";
   sessionID: string;
   status: number;
-  payload: Push["payload"] | AlertPush["payload"] | BackgroundPush["payload"] | ActivityPush["payload"];
+  /** Absent for channel work. */
+  payload?: Push["payload"] | AlertPush["payload"] | BackgroundPush["payload"] | ActivityPush["payload"];
+  /** A card's push on its channel, or the channel made or deleted. */
+  channel?: string;
+  /** The one APNs environment a push was sent to, or a channel's. */
+  environment?: APNsEnvironment;
   /** Live Activity pushes: the APNs priority. */
   priority?: number;
   collapseID?: string;
@@ -921,25 +933,68 @@ export class Pairing extends DurableObject<Env> {
     await this.endActivity("replaced");
     const content = this.activityContent(session, message);
     const activityID = crypto.randomUUID();
+    const sender = this.pushSender();
+    // A channel of its own, so no token is needed (see ActivityChannel).
+    // Refused, as without the broadcast capability, the card waits for the
+    // phone's token as before.
+    let channel = await this.makeChannel(sender, await sender.environment(), activityID);
     // Recorded before the push: iOS can start the card, and the phone send
     // its token, before APNs answers, and a token for a card the relay
     // doesn't know is refused (409 activity_mismatch), which the phone takes
     // to mean the card isn't the relay's (26 November 2026).
-    const activity: ActivityRecord = { activityID, startedAt: Date.now(), shown: this.shownOf(content), content, delivered: JSON.stringify(content) };
+    const activity: ActivityRecord = { activityID, startedAt: Date.now(), shown: this.shownOf(content), content, delivered: JSON.stringify(content), channel };
     await this.ctx.storage.put("activity", activity);
-    const push = makeActivityStart(tokens.activityStart, { activityID, macName: record.mac.name }, content);
-    const result = await this.pushSender().sendActivity(push);
-    console.log(`activity ${short(activityID)}: start push → ${result.status}${result.reason ? ` ${result.reason}` : ""}`);
+    const attributes = { activityID, macName: record.mac.name };
+    // On a channel, the start goes only to the channel's environment: delivered
+    // in the other, it would name a channel that card can't listen on.
+    let result = await sender.sendActivity(makeActivityStart(tokens.activityStart, attributes, content, channel?.id), channel?.environment);
+    if (channel && result.status === 400 && result.reason === "BadDeviceToken") {
+      const other: APNsEnvironment = channel.environment === "production" ? "development" : "production";
+      await this.dropChannel(sender, channel);
+      channel = await this.makeChannel(sender, other, activityID);
+      const current = await this.ctx.storage.get<ActivityRecord>("activity");
+      if (current?.activityID === activityID) await this.ctx.storage.put("activity", { ...current, channel });
+      result = await sender.sendActivity(makeActivityStart(tokens.activityStart, attributes, content, channel?.id), channel?.environment);
+      if (channel && result.status >= 200 && result.status < 300) await sender.learnEnvironment(other);
+    }
+    console.log(`activity ${short(activityID)}: start push${channel ? " on a channel" : ""} → ${result.status}${result.reason ? ` ${result.reason}` : ""}`);
     if (tokenIsDead(result)) {
       const now = await this.tokens();
       delete now.activityStart;
       await this.ctx.storage.put("tokens", now);
     }
     if (result.status < 200 || result.status >= 300) {
-      if ((await this.ctx.storage.get<ActivityRecord>("activity"))?.activityID === activityID) await this.ctx.storage.delete("activity");
+      if ((await this.ctx.storage.get<ActivityRecord>("activity"))?.activityID === activityID) await this.forgetActivity(activityID);
+      else if (channel) await this.dropChannel(sender, channel);
       return false;
     }
+    // A change that arrived while the channel was being made (before the card
+    // was recorded) or while the start push was out (before the card listened)
+    // may not be on the card, so it's sent what it should show now.
+    const current = await this.ctx.storage.get<ActivityRecord>("activity");
+    const latestSession = await this.ctx.storage.get<Session>("session");
+    const latest = await this.ctx.storage.get<PlaybackMessage>("playback");
+    if (current?.channel && current.activityID === activityID && latestSession && latest) {
+      const now = this.activityContent(latestSession, latest);
+      if (JSON.stringify(now) !== JSON.stringify(content)) {
+        await this.ctx.storage.put("activity", { ...current, content: now, shown: this.shownOf(now) });
+        await this.sendActivityUpdate({ ...current, content: now, shown: this.shownOf(now) }, 10, "catch-up");
+      }
+    }
     return true;
+  }
+
+  /** A channel for one card, or undefined when APNs refuses or can't be reached; see ActivityChannel. */
+  private async makeChannel(sender: PushSender, environment: APNsEnvironment, activityID: string): Promise<ActivityChannel | undefined> {
+    const made: ChannelResult = await sender.createChannel(environment).catch((error: unknown) => ({ status: 0, reason: String(error) }));
+    if (!made.channel) console.log(`activity ${short(activityID)}: no channel (${made.status}${made.reason ? ` ${made.reason}` : ""}), so the card needs the phone's token`);
+    return made.channel;
+  }
+
+  /** Messages already on a deleted channel may still arrive (Apple); nothing new goes there. */
+  private async dropChannel(sender: PushSender, channel: ActivityChannel): Promise<void> {
+    const result: PushResult = await sender.deleteChannel(channel).catch((error: unknown) => ({ status: 0, reason: String(error) }));
+    if (result.status < 200 || result.status >= 300) console.log(`channel ${channel.id.slice(0, 8)}: delete → ${result.status}${result.reason ? ` ${result.reason}` : ""}`);
   }
 
   /** Tells the card about a change it would show: another song, play or pause, or the artwork. */
@@ -975,32 +1030,48 @@ export class Pairing extends DurableObject<Env> {
   }
 
   private async sendActivityUpdate(activity: ActivityRecord, priority: 5 | 10, why?: string): Promise<void> {
-    const tokens = await this.tokens();
-    if (tokens.activity?.activityID !== activity.activityID) return; // sent when the phone registers its token
-    const result = await this.pushSender().sendActivity(makeActivityUpdate(tokens.activity.token, activity.activityID, activity.content, priority));
-    console.log(`activity ${short(activity.activityID)}: update push (${priority}${why ? `, ${why}` : ""}) → ${result.status}${result.reason ? ` ${result.reason}` : ""}`);
-    if (tokenIsDead(result)) return this.forgetActivity(activity.activityID);
+    const note = `(${priority}${why ? `, ${why}` : ""})`;
+    let result: PushResult;
+    if (activity.channel) {
+      result = await this.pushSender().sendToChannel(activity.channel, makeActivityUpdate("", activity.activityID, activity.content, priority));
+      console.log(`activity ${short(activity.activityID)}: channel update push ${note} → ${result.status}${result.reason ? ` ${result.reason}` : ""}`);
+    } else {
+      const tokens = await this.tokens();
+      if (tokens.activity?.activityID !== activity.activityID) return; // sent when the phone registers its token
+      result = await this.pushSender().sendActivity(makeActivityUpdate(tokens.activity.token, activity.activityID, activity.content, priority));
+      console.log(`activity ${short(activity.activityID)}: update push ${note} → ${result.status}${result.reason ? ` ${result.reason}` : ""}`);
+      if (tokenIsDead(result)) return this.forgetActivity(activity.activityID);
+    }
     if (result.status >= 200 && result.status < 300) {
-      activity.delivered = JSON.stringify(activity.content);
-      await this.ctx.storage.put("activity", activity);
+      // Only what was delivered: a newer change stored meanwhile stays.
+      const current = await this.ctx.storage.get<ActivityRecord>("activity");
+      if (current?.activityID === activity.activityID) await this.ctx.storage.put("activity", { ...current, delivered: JSON.stringify(activity.content) });
     }
   }
 
-  /** Ends the card, if the relay has its token, and forgets it. */
+  /** Ends the card, on its channel or to its token if the relay has one, and forgets it. */
   private async endActivity(reason: string): Promise<void> {
     const activity = await this.ctx.storage.get<ActivityRecord>("activity");
     if (!activity) return;
-    const tokens = await this.tokens();
-    if (tokens.activity?.activityID === activity.activityID) {
-      const result = await this.pushSender().sendActivity(makeActivityEnd(tokens.activity.token, activity.activityID, activity.content));
-      console.log(`activity ${short(activity.activityID)}: end push (${reason}) → ${result.status}`);
+    if (activity.channel) {
+      const result = await this.pushSender().sendToChannel(activity.channel, makeActivityEnd("", activity.activityID, activity.content));
+      console.log(`activity ${short(activity.activityID)}: channel end push (${reason}) → ${result.status}`);
+    } else {
+      const tokens = await this.tokens();
+      if (tokens.activity?.activityID === activity.activityID) {
+        const result = await this.pushSender().sendActivity(makeActivityEnd(tokens.activity.token, activity.activityID, activity.content));
+        console.log(`activity ${short(activity.activityID)}: end push (${reason}) → ${result.status}`);
+      }
     }
     await this.forgetActivity(activity.activityID);
   }
 
   private async forgetActivity(activityID: string): Promise<void> {
     const activity = await this.ctx.storage.get<ActivityRecord>("activity");
-    if (activity?.activityID === activityID) await this.ctx.storage.delete("activity");
+    if (activity?.activityID === activityID) {
+      await this.ctx.storage.delete("activity");
+      if (activity.channel) await this.dropChannel(this.pushSender(), activity.channel);
+    }
     const tokens = await this.tokens();
     if (tokens.activity?.activityID === activityID) {
       delete tokens.activity;
@@ -1194,16 +1265,31 @@ export class Pairing extends DurableObject<Env> {
     return new MockPushSender(async (push) => {
       const pushes = (await this.ctx.storage.get<RecordedPush[]>("pushes")) ?? [];
       const at = iso(Date.now());
+      if ("operation" in push) {
+        // Tests can have APNs refuse channels, as it does for an app without the broadcast capability.
+        const refused = push.operation === "create" && (await this.ctx.storage.get<boolean>("mockChannelsRefused")) === true;
+        // And slow, so a test can change the song while a card's channel is being made.
+        const slow = push.operation === "create" ? await this.ctx.storage.get<number>("mockChannelDelayMs") : undefined;
+        if (slow) await new Promise((resolve) => setTimeout(resolve, slow));
+        const status = refused ? 403 : push.operation === "create" ? 201 : 204;
+        pushes.push({ at, event: `channel-${push.operation}`, sessionID: "", status, channel: push.channel.id, environment: push.channel.environment });
+        await this.ctx.storage.put("pushes", pushes.slice(-PUSHES_KEEP));
+        return refused ? { status, reason: "Forbidden" } : undefined;
+      }
       // Tests list tokens APNs should call dead, as it does for a player iOS has dropped.
       const dead = ((await this.ctx.storage.get<string[]>("mockDeadTokens")) ?? []).includes(push.token);
-      const status = dead ? 410 : 200;
+      // Tests can say which environment the phone's build uses: a push sent only to the other is refused, as APNs does.
+      const phoneEnvironment = await this.ctx.storage.get<APNsEnvironment>("mockPhoneEnvironment");
+      const sentTo = "environment" in push ? push.environment : undefined;
+      const wrongEnvironment = sentTo !== undefined && phoneEnvironment !== undefined && sentTo !== phoneEnvironment;
+      const status = dead ? 410 : wrongEnvironment ? 400 : 200;
       let knownToRelay: boolean | undefined;
       if ("activityID" in push && push.event === "start") {
         knownToRelay = (await this.ctx.storage.get<ActivityRecord>("activity"))?.activityID === push.activityID;
       }
       pushes.push(
         "activityID" in push
-          ? { at, event: `activity-${push.event}`, sessionID: push.activityID, status, payload: push.payload, priority: push.priority, knownToRelay }
+          ? { at, event: `activity-${push.event}`, sessionID: push.activityID, status, payload: push.payload, priority: push.priority, knownToRelay, channel: push.channel?.id, environment: sentTo }
           : "collapseID" in push
           ? { at, event: push.collapseID === REMINDER_ID ? "reminder" : "hand-back-alert", sessionID: "", status, payload: push.payload, collapseID: push.collapseID }
           : "event" in push
@@ -1211,7 +1297,7 @@ export class Pairing extends DurableObject<Env> {
             : { at, event: "hand-back", sessionID: "", status, payload: push.payload },
       );
       await this.ctx.storage.put("pushes", pushes.slice(-PUSHES_KEEP));
-      return dead ? { status: 410, reason: "Unregistered" } : undefined;
+      return dead ? { status: 410, reason: "Unregistered" } : wrongEnvironment ? { status: 400, reason: "BadDeviceToken" } : undefined;
     });
   }
 
