@@ -79,6 +79,7 @@ from `playback.outputs` in `session`.
 | `REMIND_AFTER_MS` | 480000 | How long the Mac must not have played before a reminder: 8 minutes, about when iOS gives StandBy to the phone's own Apple Music |
 | `ARTWORK_FOLLOW_UP_MS` | 700 | Delay before an update with new artwork is sent again |
 | `ARTWORK_DOWNLOAD_FOLLOW_UP_MS` | 1000 | Delay after the phone downloads the artwork it was last pushed before that update is sent again (once per artwork) |
+| `ARTWORK_REPEAT_MS` | 1500 | Delay before an update to the Live Activity card that brings only the cover is sent again, unless the phone has downloaded the cover since (a cover it already has isn't downloaded) |
 | `DEV_ENDPOINTS` | `0` | `1` enables `/v1/dev/pushes` and `/v1/dev/apns-probe`. `npm run dev`, the tests and the harness set it. A deployment leaves it off, except for a minute to run the APNs probe |
 | `PUBLIC_BASE_URL` | the origin the Mac connected to | Base of artwork URLs |
 | `ACK_TIMEOUT_MS`, `DISCONNECT_GRACE_MS`, `PAUSED_TIMEOUT_MS` | 1200, 60000, 0 | `PAUSED_TIMEOUT_MS` 0 never ends a paused session |

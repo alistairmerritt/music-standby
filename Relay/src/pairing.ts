@@ -199,6 +199,17 @@ const ARTWORK_FOLLOW_UP_MS = 700;
  * pushed doesn't count.
  */
 const ARTWORK_DOWNLOAD_FOLLOW_UP_MS = 1000;
+/**
+ * A cover the phone already has isn't downloaded again, so nothing sent the
+ * card's update for it a second time, and a lone low-priority update doesn't
+ * always show: on 10 December 2026 a song whose cover the phone had from a song
+ * eight minutes earlier showed no cover on the card, while every new cover
+ * that morning, sent twice, showed. So an update that brings only the cover
+ * goes again this long after, unless the phone has downloaded the cover since
+ * (that download's follow-up sends it). About when that follow-up would go:
+ * the download comes within a few hundred ms of the update.
+ */
+const ARTWORK_REPEAT_MS = 1500;
 /** A card the relay started less than this long ago isn't replaced when music starts again; see `musicStarted`. */
 const ACTIVITY_START_GAP_MS = 30_000;
 const ACKS_KEEP = 50;
@@ -213,8 +224,8 @@ export class Pairing extends DurableObject<Env> {
   private artworkWaiters = new Map<string, Set<() => void>>();
   /** Kept so pushes reuse one provider token; see ProviderTokenStore. */
   private apns?: APNsPushSender;
-  /** The artwork a download follow-up is waiting or was sent for; see ARTWORK_DOWNLOAD_FOLLOW_UP_MS. */
-  private downloadFollowUp?: string;
+  /** The artwork a download follow-up is waiting or was sent for, and when it started; see ARTWORK_DOWNLOAD_FOLLOW_UP_MS. */
+  private downloadFollowUp?: { artworkID: string; startedAt: number };
 
   private get ackTimeout(): number {
     return Number(this.env.ACK_TIMEOUT_MS ?? 1200);
@@ -943,21 +954,31 @@ export class Pairing extends DurableObject<Env> {
     activity.shown = shown;
     await this.ctx.storage.put("activity", activity);
     // Artwork alone isn't worth iOS's update budget; the rest is what the person is looking at.
+    const sentAt = Date.now();
     await this.sendActivityUpdate(activity, visible ? 10 : 5);
+    if (!visible && shown.artworkID) void this.repeatArtworkUpdate(shown.artworkID, sentAt);
   }
 
-  /** The phone has just downloaded this artwork, so the card can now draw it. */
-  private async refreshActivityArtwork(artworkID: string): Promise<void> {
+  /** The update that brought this artwork, again, unless the phone has downloaded it since; see ARTWORK_REPEAT_MS. */
+  private async repeatArtworkUpdate(artworkID: string, sentAt: number): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, Number(this.env.ARTWORK_REPEAT_MS ?? ARTWORK_REPEAT_MS)));
+    const followUp = this.downloadFollowUp;
+    if (followUp?.artworkID === artworkID && followUp.startedAt >= sentAt) return;
+    await this.refreshActivityArtwork(artworkID, "again, no download");
+  }
+
+  /** The card's update again, if it still shows this artwork: once the phone has downloaded it, or when it didn't need to. */
+  private async refreshActivityArtwork(artworkID: string, why: string): Promise<void> {
     const activity = await this.ctx.storage.get<ActivityRecord>("activity");
     if (activity?.content.artworkID !== artworkID) return;
-    await this.sendActivityUpdate(activity, 5);
+    await this.sendActivityUpdate(activity, 5, why);
   }
 
-  private async sendActivityUpdate(activity: ActivityRecord, priority: 5 | 10): Promise<void> {
+  private async sendActivityUpdate(activity: ActivityRecord, priority: 5 | 10, why?: string): Promise<void> {
     const tokens = await this.tokens();
     if (tokens.activity?.activityID !== activity.activityID) return; // sent when the phone registers its token
     const result = await this.pushSender().sendActivity(makeActivityUpdate(tokens.activity.token, activity.activityID, activity.content, priority));
-    console.log(`activity ${short(activity.activityID)}: update push (${priority}) → ${result.status}${result.reason ? ` ${result.reason}` : ""}`);
+    console.log(`activity ${short(activity.activityID)}: update push (${priority}${why ? `, ${why}` : ""}) → ${result.status}${result.reason ? ` ${result.reason}` : ""}`);
     if (tokenIsDead(result)) return this.forgetActivity(activity.activityID);
     if (result.status >= 200 && result.status < 300) {
       activity.delivered = JSON.stringify(activity.content);
@@ -1274,17 +1295,17 @@ export class Pairing extends DurableObject<Env> {
 
   /** The last pushed update again, once the phone has its artwork; see ARTWORK_DOWNLOAD_FOLLOW_UP_MS. */
   private async followUpAfterDownload(artworkID: string): Promise<void> {
-    if (this.downloadFollowUp === artworkID) return;
-    this.downloadFollowUp = artworkID;
+    if (this.downloadFollowUp?.artworkID === artworkID) return;
+    this.downloadFollowUp = { artworkID, startedAt: Date.now() };
     await new Promise((resolve) => setTimeout(resolve, Number(this.env.ARTWORK_DOWNLOAD_FOLLOW_UP_MS ?? ARTWORK_DOWNLOAD_FOLLOW_UP_MS)));
-    await this.refreshActivityArtwork(artworkID);
+    await this.refreshActivityArtwork(artworkID, "after the download");
     const session = await this.ctx.storage.get<Session>("session");
     const playback = await this.ctx.storage.get<PlaybackMessage>("playback");
     const tokens = await this.tokens();
     const token = session && tokens.session?.sessionID === session.sessionID ? tokens.session.token : undefined;
     if (!session || !token || !playback || session.pushedArtworkID !== artworkID || playback.revision !== session.pushedRevision) {
       // Not (or no longer) the artwork on the phone: a later download may still count.
-      if (this.downloadFollowUp === artworkID) this.downloadFollowUp = undefined;
+      if (this.downloadFollowUp?.artworkID === artworkID) this.downloadFollowUp = undefined;
       return;
     }
     await this.push("update", token, await this.attributes(session, playback));

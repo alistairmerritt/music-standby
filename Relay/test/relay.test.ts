@@ -1457,6 +1457,71 @@ describe("live activity (experiment)", () => {
     expect(sent[0].payload.aps["content-state"].title).toBe("Small Hours");
   });
 
+  describe("a song's cover", () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 8, 7]);
+    const cover = "5".repeat(64);
+    const tideClock = { id: "pid:0000000000000003", title: "Tide Clock", artist: "Harbour Static", album: "Slack Water", duration: 198 };
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    /** The card showing Low Sun, with its token sent, and `cover` on the relay. */
+    async function cardWithCover() {
+      const setup = await cardStarted();
+      await call("PUT", "/v1/tokens/activity", { token: setup.phoneToken, body: { activityID: setup.activityID, token: activityToken } });
+      expect((await call("PUT", `/v1/artwork/${cover}`, { token: setup.macToken, raw: jpeg, headers: { "Content-Type": "image/jpeg" } })).status).toBe(201);
+      const download = () => call("GET", `/v1/artwork/${setup.pairingID}/${cover}`, { token: setup.phoneToken });
+      return { ...setup, download };
+    }
+
+    /** A new song as the Mac sends it: at once without its cover, then with `cover`. Gives the card's updates from the second state on. */
+    async function songWithCover(setup: Awaited<ReturnType<typeof cardWithCover>>, track: typeof tideClock) {
+      const bare = playback({ track });
+      setup.mac.send({ type: "state", message: bare });
+      await waitForRevision(setup.phoneToken, bare.revision);
+      const before = (await activityPushes(setup.phoneToken)).length;
+      const withCover = playback({ track: { ...track, artworkID: cover } });
+      setup.mac.send({ type: "state", message: withCover });
+      await waitForRevision(setup.phoneToken, withCover.revision);
+      return async () => (await activityPushes(setup.phoneToken)).slice(before);
+    }
+
+    // 10 December 2026: a song whose cover the phone had from a song eight
+    // minutes earlier showed no cover on the card.
+    it("sends it again when the phone already has it, since no download follows", async () => {
+      const setup = await cardWithCover();
+      // An earlier song with the cover: the phone downloads it, and the download sends the update again.
+      const earlier = await songWithCover(setup, smallHours);
+      expect((await setup.download()).status).toBe(200);
+      await wait(1800);
+      let sent = await earlier();
+      expect(sent.map((p) => p.priority)).toEqual([5, 5]);
+      expect(sent.every((p) => p.payload.aps["content-state"].artworkID === cover)).toBe(true);
+
+      // A later song with the same cover: the phone has it, so no download.
+      const later = await songWithCover(setup, tideClock);
+      await wait(1000);
+      sent = await later();
+      expect(sent.map((p) => p.priority)).toEqual([5]);
+      await wait(800);
+      sent = await later();
+      expect(sent.map((p) => p.priority)).toEqual([5, 5]);
+      expect(sent[1].event).toBe("activity-update");
+      expect(sent[1].payload.aps["content-state"]).toEqual(sent[0].payload.aps["content-state"]);
+      expect(sent[1].payload.aps["content-state"]).toMatchObject({ title: "Tide Clock", artworkID: cover });
+    });
+
+    it("doesn't send it again once the song has changed", async () => {
+      const setup = await cardWithCover();
+      const sentSince = await songWithCover(setup, smallHours);   // no download: the phone has it
+      const next = playback({ track: tideClock });
+      setup.mac.send({ type: "state", message: next });
+      await waitForRevision(setup.phoneToken, next.revision);
+      await wait(1800);
+      const sent = await sentSince();
+      expect(sent.map((p) => p.priority)).toEqual([5, 10]);
+      expect(sent[1].payload.aps["content-state"]).toMatchObject({ title: "Tide Clock", artworkID: "" });
+    });
+  });
+
   /** The card started `minutes` ago, as after a long break. */
   async function ageCard(pairingID: string, minutes: number) {
     await editStorage(pairingID, async (storage) => {
