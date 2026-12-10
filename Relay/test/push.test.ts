@@ -337,9 +337,18 @@ describe("Live Activity channels", () => {
     return { seen, fetcher };
   }
 
-  async function sender(fetcher: typeof fetch, environment: "development" | "production" = "development", environments?: EnvironmentStore) {
+  async function sender(fetcher: typeof fetch, environment: "development" | "production" = "development", environments?: EnvironmentStore, activityEnvironments?: EnvironmentStore) {
     const { pem } = await testKey();
-    return new APNsPushSender({ keyP8: pem, keyID: "K", teamID: "T", topic: "com.example.App.push-type.nowplaying", environment }, fetcher, undefined, environments);
+    return new APNsPushSender({ keyP8: pem, keyID: "K", teamID: "T", topic: "com.example.App.push-type.nowplaying", environment }, fetcher, undefined, environments, activityEnvironments);
+  }
+
+  function memory(): EnvironmentStore & { saved?: APNsEnvironment } {
+    const store = {
+      saved: undefined as APNsEnvironment | undefined,
+      get: async () => store.saved,
+      put: async (environment: APNsEnvironment) => void (store.saved = environment),
+    };
+    return store;
   }
 
   it("makes a channel that keeps its latest message, on the management host and port of each environment", async () => {
@@ -388,19 +397,46 @@ describe("Live Activity channels", () => {
     expect(seen.map((s) => new URL(s.url).host)).toEqual(["api-broadcast.sandbox.push.apple.com", "api.sandbox.push.apple.com"]);
   });
 
-  it("sends a start naming a channel to that channel's environment only, and learns an environment when told", async () => {
+  it("sends a start naming a channel to that channel's environment only, and learns the cards' environment when told", async () => {
     const { seen, fetcher } = apple(() => new Response(JSON.stringify({ reason: "BadDeviceToken" }), { status: 400 }));
-    const saved: { environment?: string } = {};
-    const environments: EnvironmentStore = { get: async () => undefined, put: async (environment) => void (saved.environment = environment) };
-    const apns = await sender(fetcher, "development", environments);
+    const pushes = memory(), cards = memory();
+    const apns = await sender(fetcher, "development", pushes, cards);
     const start = makeActivityStart("ab", { activityID: "id", macName: "Mac" }, content, "Y2hhbg==");
     expect(start.payload.aps["input-push-channel"]).toBe("Y2hhbg==");
     expect(start.payload.aps["input-push-token"]).toBeUndefined();
     expect(await apns.sendActivity(start, "development")).toEqual({ status: 400, reason: "BadDeviceToken" });
     expect(seen.map((s) => new URL(s.url).host)).toEqual(["api.sandbox.push.apple.com"]);   // no retry in production
-    expect(saved.environment).toBeUndefined();
-    await apns.learnEnvironment("production");
-    expect(saved.environment).toBe("production");
-    expect(await apns.environment()).toBe("production");
+    expect(cards.saved).toBeUndefined();
+    await apns.learnActivityEnvironment("production");
+    expect(cards.saved).toBe("production");
+    expect(await apns.activityEnvironment()).toBe("production");
+    // Only the cards': other pushes still go where they did.
+    expect(pushes.saved).toBeUndefined();
+    expect(await apns.environment()).toBe("development");
+  });
+
+  // 10 December 2026: on a TestFlight build the phone's Live Activity tokens
+  // worked only in the sandbox and its Now Playing tokens only in production.
+  it("learns where cards go and where Now Playing goes separately, so neither switches the other", async () => {
+    const badToken = () => new Response(JSON.stringify({ reason: "BadDeviceToken" }), { status: 400 });
+    // The sandbox knows the card's token, production the player's.
+    const { seen, fetcher } = apple((url) => {
+      const card = url.pathname.endsWith("/card-token");
+      return url.host === "api.sandbox.push.apple.com" ? (card ? new Response(null, { status: 200 }) : badToken()) : card ? badToken() : new Response(null, { status: 200 });
+    });
+    const pushes = memory(), cards = memory();
+    const apns = await sender(fetcher, "production", pushes, cards);
+    // A card update to its own token: refused in production, delivered in the sandbox, which is kept for cards.
+    expect(await apns.sendActivity(makeActivityUpdate("card-token", "id", content, 10))).toEqual({ status: 200 });
+    expect(cards.saved).toBe("development");
+    expect(pushes.saved).toBeUndefined();
+    // The player's next update still goes straight to production.
+    seen.length = 0;
+    expect(await apns.send(makePush("update", "player-token", attributes))).toEqual({ status: 200 });
+    expect(seen.map((s) => new URL(s.url).host)).toEqual(["api.push.apple.com"]);
+    // And the next card update straight to the sandbox.
+    seen.length = 0;
+    expect(await apns.sendActivity(makeActivityUpdate("card-token", "id", content, 10))).toEqual({ status: 200 });
+    expect(seen.map((s) => new URL(s.url).host)).toEqual(["api.sandbox.push.apple.com"]);
   });
 });

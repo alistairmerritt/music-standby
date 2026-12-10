@@ -1371,6 +1371,8 @@ describe("live activity (experiment)", () => {
     mac.send({ type: "state", message: resumed });
     await waitForRevision(phoneToken, resumed.revision);
     const start = (await activityPushes(phoneToken)).find((p) => p.event === "activity-start");
+    // Past the moments after the start whose updates go again (ACTIVITY_SETTLE_MS, 400 ms in tests).
+    await new Promise((r) => setTimeout(r, 500));
     return { ...setup, start, activityID: start?.sessionID as string };
   }
 
@@ -1560,12 +1562,18 @@ describe("live activity (experiment)", () => {
       const skipped = playback({ track: smallHours });
       mac.send({ type: "state", message: skipped });
       await waitForRevision(phoneToken, skipped.revision);
-      await new Promise((r) => setTimeout(r, 700));
+      await new Promise((r) => setTimeout(r, 1300));
       const sent = await activityPushes(phoneToken);
-      expect(sent.map((p) => [p.event, p.priority])).toEqual([["activity-start", 10], ["activity-update", 10]]);
-      expect(sent[0].payload.aps["content-state"].title).toBe("Low Sun");
-      expect(sent[1].payload.aps["content-state"].title).toBe("Small Hours");
+      // The catch-up at once, and again once the card surely listens (ACTIVITY_SETTLE_MS; 16:27, 10 December 2026).
+      expect(sent.map((p) => [p.event, p.priority])).toEqual([["activity-start", 10], ["activity-update", 10], ["activity-update", 10]]);
+      expect(sent.map((p) => p.payload.aps["content-state"].title)).toEqual(["Low Sun", "Small Hours", "Small Hours"]);
       expect(sent[1].channel).toBe(sent[0].payload.aps["input-push-channel"]);
+      expect(sent[2].channel).toBe(sent[0].payload.aps["input-push-channel"]);
+    });
+
+    it("sends nothing again after the start when nothing changed", async () => {
+      const { phoneToken } = await cardStarted();   // waits past the moments after the start
+      expect((await activityPushes(phoneToken)).map((p) => p.event)).toEqual(["activity-start"]);
     });
 
     it("makes the channel again in the other environment when the phone's build uses that one", async () => {
@@ -1592,6 +1600,62 @@ describe("live activity (experiment)", () => {
       ]);
       expect(sent[4].payload.aps["input-push-channel"]).toBe(sent[3].channel);
       expect(sent[2].channel).toBe(sent[0].channel);
+
+      // The cards' environment is kept, apart from Now Playing's: the next card goes straight there.
+      await editStorage(pairingID, async (storage) => {
+        const card = await storage.get<any>("activity");
+        await storage.put("activity", { ...card, startedAt: Date.now() - 21 * 60_000 });
+      });
+      const pausedAgain = playback({ state: "paused", isPlaying: false, track: lowSun });
+      mac.send({ type: "state", message: pausedAgain });
+      await waitForRevision(phoneToken, pausedAgain.revision);
+      await pauseFor(pairingID, 9);
+      const next = (await pushes(phoneToken)).length;
+      const again = playback({ track: lowSun });
+      mac.send({ type: "state", message: again });
+      await waitForRevision(phoneToken, again.revision);
+      const second = (await pushes(phoneToken)).slice(next).filter((p) => String(p.event).match(/^(channel-create|activity-start)/));
+      expect(second.map((p) => [p.event, p.status, p.environment])).toEqual([
+        ["channel-create", 201, "production"],
+        ["activity-start", 200, "production"],
+      ]);
+    });
+
+    // 16:27 on 10 December 2026: the Mac's first state had no song, a new
+    // session had none to fall back on, and the card said "Nothing playing".
+    describe("before the Mac says which song", () => {
+      /** Paired, with the card wanted, and no session yet: the Mac's first state starts one. */
+      async function wantsCard() {
+        const setup = await pairedSetup();
+        await call("PUT", "/v1/tokens/start", { token: setup.phoneToken, body: { token: "ab".repeat(32) } });
+        await call("PUT", "/v1/tokens/activity-start", { token: setup.phoneToken, body: { token: startToken } });
+        const songless = playback({ track: undefined });
+        setup.mac.send({ type: "state", message: songless });
+        await waitForRevision(setup.phoneToken, songless.revision);
+        return setup;
+      }
+
+      it("waits for the song, then starts the card with it", async () => {
+        const { mac, phoneToken } = await wantsCard();
+        expect(await activityPushes(phoneToken)).toEqual([]);
+        const withSong = playback({ track: lowSun });
+        mac.send({ type: "state", message: withSong });
+        await waitForRevision(phoneToken, withSong.revision);
+        const sent = await activityPushes(phoneToken);
+        expect(sent.map((p) => p.event)).toEqual(["activity-start"]);
+        expect(sent[0].payload.aps["content-state"]).toMatchObject({ title: "Low Sun", artist: "Drift Hotel" });
+        // The wait is over: no second card when its time is up.
+        await new Promise((r) => setTimeout(r, 800));
+        expect((await activityPushes(phoneToken)).filter((p) => p.event === "activity-start")).toHaveLength(1);
+      });
+
+      it("starts the card with what there is if the song never comes", async () => {
+        const { phoneToken } = await wantsCard();
+        await new Promise((r) => setTimeout(r, 900));   // ACTIVITY_SONG_WAIT_MS is 600 ms in tests
+        const sent = await activityPushes(phoneToken);
+        expect(sent.map((p) => p.event)).toEqual(["activity-start"]);
+        expect(sent[0].payload.aps["content-state"].title).toBe("");
+      });
     });
   });
 
