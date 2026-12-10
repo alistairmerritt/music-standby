@@ -33,6 +33,8 @@ export interface Env {
   /** Delay of the repeat update that keeps the phone's extension awake for new artwork. Default 700. */
   ARTWORK_FOLLOW_UP_MS?: string;
   ARTWORK_DOWNLOAD_FOLLOW_UP_MS?: string;
+  /** Delay before an update to the card that brings only the cover goes again, unless the phone downloaded the cover meanwhile. Default 1500. */
+  ARTWORK_REPEAT_MS?: string;
   /** Topic for reminder alerts; defaults to APNS_TOPIC without ".push-type.nowplaying". */
   APNS_APP_TOPIC?: string;
   /** Continue from iPhone: how long the background push gets before the notification. Default 5000. */
