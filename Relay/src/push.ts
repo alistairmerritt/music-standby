@@ -28,7 +28,36 @@ export interface PushSender {
   send(push: Push): Promise<PushResult>;
   sendAlert(push: AlertPush): Promise<PushResult>;
   sendBackground(push: BackgroundPush): Promise<PushResult>;
-  sendActivity(push: ActivityPush): Promise<PushResult>;
+  /** With `environment`, sent there only, with no retry in the other (a start naming a channel of that environment). */
+  sendActivity(push: ActivityPush, environment?: APNsEnvironment): Promise<PushResult>;
+  /** Where pushes go first: the environment learned for the pairing, else the configured one. */
+  environment(): Promise<APNsEnvironment>;
+  /** Keeps `environment` for the pairing, as a push delivered there would. */
+  learnEnvironment(environment: APNsEnvironment): Promise<void>;
+  /** A new channel for one card; see ActivityChannel. */
+  createChannel(environment: APNsEnvironment): Promise<ChannelResult>;
+  deleteChannel(channel: ActivityChannel): Promise<PushResult>;
+  /** A card's update or end, on its channel. */
+  sendToChannel(channel: ActivityChannel, push: ActivityPush): Promise<PushResult>;
+}
+
+/**
+ * A card's broadcast channel (iOS 18; Apple: "Setting up broadcast push
+ * notifications"). A card started with `input-push-channel` takes its updates
+ * and its end from the channel, so the relay needs no token from the app. A
+ * pushed card's token comes only when iOS wakes the app for it, and on 10
+ * December 2026 it didn't, twice, with the app suspended in memory: those
+ * cards never changed again. A channel belongs to the APNs environment it was
+ * made in.
+ */
+export interface ActivityChannel {
+  id: string;
+  environment: APNsEnvironment;
+}
+
+export interface ChannelResult extends PushResult {
+  /** Present when the channel was made (201). */
+  channel?: ActivityChannel;
 }
 
 // MARK: Live Activity (experiment, 23 November 2026)
@@ -91,6 +120,8 @@ export interface ActivityPush {
       alert?: { title: string; body: string };
       /** iOS 18: start, and hand the app a token for the updates. */
       "input-push-token"?: 1;
+      /** iOS 18: start, listening on this channel for the updates instead. */
+      "input-push-channel"?: string;
       /** Unix seconds: when the card counts as out of date. */
       "stale-date"?: number;
       /** Unix seconds: when an ended card leaves the Lock Screen. */
@@ -104,9 +135,11 @@ export const ACTIVITY_STALE_AFTER_S = 30 * 60;
 
 /**
  * Starts the card. Apple requires an alert on a push-started Live Activity, so
- * it says what happened; no sound, like the reminder it replaces.
+ * it says what happened; no sound, like the reminder it replaces. With a
+ * channel, the card listens there for updates; without, iOS hands the app a
+ * token for them.
  */
-export function makeActivityStart(token: string, attributes: ActivityAttributes, content: ActivityContent, now = Date.now()): ActivityPush {
+export function makeActivityStart(token: string, attributes: ActivityAttributes, content: ActivityContent, channelID?: string, now = Date.now()): ActivityPush {
   const timestamp = Math.floor(now / 1000);
   return {
     event: "start",
@@ -121,7 +154,7 @@ export function makeActivityStart(token: string, attributes: ActivityAttributes,
         "attributes-type": ACTIVITY_ATTRIBUTES_TYPE,
         attributes,
         alert: { title: `Music playing on ${attributes.macName}`, body: "Play, pause and skip from your Lock Screen." },
-        "input-push-token": 1,
+        ...(channelID ? { "input-push-channel": channelID } : { "input-push-token": 1 as const }),
         "stale-date": timestamp + ACTIVITY_STALE_AFTER_S,
       },
     },
@@ -263,9 +296,18 @@ export function tokenIsDead(result: PushResult): boolean {
   return result.status === 410 || (result.status === 400 && (result.reason === "BadDeviceToken" || result.reason === "DeviceTokenNotForTopic"));
 }
 
-/** Records pushes instead of sending them. `record` may answer for APNs, as tests do for a dead token; otherwise 200. */
+/** A channel being made or deleted, as MockPushSender records it. */
+export interface ChannelOperation {
+  operation: "create" | "delete";
+  channel: ActivityChannel;
+}
+
+/** What MockPushSender records: a push (a card's with the channel it went on, or the one environment it was sent to), or channel work. */
+export type MockRecord = Push | AlertPush | BackgroundPush | (ActivityPush & { channel?: ActivityChannel; environment?: APNsEnvironment }) | ChannelOperation;
+
+/** Records pushes instead of sending them. `record` may answer for APNs, as tests do for a dead token; otherwise success. */
 export class MockPushSender implements PushSender {
-  constructor(private readonly record: (push: Push | AlertPush | BackgroundPush | ActivityPush) => Promise<PushResult | void>) {}
+  constructor(private readonly record: (push: MockRecord) => Promise<PushResult | void>) {}
   async send(push: Push): Promise<PushResult> {
     return (await this.record(push)) ?? { status: 200 };
   }
@@ -275,8 +317,23 @@ export class MockPushSender implements PushSender {
   async sendBackground(push: BackgroundPush): Promise<PushResult> {
     return (await this.record(push)) ?? { status: 200 };
   }
-  async sendActivity(push: ActivityPush): Promise<PushResult> {
-    return (await this.record(push)) ?? { status: 200 };
+  async sendActivity(push: ActivityPush, environment?: APNsEnvironment): Promise<PushResult> {
+    return (await this.record(environment ? { ...push, environment } : push)) ?? { status: 200 };
+  }
+  async environment(): Promise<APNsEnvironment> {
+    return "development";
+  }
+  async learnEnvironment(): Promise<void> {}
+  async createChannel(environment: APNsEnvironment): Promise<ChannelResult> {
+    const channel = { id: btoa(`mock-${crypto.randomUUID()}`), environment };
+    const refused = await this.record({ operation: "create", channel });
+    return refused && (refused.status < 200 || refused.status >= 300) ? refused : { status: 201, channel };
+  }
+  async deleteChannel(channel: ActivityChannel): Promise<PushResult> {
+    return (await this.record({ operation: "delete", channel })) ?? { status: 204 };
+  }
+  async sendToChannel(channel: ActivityChannel, push: ActivityPush): Promise<PushResult> {
+    return (await this.record({ ...push, channel })) ?? { status: 200 };
   }
 }
 
@@ -361,8 +418,64 @@ export class APNsPushSender implements PushSender {
     return this.post(push.token, this.backgroundHeaders(await this.providerToken()), push.payload);
   }
 
-  async sendActivity(push: ActivityPush): Promise<PushResult> {
-    return this.post(push.token, this.activityHeaders(push, await this.providerToken()), push.payload);
+  async sendActivity(push: ActivityPush, environment?: APNsEnvironment): Promise<PushResult> {
+    const headers = this.activityHeaders(push, await this.providerToken());
+    if (environment) return this.attempt(environment, push.token, headers, push.payload);
+    return this.post(push.token, headers, push.payload);
+  }
+
+  async learnEnvironment(environment: APNsEnvironment): Promise<void> {
+    this.learned = environment;
+    await this.environments?.put(environment);
+  }
+
+  /**
+   * Apple: "Sending channel management requests to APNs". The channel keeps
+   * its most recent message, so a card that subscribes a moment after an
+   * update still gets it; one card per channel, so nothing else hears it.
+   */
+  async createChannel(environment: APNsEnvironment): Promise<ChannelResult> {
+    const response = await this.fetcher(`${manageHostFor(environment)}/1/apps/${this.appTopic}/channels`, {
+      method: "POST",
+      headers: { authorization: `bearer ${await this.providerToken()}`, "content-type": "application/json" },
+      body: JSON.stringify({ "message-storage-policy": 1, "push-type": "LiveActivity" }),
+    });
+    const id = response.headers.get("apns-channel-id");
+    if (response.status === 201 && id) return { status: 201, channel: { id, environment } };
+    return this.failure(response);
+  }
+
+  async deleteChannel(channel: ActivityChannel): Promise<PushResult> {
+    const response = await this.fetcher(`${manageHostFor(channel.environment)}/1/apps/${this.appTopic}/channels`, {
+      method: "DELETE",
+      headers: { authorization: `bearer ${await this.providerToken()}`, "apns-channel-id": channel.id },
+    });
+    return response.ok ? { status: response.status } : this.failure(response);
+  }
+
+  /**
+   * Apple: "Sending broadcast push notification requests to APNs". The page
+   * lists the usual push hosts, but its examples go to `api-broadcast`, which
+   * has its own DNS name; that's tried first, and the usual host if it
+   * doesn't know the path.
+   */
+  async sendToChannel(channel: ActivityChannel, push: ActivityPush): Promise<PushResult> {
+    const init = { method: "POST", headers: this.channelHeaders(channel, push, await this.providerToken()), body: JSON.stringify(push.payload) };
+    let response = await this.fetcher(`${broadcastHostFor(channel.environment)}/4/broadcasts/apps/${this.appTopic}`, init);
+    if (response.status === 404) response = await this.fetcher(`${hostFor(channel.environment)}/4/broadcasts/apps/${this.appTopic}`, init);
+    return response.ok ? { status: response.status } : this.failure(response);
+  }
+
+  channelHeaders(channel: ActivityChannel, push: ActivityPush, jwt: string): Record<string, string> {
+    return {
+      authorization: `bearer ${jwt}`,
+      "apns-channel-id": channel.id,
+      "apns-push-type": "liveactivity",
+      "apns-priority": String(push.priority),
+      // As for a card's own token. Allowed because the channel stores its most recent message.
+      "apns-expiration": String(Math.floor(Date.now() / 1000) + 2 * 60),
+      "content-type": "application/json",
+    };
   }
 
   activityHeaders(push: ActivityPush, jwt: string): Record<string, string> {
@@ -435,6 +548,11 @@ export class APNsPushSender implements PushSender {
       body: JSON.stringify(payload),
     });
     if (response.ok) return { status: response.status };
+    return this.failure(response);
+  }
+
+  /** APNs' status and reason; an expired provider token is forgotten so the next push signs a new one. */
+  private async failure(response: Response): Promise<PushResult> {
     let reason: string | undefined;
     try {
       reason = ((await response.json()) as { reason?: string }).reason;
@@ -488,6 +606,15 @@ export class APNsPushSender implements PushSender {
 
 function hostFor(environment: APNsEnvironment): string {
   return environment === "production" ? "https://api.push.apple.com" : "https://api.sandbox.push.apple.com";
+}
+
+function broadcastHostFor(environment: APNsEnvironment): string {
+  return environment === "production" ? "https://api-broadcast.push.apple.com" : "https://api-broadcast.sandbox.push.apple.com";
+}
+
+/** Channel management has its own hosts and ports. */
+function manageHostFor(environment: APNsEnvironment): string {
+  return environment === "production" ? "https://api-manage-broadcast.push.apple.com:2196" : "https://api-manage-broadcast.sandbox.push.apple.com:2195";
 }
 
 function pemToBytes(pem: string): Uint8Array {

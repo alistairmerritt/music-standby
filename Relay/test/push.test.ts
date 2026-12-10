@@ -320,3 +320,87 @@ describe("Live Activity pushes (experiment)", () => {
     expect(end.payload.aps.alert).toBeUndefined();
   });
 });
+
+// Apple: "Sending channel management requests to APNs" and "Sending broadcast
+// push notification requests to APNs" (10 December 2026; see ActivityChannel).
+describe("Live Activity channels", () => {
+  const content = { title: "Low Sun", artist: "Drift Hotel", album: "Breakwater", artworkID: "", isPlaying: true, elapsed: 3, capturedAt: 1_794_000_000, duration: 214, canGoNext: true };
+  type Seen = { url: string; method: string; headers: Headers; body: string | null };
+
+  function apple(answer: (url: URL) => Response) {
+    const seen: Seen[] = [];
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      seen.push({ url: request.url, method: request.method, headers: request.headers, body: init?.body ? String(init.body) : null });
+      return answer(new URL(request.url));
+    }) as typeof fetch;
+    return { seen, fetcher };
+  }
+
+  async function sender(fetcher: typeof fetch, environment: "development" | "production" = "development", environments?: EnvironmentStore) {
+    const { pem } = await testKey();
+    return new APNsPushSender({ keyP8: pem, keyID: "K", teamID: "T", topic: "com.example.App.push-type.nowplaying", environment }, fetcher, undefined, environments);
+  }
+
+  it("makes a channel that keeps its latest message, on the management host and port of each environment", async () => {
+    const { seen, fetcher } = apple(() => new Response(null, { status: 201, headers: { "apns-channel-id": "dHN0LWNoYW5uZWw=" } }));
+    const apns = await sender(fetcher);
+    expect(await apns.createChannel("production")).toEqual({ status: 201, channel: { id: "dHN0LWNoYW5uZWw=", environment: "production" } });
+    expect(await apns.createChannel("development")).toEqual({ status: 201, channel: { id: "dHN0LWNoYW5uZWw=", environment: "development" } });
+    expect(seen.map((s) => `${s.method} ${s.url}`)).toEqual([
+      "POST https://api-manage-broadcast.push.apple.com:2196/1/apps/com.example.App/channels",
+      "POST https://api-manage-broadcast.sandbox.push.apple.com:2195/1/apps/com.example.App/channels",
+    ]);
+    expect(seen[0].headers.get("authorization")).toMatch(/^bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+    expect(JSON.parse(seen[0].body!)).toEqual({ "message-storage-policy": 1, "push-type": "LiveActivity" });
+  });
+
+  it("reports a refused channel with APNs' reason and no channel", async () => {
+    const { fetcher } = apple(() => new Response(JSON.stringify({ reason: "TopicDisallowed" }), { status: 403 }));
+    expect(await (await sender(fetcher)).createChannel("development")).toEqual({ status: 403, reason: "TopicDisallowed" });
+    // A 201 without the channel's ID isn't a channel either.
+    const { fetcher: noID } = apple(() => new Response(null, { status: 201 }));
+    expect((await (await sender(noID)).createChannel("development")).channel).toBeUndefined();
+  });
+
+  it("deletes a channel in its own environment", async () => {
+    const { seen, fetcher } = apple(() => new Response(null, { status: 204 }));
+    expect(await (await sender(fetcher)).deleteChannel({ id: "Y2hhbg==", environment: "production" })).toEqual({ status: 204 });
+    expect(`${seen[0].method} ${seen[0].url}`).toBe("DELETE https://api-manage-broadcast.push.apple.com:2196/1/apps/com.example.App/channels");
+    expect(seen[0].headers.get("apns-channel-id")).toBe("Y2hhbg==");
+  });
+
+  it("sends a card's update on its channel, with the channel's headers and no topic", async () => {
+    const { seen, fetcher } = apple(() => new Response(null, { status: 200 }));
+    const update = makeActivityUpdate("", "id", content, 5, 1_794_000_000_000);
+    expect(await (await sender(fetcher)).sendToChannel({ id: "Y2hhbg==", environment: "production" }, update)).toEqual({ status: 200 });
+    expect(`${seen[0].method} ${seen[0].url}`).toBe("POST https://api-broadcast.push.apple.com/4/broadcasts/apps/com.example.App");
+    const h = seen[0].headers;
+    expect([h.get("apns-channel-id"), h.get("apns-push-type"), h.get("apns-priority"), h.get("apns-topic")]).toEqual(["Y2hhbg==", "liveactivity", "5", null]);
+    expect(Number(h.get("apns-expiration"))).toBeGreaterThan(Date.now() / 1000);
+    expect(JSON.parse(seen[0].body!)).toEqual(update.payload);
+  });
+
+  it("tries the usual push host when the broadcast host doesn't know the path", async () => {
+    const { seen, fetcher } = apple((url) => new Response(null, { status: url.host.startsWith("api-broadcast") ? 404 : 200 }));
+    const end = makeActivityEnd("", "id", content, 1_794_000_000_000);
+    expect(await (await sender(fetcher)).sendToChannel({ id: "Y2hhbg==", environment: "development" }, end)).toEqual({ status: 200 });
+    expect(seen.map((s) => new URL(s.url).host)).toEqual(["api-broadcast.sandbox.push.apple.com", "api.sandbox.push.apple.com"]);
+  });
+
+  it("sends a start naming a channel to that channel's environment only, and learns an environment when told", async () => {
+    const { seen, fetcher } = apple(() => new Response(JSON.stringify({ reason: "BadDeviceToken" }), { status: 400 }));
+    const saved: { environment?: string } = {};
+    const environments: EnvironmentStore = { get: async () => undefined, put: async (environment) => void (saved.environment = environment) };
+    const apns = await sender(fetcher, "development", environments);
+    const start = makeActivityStart("ab", { activityID: "id", macName: "Mac" }, content, "Y2hhbg==");
+    expect(start.payload.aps["input-push-channel"]).toBe("Y2hhbg==");
+    expect(start.payload.aps["input-push-token"]).toBeUndefined();
+    expect(await apns.sendActivity(start, "development")).toEqual({ status: 400, reason: "BadDeviceToken" });
+    expect(seen.map((s) => new URL(s.url).host)).toEqual(["api.sandbox.push.apple.com"]);   // no retry in production
+    expect(saved.environment).toBeUndefined();
+    await apns.learnEnvironment("production");
+    expect(saved.environment).toBe("production");
+    expect(await apns.environment()).toBe("production");
+  });
+});
