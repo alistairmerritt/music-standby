@@ -192,12 +192,41 @@ public struct PhoneNowPlaying: Equatable, Sendable {
     public var isPlaying: Bool
     /// For telling the song apart on the Mac before its catalogue ID is in.
     public var title: String?
+    // For showing the iPhone's own song (14 December 2026, adaptive listening).
+    public var artist: String?
+    public var album: String?
+    public var duration: TimeInterval?
+    /// Apple Music stopped at the end of its queue, rather than paused.
+    public var isStopped: Bool
+    /// The song's last played date in the library, when it has one.
+    public var lastPlayedDate: Date?
 
-    public init(catalogID: String?, position: TimeInterval, isPlaying: Bool, title: String? = nil) {
+    public init(catalogID: String?, position: TimeInterval, isPlaying: Bool, title: String? = nil, artist: String? = nil,
+                album: String? = nil, duration: TimeInterval? = nil, isStopped: Bool = false, lastPlayedDate: Date? = nil) {
         self.catalogID = catalogID
         self.position = position
         self.isPlaying = isPlaying
         self.title = title
+        self.artist = artist
+        self.album = album
+        self.duration = duration
+        self.isStopped = isStopped
+        self.lastPlayedDate = lastPlayedDate
+    }
+
+    /// The song as the listening state shows it; nil without a title.
+    public var track: ListeningTrack? {
+        guard let title, !title.isEmpty else { return nil }
+        return ListeningTrack(title: title, artist: artist ?? "", album: album ?? "", catalogID: catalogID,
+                              duration: duration.flatMap { $0 > 0 ? $0 : nil })
+    }
+
+    public var playback: DevicePlayback { isPlaying ? .playing : isStopped ? .stopped : .paused }
+
+    /// Whether this is still the song `track` names: what a hand-over or a
+    /// widget's button checks before it acts on the song it showed.
+    public func isPlaying(_ track: ListeningTrack) -> Bool {
+        self.track.map { $0.isSameSong(as: track) } ?? false
     }
 }
 

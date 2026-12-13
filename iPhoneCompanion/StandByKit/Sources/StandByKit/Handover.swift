@@ -41,6 +41,10 @@ public struct Handover {
     /// 2026). The Shortcuts action says so in its answer.
     @MainActor final class LibraryNote { var keptOut = false }
     private let libraryNote = LibraryNote()
+    /// Whether a Mac untouched since the last hand-over resumes Apple Music
+    /// here (see `continueOnPhone`); off for Home's Continue on iPhone.
+    @MainActor final class Flag { var value = true }
+    private let resumesUntouched = Flag()
     /// See `LibraryNote`.
     public var playedStationInsteadOfAdding: Bool { libraryNote.keptOut }
     /// Whether the Mac isn't connected to the relay, and why; nil while it is.
@@ -88,11 +92,19 @@ public struct Handover {
     /// Apple Music here, which has played on since, carries on instead.
     /// `within` caps the whole hand-over, in seconds: waits shorten to fit,
     /// and steps that only add something (a station to follow) are dropped.
+    ///
+    /// `takesTheMacsSong` (14 December 2026): for Home's Continue on iPhone
+    /// under the Mac's song, which must continue that song, always. Without
+    /// it, as before, a Mac untouched since the last hand-over resumes Apple
+    /// Music here instead.
     public func continueOnPhone(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                                 within: TimeInterval? = nil,
                                 from source: HandoverSource = .unknown,
+                                takesTheMacsSong: Bool = false,
                                 arrived: (@MainActor () -> Void)? = nil) async -> ContinueOutcome {
         arrival.call = arrived
+        resumesUntouched.value = !takesTheMacsSong
+        defer { resumesUntouched.value = true }
         budget.deadline = within.map { now().addingTimeInterval($0) }
         defer {
             arrival.call = nil
@@ -218,7 +230,7 @@ public struct Handover {
             record("Continue on iPhone: \(track.title) isn't in the Apple Music catalogue")
             return .unavailable
         }
-        if let mark = memory.load(), mark.isUntouched(by: message, at: now()), let here = player.nowPlaying() {
+        if resumesUntouched.value, let mark = memory.load(), mark.isUntouched(by: message, at: now()), let here = player.nowPlaying() {
             if here.isPlaying {
                 record("Continue on iPhone: already playing here; nothing new on the Mac since it was continued")
                 return .alreadyPlayingHere
