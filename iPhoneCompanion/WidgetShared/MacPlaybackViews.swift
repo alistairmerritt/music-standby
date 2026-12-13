@@ -187,9 +187,12 @@ struct MacTransport: View {
             .opacity(snapshot?.canGoPrevious == false ? 0.35 : 1)
             .accessibilityLabel("Previous Song on Mac")
             if compact { Spacer(minLength: 0) }
+            // No invalidatableContent() in a button's label: with it, a tap
+            // on the button reached the widget instead and opened the app
+            // (seen in the simulator, 13 December 2026). The lines above
+            // carry the pending state.
             Button(intent: MacPlayPauseIntent()) {
                 glyph(playSymbol, size: playSize, alignment: .center)
-                    .invalidatableContent()
             }
             .accessibilityLabel(playLabel)
             if compact { Spacer(minLength: 0) }

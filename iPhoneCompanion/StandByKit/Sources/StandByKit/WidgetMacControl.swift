@@ -22,6 +22,14 @@ public struct WidgetMacControl: Sendable {
         case refresh
     }
 
+    /// The Mac isn't connected, so nothing was sent. Carries the relay's
+    /// state, so the widget can say where the Mac is (asleep, quit, lost)
+    /// rather than keep showing it playing beside an error (seen in the
+    /// simulator, 13 December 2026).
+    public struct MacAway: Error, Sendable {
+        public let state: SessionState
+    }
+
     public struct Outcome: Sendable, Equatable {
         /// The relay's state after the command: the Mac's result when `confirmed`.
         public var state: SessionState
@@ -61,7 +69,7 @@ public struct WidgetMacControl: Sendable {
     public func perform(_ command: Command) async throws -> Outcome {
         var state = try await client.fetchSession(timeout: Self.readTimeout)
         guard command != .refresh else { return Outcome(state: state, confirmed: true) }
-        guard state.macConnected else { throw TransportError.notConnected }
+        guard state.macConnected else { throw MacAway(state: state) }
         guard state.playback?.track != nil else { throw TransportError.commandRejected(.noSession) }
         let kind: CommandKind = switch command {
         case .playPause: state.playback?.state == .playing ? .pause : .play
@@ -107,7 +115,7 @@ public struct WidgetMacControl: Sendable {
     public static func message(for error: any Error) -> String {
         switch error {
         case TransportError.notPaired: "Pair in Second Chair"
-        case TransportError.notConnected: "Mac isn’t connected"
+        case TransportError.notConnected, is MacAway: "Mac isn’t connected"
         case TransportError.commandRejected(.noSession): "Nothing to play on Mac"
         case TransportError.macUnreachable: "Mac didn’t answer"
         case TransportError.timedOut, TransportError.network: "iPhone is offline"

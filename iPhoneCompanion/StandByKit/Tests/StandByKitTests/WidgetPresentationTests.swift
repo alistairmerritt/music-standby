@@ -220,11 +220,16 @@ import Testing
         #expect(await relay.reads == 1 + WidgetMacControl.resultWaits.count)
     }
 
-    @Test func nothingIsSentToAMacThatIsAway() async {
-        let relay = FakeRelay(state(connected: false))
-        await #expect(throws: TransportError.notConnected) { try await control(relay).perform(.next) }
+    @Test func nothingIsSentToAMacThatIsAway() async throws {
+        var away = state(connected: false)
+        away.macAway = .asleep
+        let relay = FakeRelay(away)
+        let error = await #expect(throws: WidgetMacControl.MacAway.self) { try await control(relay).perform(.next) }
         #expect(await relay.sent.isEmpty)
-        #expect(WidgetMacControl.message(for: TransportError.notConnected) == "Mac isn’t connected")
+        #expect(WidgetMacControl.message(for: try #require(error)) == "Mac isn’t connected")
+        // What the widget then shows: the Mac asleep, not the song still playing.
+        let shown = WidgetSnapshot.from(try #require(error).state, previous: nil)
+        #expect(shown.phase(at: Date()) == .macAway(.asleep))
     }
 
     @Test func nothingIsSentWithoutASong() async {

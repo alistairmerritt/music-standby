@@ -82,6 +82,11 @@ enum MacWidgetCommand {
             // the state it read, with a word, rather than a guess.
             if !outcome.confirmed { snapshot.note = WidgetNote(message: "Waiting for Mac", isError: false) }
             WidgetSnapshot.publish(snapshot, to: defaults, confirmed: true)
+        } catch let away as WidgetMacControl.MacAway {
+            // Nothing was sent. The relay's state says where the Mac is, and
+            // the widget shows that (Mac asleep, Try Again), not a note over
+            // the song it last had.
+            WidgetSnapshot.publish(WidgetSnapshot.from(away.state, previous: WidgetSnapshot.load(from: defaults)), to: defaults, confirmed: true)
         } catch {
             WidgetSnapshot.markNote(WidgetMacControl.message(for: error), in: defaults)
         }
