@@ -17,7 +17,7 @@ import StandByKit
 
 struct PlayPauseOnMacIntent: AppIntent {
     static let title: LocalizedStringResource = "Play or Pause on Mac"
-    static let description: IntentDescription? = IntentDescription("Pauses Music on your computer if it’s playing, and plays it if it isn’t. Gives back which it did. For automations, Play or Pause is safer: run twice, they still leave Music as asked.", resultValueName: "Playback State")
+    static let description: IntentDescription? = IntentDescription("Pauses Music on your computer if it’s playing, and plays it if it isn’t. Gives back which it did. In automations, the separate Play and Pause actions are safer: run twice, they still leave Music as asked.", resultValueName: "Playback State")
     static let supportedModes: IntentModes = .background
 
     /// The state it left the Mac in, so a shortcut can tell which it did.
