@@ -117,20 +117,27 @@ struct WidgetArtwork: View {
 /// knows of the Mac is no longer current.
 struct WidgetDeviceSymbol: View {
     let phase: WidgetPhase
+    /// This iPhone's session, when it's the one shown (14 December 2026),
+    /// and whether it's current.
+    var iPhone: DeviceSession? = nil
+
+    private var showsIPhone: Bool { iPhone != nil || phase == .onIPhone }
 
     private var name: String {
-        switch phase {
-        case .onIPhone: "iphone"
+        if showsIPhone { return "iphone" }
+        return switch phase {
         case .macAway: "laptopcomputer.slash"
         default: "laptopcomputer"
         }
     }
 
+    private var isLive: Bool { iPhone.map(\.isLive) ?? phase.isLive }
+
     var body: some View {
         Image(systemName: name)
             // About the optical size of Music's note: 22 × 12.5 for the Mac.
-            .font(.system(size: phase == .onIPhone ? 18 : 15, weight: .semibold))
-            .foregroundStyle(phase.isLive ? WidgetDesign.primary : WidgetDesign.dim)
+            .font(.system(size: showsIPhone ? 18 : 15, weight: .semibold))
+            .foregroundStyle(isLive ? WidgetDesign.primary : WidgetDesign.dim)
             .frame(width: WidgetDesign.symbolFrame, height: WidgetDesign.symbolFrame)
             .widgetAccentable()
             .accessibilityHidden(true)
@@ -211,6 +218,18 @@ enum WidgetImagery {
             covers[song.position] = data.flatMap(UIImage.init(data:))?.preparingThumbnail(of: CGSize(width: pixels, height: pixels))
         }
         return covers
+    }
+
+    /// This iPhone's cover, as the app saved it (`PhoneSnapshot.artworkFile`),
+    /// only when it's this song's (14 December 2026). The demo's bundled
+    /// covers too, for review.
+    static func phone(_ snapshot: PhoneSnapshot) -> (image: UIImage?, tint: ArtworkTint?) {
+        guard let id = snapshot.artworkID else { return (nil, nil) }
+        let data = MockArtwork.cover(id: id)
+            ?? (id == snapshot.track.key ? try? Data(contentsOf: PhoneSnapshot.artworkFile(in: .appGroup())) : nil)
+        let image = data.flatMap(UIImage.init(data:))?.preparingThumbnail(of: CGSize(width: 400, height: 400))
+        let tint = image == nil ? nil : ArtworkTint.cached(id: "phone-\(id)", in: WidgetSnapshot.defaults) { image?.cgImage }
+        return (image, tint)
     }
 
     /// The bundled cover of one of the demo's invented songs.

@@ -16,27 +16,61 @@ struct MusicWidgetEntry: TimelineEntry {
     let tint: ArtworkTint?
     /// Up Next's covers, by the song's place in it: the large size only.
     let queueCovers: [Int: UIImage]
+    /// Continue Listening only (14 December 2026): this iPhone's session as
+    /// Second Chair last saw it, its cover and colour, and which session led
+    /// last in the app, for when the times can't tell.
+    let phone: PhoneSnapshot?
+    let phoneArtwork: UIImage?
+    let phoneTint: ArtworkTint?
+    let previousPrimary: ListeningDevice?
 
     var phase: WidgetPhase { snapshot.phase(at: date) }
     /// The Mac's Up Next, only while it's current (`WidgetSnapshot.upNext(at:)`).
     var upNext: WidgetUpNext? { snapshot?.upNext(at: date) }
     var note: WidgetNote? { snapshot?.note(at: date) }
-    var hasSong: Bool { snapshot?.title != nil }
+    var hasSong: Bool { snapshot?.title != nil || phoneLeads }
 
-    init(date: Date, snapshot: WidgetSnapshot?, artwork: UIImage?, tint: ArtworkTint?, queueCovers: [Int: UIImage] = [:]) {
+    /// Both sessions as the widget can tell them at `date`, and which leads.
+    var listening: ListeningState {
+        ListeningPrimary.widgetState(mac: snapshot, phone: phone, at: date, previous: previousPrimary)
+    }
+
+    /// This iPhone's session is the one to show.
+    var phoneLeads: Bool { phone != nil && listening.primary == .iPhone }
+    /// The leading session's colour, for the background.
+    var shownTint: ArtworkTint? { phoneLeads ? phoneTint : tint }
+
+    init(date: Date, snapshot: WidgetSnapshot?, artwork: UIImage?, tint: ArtworkTint?, queueCovers: [Int: UIImage] = [:],
+         phone: PhoneSnapshot? = nil, phoneArtwork: UIImage? = nil, phoneTint: ArtworkTint? = nil,
+         previousPrimary: ListeningDevice? = nil) {
         self.date = date
         self.snapshot = snapshot
         self.artwork = artwork
         self.tint = tint
         self.queueCovers = queueCovers
+        self.phone = phone
+        self.phoneArtwork = phoneArtwork
+        self.phoneTint = phoneTint
+        self.previousPrimary = previousPrimary
     }
 
     /// Reads the cover and its colour for `snapshot`, and with `upNext`, the
-    /// covers of the songs after it.
-    init(date: Date, snapshot: WidgetSnapshot?, upNext: Bool = false) {
+    /// covers of the songs after it; with `includesPhone`, this iPhone's
+    /// session and its cover too.
+    init(date: Date, snapshot: WidgetSnapshot?, upNext: Bool = false, includesPhone: Bool = false) {
         let imagery = WidgetImagery.load(artworkID: snapshot?.artworkID)
         let covers = upNext ? WidgetImagery.queueCovers(for: snapshot?.upNext) : [:]
-        self.init(date: date, snapshot: snapshot, artwork: imagery.image, tint: imagery.tint, queueCovers: covers)
+        let phone = includesPhone ? PhoneSnapshot.load() : nil
+        let phoneImagery: (image: UIImage?, tint: ArtworkTint?) = phone.map(WidgetImagery.phone) ?? (nil, nil)
+        self.init(date: date, snapshot: snapshot, artwork: imagery.image, tint: imagery.tint, queueCovers: covers,
+                  phone: phone, phoneArtwork: phoneImagery.image, phoneTint: phoneImagery.tint,
+                  previousPrimary: includesPhone ? ListeningPrimary.load() : nil)
+    }
+
+    /// The same pictures at a later moment.
+    func at(_ later: Date) -> MusicWidgetEntry {
+        MusicWidgetEntry(date: later, snapshot: snapshot, artwork: artwork, tint: tint, queueCovers: queueCovers,
+                         phone: phone, phoneArtwork: phoneArtwork, phoneTint: phoneTint, previousPrimary: previousPrimary)
     }
 
     static var placeholder: MusicWidgetEntry {
@@ -78,6 +112,15 @@ struct ContinueListeningView: View {
 
     private var snapshot: WidgetSnapshot? { entry.snapshot }
     private var phase: WidgetPhase { entry.phase }
+    /// This iPhone's session, when it's the one shown.
+    private var iPhone: DeviceSession? { entry.phoneLeads ? entry.listening.iPhone : nil }
+    private var shownArtwork: UIImage? { iPhone == nil ? entry.artwork : entry.phoneArtwork }
+    /// The Mac's last song, greyed, once it went to the iPhone: only when the
+    /// iPhone's own session isn't known to show instead.
+    private var greyed: Bool { iPhone == nil && phase == .onIPhone }
+    private var shownTitle: String { iPhone?.track.title ?? snapshot?.title ?? entry.emptyTitle }
+    private var shownArtist: String { iPhone?.track.artist ?? snapshot?.artist ?? "" }
+    private var shownLabel: String { iPhone?.label ?? phase.label }
 
     var body: some View {
         Group {
@@ -93,15 +136,15 @@ struct ContinueListeningView: View {
             let side = (proxy.size.height * WidgetDesign.smallArtworkShare).rounded()
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
-                    WidgetArtwork(image: entry.artwork, side: side, greyed: phase == .onIPhone)
+                    WidgetArtwork(image: shownArtwork, side: side, greyed: greyed)
                         .invalidatableContent()
                     Spacer(minLength: 4)
-                    WidgetDeviceSymbol(phase: phase)
+                    WidgetDeviceSymbol(phase: phase, iPhone: iPhone)
                         .invalidatableContent()
                 }
                 Spacer(minLength: 2)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(snapshot?.title ?? entry.emptyTitle)
+                    Text(shownTitle)
                         .font(WidgetDesign.smallTitle)
                         .foregroundStyle(WidgetDesign.primary)
                     secondaryLine(font: WidgetDesign.smallSubtitle)
@@ -125,22 +168,22 @@ struct ContinueListeningView: View {
     private var medium: some View {
         GeometryReader { proxy in
             HStack(alignment: .top, spacing: WidgetDesign.columnSpacing) {
-                WidgetArtwork(image: entry.artwork, side: proxy.size.height, greyed: phase == .onIPhone)
+                WidgetArtwork(image: shownArtwork, side: proxy.size.height, greyed: greyed)
                     .invalidatableContent()
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        WidgetDeviceSymbol(phase: phase)
+                        WidgetDeviceSymbol(phase: phase, iPhone: iPhone)
                             .invalidatableContent()
                     }
                     Spacer(minLength: 0)
                     VStack(alignment: .leading, spacing: 0) {
                         stateLine
-                        Text(snapshot?.title ?? entry.emptyTitle)
+                        Text(shownTitle)
                             .font(WidgetDesign.mediumTitle)
                             .foregroundStyle(WidgetDesign.primary)
                         if entry.hasSong {
-                            Text(snapshot?.artist ?? "")
+                            Text(shownArtist)
                                 .font(WidgetDesign.mediumSubtitle)
                                 .foregroundStyle(WidgetDesign.secondary)
                         }
@@ -170,7 +213,7 @@ struct ContinueListeningView: View {
             WidgetNoteText(note: note, font: WidgetDesign.label)
                 .textCase(.uppercase)
         } else {
-            Text(phase.label)
+            Text(shownLabel)
                 .font(WidgetDesign.label)
                 .textCase(.uppercase)
                 .foregroundStyle(WidgetDesign.secondary)
@@ -191,6 +234,7 @@ struct ContinueListeningView: View {
     }
 
     private var smallSecondary: String {
+        if let iPhone { return iPhone.isLive ? iPhone.track.artist : iPhone.label }
         guard let snapshot, snapshot.title != nil else { return entry.emptySubtitle }
         switch phase {
         case .lastKnown, .macAway: return phase.label
@@ -199,22 +243,32 @@ struct ContinueListeningView: View {
     }
 
     private var accessibilityText: String {
+        if let iPhone { return [iPhone.label, iPhone.track.title, iPhone.track.artist].joined(separator: ", ") }
         guard let snapshot, let title = snapshot.title else { return "\(entry.emptyTitle), \(entry.emptySubtitle)" }
         return [phase.label, title, snapshot.artist].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// Continue, toward the device the music isn't on: the iPhone's glyph to
     /// bring it here, the Mac's to send it back. One word, as Music's Play.
+    /// With the song shown, which moves, or nothing does (14 December 2026).
     @ViewBuilder private var button: some View {
         if entry.hasSong {
-            if phase == .onIPhone {
+            if let iPhone {
+                Button(intent: WidgetContinueOnMacIntent(expecting: iPhone.track)) {
+                    WidgetPillLabel(symbol: "laptopcomputer", text: "Continue")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Continue on Mac")
+            } else if phase == .onIPhone {
                 Button(intent: WidgetContinueOnMacIntent()) {
                     WidgetPillLabel(symbol: "laptopcomputer", text: "Continue")
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Continue on Mac")
             } else {
-                Button(intent: WidgetContinueOnIPhoneIntent()) {
+                Button(intent: WidgetContinueOnIPhoneIntent(expecting: snapshot.flatMap { snapshot in
+                    snapshot.title.map { ListeningTrack(title: $0, artist: snapshot.artist ?? "") }
+                })) {
                     WidgetPillLabel(symbol: "iphone", text: "Continue")
                 }
                 .buttonStyle(.plain)

@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import StandByKit
 
 // The actions behind the widget and the controls (22 November 2026). This
 // folder is compiled into the app and the widget extension. The two that
@@ -12,12 +13,30 @@ import Foundation
 @MainActor
 final class WidgetActions {
     static let shared = WidgetActions()
-    var continueOnIPhone: (() async throws -> Void)?
-    var continueOnMac: (() async throws -> Void)?
+    /// With the song the widget showed, when it showed one (14 December
+    /// 2026): that song moves, or nothing does. The control has none.
+    var continueOnIPhone: ((ListeningTrack?) async throws -> Void)?
+    var continueOnMac: ((ListeningTrack?) async throws -> Void)?
     var showOnLockScreen: (() async -> Void)?
     /// The Live Activity card's buttons (experiment, 23 November 2026).
     var playOrPauseOnMac: (() async throws -> Void)?
     var nextOnMac: (() async throws -> Void)?
+}
+
+/// Where a widget tap takes Second Chair (14 December 2026): the session the
+/// widget shows. Delivered to the app itself (`widgetURL`), never to another.
+enum SessionLink {
+    static let mac = URL(string: "secondchair://session/mac")!
+    static let iPhone = URL(string: "secondchair://session/iphone")!
+
+    static func device(for url: URL) -> ListeningDevice? {
+        guard url.scheme == "secondchair", url.host() == "session" else { return nil }
+        return switch url.lastPathComponent {
+        case "mac": .mac
+        case "iphone": .iPhone
+        default: nil
+        }
+    }
 }
 
 /// A message for Shortcuts, Siri or the system to show when an action fails.
@@ -29,29 +48,57 @@ struct WidgetActionError: Error, CustomLocalizedStringResourceConvertible {
 
 /// Continue on iPhone from the widget or a control: in the background, without
 /// opening Music.
+///
+/// The widget passes the song it shows (14 December 2026): if the Mac has
+/// moved on to another, nothing moves and the widget catches up, so the
+/// song that moves is always the song that was shown. The control shows no
+/// song, and continues whatever the Mac has.
 struct WidgetContinueOnIPhoneIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Continue on iPhone"
     static let description: IntentDescription? = IntentDescription("Plays the song from your computer on this phone, from the same point, and pauses your computer.")
     static let isDiscoverable = false
 
+    @Parameter(title: "Song") var expectedTitle: String?
+    @Parameter(title: "Artist") var expectedArtist: String?
+
+    init() {}
+
+    init(expecting track: ListeningTrack?) {
+        expectedTitle = track?.title
+        expectedArtist = track?.artist
+    }
+
     @MainActor
     func perform() async throws -> some IntentResult {
         guard let action = WidgetActions.shared.continueOnIPhone else { throw WidgetActionError.notReady }
-        try await action()
+        try await action(expectedTitle.map { ListeningTrack(title: $0, artist: expectedArtist ?? "") })
         return .result()
     }
 }
 
-/// Continue on Mac from the widget, after Continue on iPhone.
+/// Continue on Mac from the widget: this iPhone's song, as the widget shows
+/// it, checked against Apple Music here before anything moves.
 struct WidgetContinueOnMacIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Continue on Mac"
     static let description: IntentDescription? = IntentDescription("Plays the song from this phone on your computer from the same point, then pauses it here.")
     static let isDiscoverable = false
 
+    @Parameter(title: "Song") var expectedTitle: String?
+    @Parameter(title: "Artist") var expectedArtist: String?
+    @Parameter(title: "Catalogue ID") var expectedCatalogID: String?
+
+    init() {}
+
+    init(expecting track: ListeningTrack?) {
+        expectedTitle = track?.title
+        expectedArtist = track?.artist
+        expectedCatalogID = track?.catalogID
+    }
+
     @MainActor
     func perform() async throws -> some IntentResult {
         guard let action = WidgetActions.shared.continueOnMac else { throw WidgetActionError.notReady }
-        try await action()
+        try await action(expectedTitle.map { ListeningTrack(title: $0, artist: expectedArtist ?? "", catalogID: expectedCatalogID) })
         return .result()
     }
 }

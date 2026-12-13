@@ -12,6 +12,8 @@ struct MacPlaybackWidget: Widget {
         StaticConfiguration(kind: WidgetSnapshot.playbackKind, provider: MusicWidgetProvider(kind: WidgetSnapshot.playbackKind)) { entry in
             MacPlaybackView(entry: entry)
                 .containerBackground(for: .widget) { MacPlaybackBackground(tint: entry.tint) }
+                // Always the Mac's, even while this iPhone's session leads (14 December 2026).
+                .widgetURL(SessionLink.mac)
         }
         .configurationDisplayName("Mac Playback")
         .description("Play, pause and skip the music on your Mac, and see what’s up next, without moving it to this iPhone.")

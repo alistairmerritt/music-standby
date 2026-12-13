@@ -139,6 +139,15 @@ struct HomeView: View {
             MacSessionSheet(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
                             liveWording: liveWording, attentionCard: showsCard && !isDemoLayout ? AnyView(connectionCard) : nil)
         }
+        // A widget's tap (14 December 2026): the session it showed. The Mac's
+        // opens its player in the sheet while this iPhone's leads; either
+        // way Home is where it's shown, so Settings closes.
+        .onOpenURL { url in
+            guard let device = SessionLink.device(for: url) else { return }
+            showsSettings = false
+            showsUpNext = false
+            if device == .mac, phoneLeads { showsMacSession = true }
+        }
         // Continue on Mac's question about the library.
         .sheet(item: $runner.libraryPrompt, onDismiss: { runner.libraryPromptClosed() }) { LibraryChoiceSheet(prompt: $0) }
         .onChange(of: listening.primary) { _, primary in
