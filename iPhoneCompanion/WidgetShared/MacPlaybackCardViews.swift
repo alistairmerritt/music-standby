@@ -66,16 +66,25 @@ struct MacPlaybackCardView: View {
     }
 }
 
-/// Where it's playing (the Mac's name), then the song and artist: Apple's
-/// order, with the source small and dim on top.
+/// Where it's playing, then the song and artist: Apple's order, with the
+/// source small and dim on top.
 struct MacPlaybackCardTitles: View {
     let attributes: MacPlaybackActivityAttributes
     let state: MacPlaybackActivityAttributes.ContentState
     let titleSize: CGFloat
 
+    /// The app's words for where the music is (Direction R, 8 December 2026),
+    /// as the Home Screen widgets say it: the Mac, never its own name. The
+    /// relay updates the card while the Mac plays (and when it leaves while
+    /// playing), so "Playing on Mac" holds; a pause can outlast the card's
+    /// last update, so then it's "On Mac".
+    private var source: String {
+        state.hasSong && state.isPlaying ? "Playing on Mac" : "On Mac"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(attributes.macName)
+            Text(source)
                 .font(.system(size: titleSize - 4, weight: .medium))
                 .foregroundStyle(MacPlaybackCardInk.tertiary)
                 .padding(.bottom, 1)

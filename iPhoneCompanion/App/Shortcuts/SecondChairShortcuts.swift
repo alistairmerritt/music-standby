@@ -2,14 +2,28 @@ import AppIntents
 
 /// The ready-made shortcuts: in the Shortcuts app under Second Chair, in
 /// Spotlight, for the Action button, and for Siri by these phrases, with no
-/// setup. iOS allows ten. Jump to Time is an action only, for building your own.
+/// setup. iOS allows ten.
+///
+/// 14 December 2026, before the App Store release (changing phrases after it
+/// would break what people have learned to say):
+/// - What's playing joined, the one that asks rather than tells.
+/// - Show on Lock Screen and Stop Showing on Lock Screen left this list.
+///   They're still actions, and Show on Lock Screen is still a control.
+/// - "Toggle Second Chair", which nobody says, became "Play or pause my Mac".
+/// - The tenth place is for Add Mac's Song to Library, once it has been
+///   run on an iPhone from the background.
+/// Jump to Time and the two Lock Screen actions are actions only.
 struct SecondChairShortcuts: AppShortcutsProvider {
     static let shortcutTileColor: ShortcutTileColor = .grayBlue
 
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: GetNowPlayingOnMacIntent(), phrases: [
+            "What’s playing in \(.applicationName)",
+            "What’s my Mac playing in \(.applicationName)",
+        ], shortTitle: "What’s Playing on Mac", systemImageName: "music.note")
         AppShortcut(intent: PlayPauseOnMacIntent(), phrases: [
             "Play or pause \(.applicationName)",
-            "Toggle \(.applicationName)",
+            "Play or pause my Mac with \(.applicationName)",
         ], shortTitle: "Play or Pause", systemImageName: "playpause.fill")
         AppShortcut(intent: PauseOnMacIntent(), phrases: [
             "Pause \(.applicationName)",
@@ -39,13 +53,5 @@ struct SecondChairShortcuts: AppShortcutsProvider {
             "Continue on Mac with \(.applicationName)",
             "Move the music to my Mac with \(.applicationName)",
         ], shortTitle: "Continue on Mac", systemImageName: "laptopcomputer")
-        AppShortcut(intent: ShowInNowPlayingIntent(), phrases: [
-            "Show \(.applicationName) on the Lock Screen",
-            "Show \(.applicationName) in Now Playing",
-        ], shortTitle: "Show in Now Playing", systemImageName: "rectangle.on.rectangle")
-        AppShortcut(intent: StopShowingIntent(), phrases: [
-            "Stop showing \(.applicationName)",
-            "Hide \(.applicationName) from the Lock Screen",
-        ], shortTitle: "Stop Showing", systemImageName: "eye.slash")
     }
 }

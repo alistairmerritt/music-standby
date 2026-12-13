@@ -330,6 +330,9 @@ import StandByProtocol
         r.companion.continueFromPhone()
         #expect(r.companion.handBack?.status == .unreachable)
         #expect(await !r.relay.sent.contains { if case .handBackRequest = $0 { true } else { false } })
+        // This Mac is the one offline, not the iPhone (14 December 2026).
+        #expect(r.companion.handBack?.macOffline == true)
+        #expect(r.companion.handBack?.message == "This Mac isn’t connected, so your iPhone couldn’t be asked. Check that this Mac is online.")
     }
 
     @Test func pairRequestsWaitForTheMac() async throws {

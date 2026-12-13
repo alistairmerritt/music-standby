@@ -5,8 +5,10 @@ import WidgetKit
 struct SecondChairWidgets: WidgetBundle {
     var body: some Widget {
         ContinueListeningWidget()
+        MacPlaybackWidget()
         ContinueOnIPhoneControl()
         ShowOnLockScreenControl()
+        PlayPauseMacControl()
         MacPlaybackLiveActivity()
     }
 }

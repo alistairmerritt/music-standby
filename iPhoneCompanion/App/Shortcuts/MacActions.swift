@@ -9,16 +9,24 @@ import StandByKit
 // The Mac's controls as Shortcuts actions, one each. They go to the relay
 // themselves and never open the app, so they work from Siri, the Action
 // button, a widget or an automation while the phone is locked.
+//
+// Each says what it did (14 December 2026), and only once the Mac has said
+// yes: an accepted command is Music's own answer. Play and Pause are the
+// ones for automations: sent twice, they still leave the Mac as asked,
+// where Play or Pause would undo itself.
 
 struct PlayPauseOnMacIntent: AppIntent {
     static let title: LocalizedStringResource = "Play or Pause on Mac"
-    static let description: IntentDescription? = IntentDescription("Pauses Music on your computer if it’s playing, and plays it if it isn’t.")
+    static let description: IntentDescription? = IntentDescription("Pauses Music on your computer if it’s playing, and plays it if it isn’t. Gives back which it did. In automations, the separate Play and Pause actions are safer: run twice, they still leave Music as asked.", resultValueName: "Playback State")
     static let supportedModes: IntentModes = .background
 
+    /// The state it left the Mac in, so a shortcut can tell which it did.
     @MainActor
-    func perform() async throws -> some IntentResult {
-        try await ShortcutRemote.run { try await $0.playOrPause() }
-        return .result()
+    func perform() async throws -> some IntentResult & ReturnsValue<MacPlaybackStateValue> & ProvidesDialog {
+        let sent = try await ShortcutRemote.run { try await $0.playOrPause() }
+        return sent == .pause
+            ? .result(value: .paused, dialog: "Paused your Mac.")
+            : .result(value: .playing, dialog: "Playing on your Mac.")
     }
 }
 
@@ -28,9 +36,9 @@ struct PlayOnMacIntent: AppIntent {
     static let supportedModes: IntentModes = .background
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         try await ShortcutRemote.run { try await $0.run(.play) }
-        return .result()
+        return .result(dialog: "Playing on your Mac.")
     }
 }
 
@@ -40,9 +48,9 @@ struct PauseOnMacIntent: AppIntent {
     static let supportedModes: IntentModes = .background
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         try await ShortcutRemote.run { try await $0.run(.pause) }
-        return .result()
+        return .result(dialog: "Paused your Mac.")
     }
 }
 
@@ -52,9 +60,9 @@ struct NextSongOnMacIntent: AppIntent {
     static let supportedModes: IntentModes = .background
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         try await ShortcutRemote.run { try await $0.run(.next) }
-        return .result()
+        return .result(dialog: "Skipped to the next song on your Mac.")
     }
 }
 
@@ -64,9 +72,9 @@ struct PreviousSongOnMacIntent: AppIntent {
     static let supportedModes: IntentModes = .background
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         try await ShortcutRemote.run { try await $0.run(.previous) }
-        return .result()
+        return .result(dialog: "Went back on your Mac.")
     }
 }
 
@@ -85,11 +93,12 @@ struct JumpToTimeOnMacIntent: AppIntent {
     }
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         let seconds = time.converted(to: .seconds).value
         shortcutLog.log("Jump to Time: \(time.value, privacy: .public) \(time.unit.symbol, privacy: .public) = \(seconds, privacy: .public) s")
         try await ShortcutRemote.run { try await $0.seek(to: seconds) }
-        return .result()
+        let at = Duration.seconds(seconds.rounded(.down)).formatted(.time(pattern: .minuteSecond))
+        return .result(dialog: IntentDialog(stringLiteral: "Jumped to \(at) in the song on your Mac."))
     }
 }
 
@@ -106,9 +115,9 @@ struct SetVolumeOnMacIntent: AppIntent {
     }
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         let level = Double(percent) / 100
         try await ShortcutRemote.run { try await $0.setVolume(level) }
-        return .result()
+        return .result(dialog: IntentDialog(stringLiteral: "Music’s volume on your Mac is now \(percent)."))
     }
 }

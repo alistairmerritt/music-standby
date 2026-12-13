@@ -3,132 +3,205 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
-// The Continue Listening widget's views, shared so the app can draw them
-// for review (`-widgetPreview`, development builds). 22 November 2026.
+// The Continue Listening widget's views (22 November 2026; refined 13
+// December 2026 against Apple Music's widget, `WidgetDesign`). Shared so the
+// app can draw them for review (`-widgetPreview`, development builds).
 
-struct ContinueListeningEntry: TimelineEntry {
+/// One moment of either widget: the snapshot as it stood, and how it's drawn
+/// at `date` (a timeline carries an entry for each moment the picture ages).
+struct MusicWidgetEntry: TimelineEntry {
     let date: Date
     let snapshot: WidgetSnapshot?
     let artwork: UIImage?
+    let tint: ArtworkTint?
 
-    static let placeholder = ContinueListeningEntry(
-        date: Date(),
-        snapshot: WidgetSnapshot(macName: "MacBook Pro", title: "Low Sun", artist: "Drift Hotel", album: "Breakwater",
-                                 artworkID: "mock-art-low-sun", macPlaying: true),
-        artwork: Self.image(for: "mock-art-low-sun"))
+    var phase: WidgetPhase { snapshot.phase(at: date) }
+    var note: WidgetNote? { snapshot?.note(at: date) }
+    var hasSong: Bool { snapshot?.title != nil }
 
-    static func image(for id: String?) -> UIImage? {
-        guard let id else { return nil }
-        let data = MockArtwork.cover(id: id) ?? ArtworkStore(container: SharedContainer.appGroup()).load(id: id)
-        // Widgets have little memory: a small copy is plenty for 140 points.
-        return data.flatMap(UIImage.init(data:))?.preparingThumbnail(of: CGSize(width: 300, height: 300))
+    init(date: Date, snapshot: WidgetSnapshot?, artwork: UIImage?, tint: ArtworkTint?) {
+        self.date = date
+        self.snapshot = snapshot
+        self.artwork = artwork
+        self.tint = tint
     }
+
+    /// Reads the cover and its colour for `snapshot`.
+    init(date: Date, snapshot: WidgetSnapshot?) {
+        let imagery = WidgetImagery.load(artworkID: snapshot?.artworkID)
+        self.init(date: date, snapshot: snapshot, artwork: imagery.image, tint: imagery.tint)
+    }
+
+    static var placeholder: MusicWidgetEntry {
+        let now = Date()
+        return MusicWidgetEntry(
+            date: now,
+            snapshot: WidgetSnapshot(macName: "Mac", title: "Low Sun", artist: "Drift Hotel", album: "Breakwater",
+                                     artworkID: "mock-art-low-sun", macPlaying: true, updatedAt: now,
+                                     elapsed: 30, capturedAt: now, duration: 214, canGoNext: true, canGoPrevious: true))
+    }
+
+    /// The title when there's no song, and, in the small size, the line
+    /// under it (the medium has the state's capitals above instead).
+    var emptyTitle: String { phase == .notPaired ? "Pair with Mac" : "Not Playing" }
+    var emptySubtitle: String { phase.label }
 }
 
+typealias ContinueListeningEntry = MusicWidgetEntry
+
 struct ContinueListeningView: View {
-    let entry: ContinueListeningEntry
+    let entry: MusicWidgetEntry
     /// Set when drawn outside a widget, for review.
     var familyOverride: WidgetFamily?
     @Environment(\.widgetFamily) private var environmentFamily
     private var family: WidgetFamily { familyOverride ?? environmentFamily }
 
     private var snapshot: WidgetSnapshot? { entry.snapshot }
-    private var hasSong: Bool { snapshot?.title != nil }
-    private var onIPhone: Bool { snapshot?.onIPhone ?? false }
+    private var phase: WidgetPhase { entry.phase }
 
     var body: some View {
-        if family == .systemMedium { medium } else { small }
+        Group {
+            if family == .systemMedium { medium } else { small }
+        }
+        .dynamicTypeSize(...WidgetDesign.largestType)
     }
 
     // MARK: Small
 
     private var small: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top) {
-                artwork.frame(width: 60, height: 60)
-                Spacer()
-                Image(systemName: "laptopcomputer").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
+        GeometryReader { proxy in
+            let side = (proxy.size.height * WidgetDesign.smallArtworkShare).rounded()
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
+                    WidgetArtwork(image: entry.artwork, side: side, greyed: phase == .onIPhone)
+                        .invalidatableContent()
+                    Spacer(minLength: 4)
+                    WidgetDeviceSymbol(phase: phase)
+                        .invalidatableContent()
+                }
+                Spacer(minLength: 2)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(snapshot?.title ?? entry.emptyTitle)
+                        .font(WidgetDesign.smallTitle)
+                        .foregroundStyle(WidgetDesign.primary)
+                    secondaryLine(font: WidgetDesign.smallSubtitle)
+                }
+                .lineLimit(1)
+                .invalidatableContent()
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(accessibilityText)
+                if entry.hasSong {
+                    Spacer(minLength: 2)
+                    button
+                        .frame(height: WidgetDesign.buttonHeight)
+                }
             }
-            Spacer(minLength: 4)
-            titleLines(titleSize: 15, subtitleSize: 13)
-            Spacer(minLength: 6)
-            if hasSong { button(short: true) }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     // MARK: Medium
 
     private var medium: some View {
-        HStack(spacing: 14) {
-            artwork.frame(width: 112, height: 112)
-            VStack(alignment: .leading, spacing: 2) {
-                Label(snapshot?.macName ?? "Your Mac", systemImage: "laptopcomputer")
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
-                    .padding(.bottom, 4)
-                titleLines(titleSize: 16, subtitleSize: 14)
-                Spacer(minLength: 6)
-                if hasSong { button(short: false) }
+        GeometryReader { proxy in
+            HStack(alignment: .top, spacing: WidgetDesign.columnSpacing) {
+                WidgetArtwork(image: entry.artwork, side: proxy.size.height, greyed: phase == .onIPhone)
+                    .invalidatableContent()
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        WidgetDeviceSymbol(phase: phase)
+                            .invalidatableContent()
+                    }
+                    Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: 0) {
+                        stateLine
+                        Text(snapshot?.title ?? entry.emptyTitle)
+                            .font(WidgetDesign.mediumTitle)
+                            .foregroundStyle(WidgetDesign.primary)
+                        if entry.hasSong {
+                            Text(snapshot?.artist ?? "")
+                                .font(WidgetDesign.mediumSubtitle)
+                                .foregroundStyle(WidgetDesign.secondary)
+                        }
+                    }
+                    .lineLimit(1)
+                    .invalidatableContent()
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(accessibilityText)
+                    if entry.hasSong {
+                        button
+                            .frame(height: WidgetDesign.buttonHeight)
+                            .padding(.top, WidgetDesign.buttonGap)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer(minLength: 0)
         }
     }
 
     // MARK: Parts
 
-    @ViewBuilder private func titleLines(titleSize: CGFloat, subtitleSize: CGFloat) -> some View {
-        if let snapshot, let title = snapshot.title {
-            Text(title).font(.system(size: titleSize, weight: .semibold)).lineLimit(1)
-            Text(subtitle(snapshot)).font(.system(size: subtitleSize)).foregroundStyle(.secondary).lineLimit(1)
+    /// The medium size's capitals: where the music is, as Home says it, or a
+    /// button's note for a moment.
+    @ViewBuilder private var stateLine: some View {
+        if let note = entry.note {
+            WidgetNoteText(note: note, font: WidgetDesign.label)
+                .textCase(.uppercase)
         } else {
-            Text("Nothing playing").font(.system(size: titleSize, weight: .semibold)).lineLimit(1)
-            Text(snapshot.map { "on \($0.macName)" } ?? "Open Second Chair to pair").font(.system(size: subtitleSize)).foregroundStyle(.secondary).lineLimit(1)
+            Text(phase.label)
+                .font(WidgetDesign.label)
+                .textCase(.uppercase)
+                .foregroundStyle(WidgetDesign.secondary)
         }
     }
 
-    private func subtitle(_ snapshot: WidgetSnapshot) -> String {
-        if snapshot.onIPhone { return "On iPhone" }
-        if !snapshot.macPlaying { return "Paused on Mac" }
-        return snapshot.artist ?? ""
+    /// The small size's second line: the artist, as Apple Music's has. The
+    /// device symbol says where the music is; this says so in words only
+    /// when the Mac's state is no longer known, or a button has a note.
+    @ViewBuilder private func secondaryLine(font: Font) -> some View {
+        if let note = entry.note {
+            WidgetNoteText(note: note, font: font)
+        } else {
+            Text(smallSecondary)
+                .font(font)
+                .foregroundStyle(WidgetDesign.secondary)
+        }
     }
 
-    @ViewBuilder private var artwork: some View {
-        Group {
-            if let image = entry.artwork {
-                Image(uiImage: image).resizable().scaledToFill()
+    private var smallSecondary: String {
+        guard let snapshot, snapshot.title != nil else { return entry.emptySubtitle }
+        switch phase {
+        case .lastKnown, .macAway: return phase.label
+        default: return snapshot.artist ?? ""
+        }
+    }
+
+    private var accessibilityText: String {
+        guard let snapshot, let title = snapshot.title else { return "\(entry.emptyTitle), \(entry.emptySubtitle)" }
+        return [phase.label, title, snapshot.artist].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// Continue, toward the device the music isn't on: the iPhone's glyph to
+    /// bring it here, the Mac's to send it back. One word, as Music's Play.
+    @ViewBuilder private var button: some View {
+        if entry.hasSong {
+            if phase == .onIPhone {
+                Button(intent: WidgetContinueOnMacIntent()) {
+                    WidgetPillLabel(symbol: "laptopcomputer", text: "Continue")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Continue on Mac")
             } else {
-                Rectangle().fill(.white.opacity(0.12)).overlay(Image(systemName: "music.note").foregroundStyle(.secondary))
+                Button(intent: WidgetContinueOnIPhoneIntent()) {
+                    WidgetPillLabel(symbol: "iphone", text: "Continue")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Continue on iPhone")
             }
-        }
-        .clipShape(.rect(cornerRadius: family == .systemMedium ? 12 : 9, style: .continuous))
-        // Greyed while the iPhone has the music, as in the app.
-        .saturation(onIPhone ? 0 : 1)
-        .opacity(onIPhone ? 0.6 : 1)
-    }
-
-    @ViewBuilder private func button(short: Bool) -> some View {
-        if onIPhone {
-            Button(intent: WidgetContinueOnMacIntent()) {
-                Label(short ? "To Mac" : "Continue on Mac", systemImage: "laptopcomputer")
-            }
-            .modifier(CapsuleButton())
         } else {
-            Button(intent: WidgetContinueOnIPhoneIntent()) {
-                Label(short ? "Continue" : "Continue on iPhone", systemImage: "iphone")
-            }
-            .modifier(CapsuleButton())
+            Color.clear
         }
-    }
-}
-
-private struct CapsuleButton: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .font(.system(size: 14, weight: .semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .buttonStyle(.plain)
-            .padding(.horizontal, 13).padding(.vertical, 8)
-            .background(.white.opacity(0.16), in: .capsule)
-            .foregroundStyle(.white)
     }
 }

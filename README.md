@@ -30,9 +30,13 @@ the old name.
 - **Continue from iPhone:** the same from the Mac's side, as a menu button or a Shortcuts
   action. The phone is woken in the background, or shown a notification with a Continue on
   Mac button, which Apple Watch shows too.
-- **Shortcuts actions** on the iPhone for every control and both directions; a reminder
-  notification when the Mac starts playing again after a break, to bring the player back;
-  Launch at Login on the Mac.
+- **Shortcuts actions** on the iPhone for the Mac's main controls (play, pause, next,
+  previous, jump to a time, volume), both directions of Continue Listening, the Lock Screen
+  player, adding the Mac's song to the library, and Get Now Playing on Mac, which gives later
+  steps the song, its state and whether that's current or last known. Not every control in the
+  app has one: shuffle, repeat and the queue don't.
+- A reminder notification when the Mac starts playing again after a break, to bring the
+  player back; Launch at Login on the Mac.
 
 ## How it works
 

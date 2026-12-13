@@ -252,6 +252,49 @@ phone was on, at the phone's position: the phone had moved on to the next song i
 So in practice the notification does the work; shortening the relay's wait
 (`HAND_BACK_NOTIFY_MS`, 5 s) would make it faster without a new build.
 
+## Shortcuts, 14 December 2026 (branch `feature/shortcuts-composable`, not merged)
+
+What changed from the 12 November set below. The full report, the device checklist and the
+workflow recipes are kept outside the repo, with the overnight records of 13–14 December.
+
+- **Get Now Playing on Mac** (new). Returns one result, `MacNowPlayingEntity` (a
+  `TransientAppEntity`): Song Title, Artist, Album, Playback State, Playback Position, Duration,
+  Playback Progress, Volume, Apple Music URL, Artwork, Mac Status, Last Updated, Is Current. It
+  reads `GET /v1/session` once, as the other actions do. With the Mac asleep, closed or offline
+  it still answers, with the last-known song, Is Current false and Playback State Unavailable;
+  it throws only when the phone can't reach the relay at all. The position isn't extrapolated
+  past the moment the Mac was last heard from. Artwork comes only from the App Group's cache,
+  never the network. The words Siri says come from the same report
+  (`StandByKit/MacNowPlayingReport.swift`).
+- **Results.** Play or Pause on Mac returns the new Playback State. Continue on iPhone and
+  Continue on Mac return a Continue Result that says what actually happened (for example
+  Resumed Last Known when the Mac was asleep). The Mac controls now say what they did ("Paused
+  your Mac."), but only once the Mac has confirmed it.
+- **Errors say which device and why:** the Mac asleep, Second Chair quit on the Mac, Music not
+  open, no permission for Music, nothing playing. A command the Mac didn't confirm in time says
+  it may still happen in the next few seconds; it isn't reported as failed.
+- **Renamed:** Show in Now Playing is now **Show on Lock Screen**, and Stop Showing is **Stop
+  Showing on Lock Screen**. The type names are unchanged, so saved shortcuts keep working.
+- **Ready-made App Shortcuts: 9 of 10.** Show and Stop Showing on Lock Screen left the list
+  (they remain actions); Get Now Playing on Mac joined ("What's playing in Second Chair"). The
+  tenth place is kept for Add Mac's Song to Library once it has run on a device. "Toggle Second
+  Chair" became "Play or pause my Mac with Second Chair".
+- **Add Mac's Song to Library** (new, action only). The + on Home's steps, for the song the Mac
+  is playing when the action reads it; nothing is added when the Mac isn't connected. Not yet
+  run on a device.
+- **Play or Pause Mac** (new Control Centre control). A button, not a toggle, running
+  `MacPlayPauseIntent` in the widget extension, so it doesn't open Second Chair.
+- **Mac: Continue from iPhone** no longer waits up to about 50 s. It waits at most 12 s, then
+  says what's happening: continued, check your iPhone, handing over, or no answer yet. The
+  hand-back itself carries on after the action has returned. A Mac that isn't connected now
+  says so, instead of saying the iPhone couldn't be reached.
+- **Settings › Shortcuts:** the footer no longer suggests moving the music when headphones
+  connect; it links to the Shortcuts app and the guide.
+
+The table below is from 12 November. Two rows are out of date: Show in Now Playing (now Show on
+Lock Screen) has run in the background since 19 November and opens the app only when iOS
+refuses it the Lock Screen; Stop Showing is now Stop Showing on Lock Screen.
+
 ## Shortcuts actions, 12 November 2026 (evening)
 
 Every control in the app is also a Shortcuts action, in `iPhoneCompanion/App/Shortcuts/`: eleven in all. Ten of them are ready-made App Shortcuts (`SecondChairShortcuts`); Jump to Time is an action only. With no setup, these appear in the Shortcuts app under Second Chair and in Spotlight, can be put on the Action button, and answer to Siri phrases such as "Pause Second Chair" or "Next song in Second Chair". All of them can be used in your own shortcuts and automations.
