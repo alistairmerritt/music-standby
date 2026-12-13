@@ -536,11 +536,22 @@ public final class AppModel {
     private func apply(connection next: ConnectionState) async {
         let previous = connection
         connection = next
+        // So the widgets can say the Mac is asleep, not that it's playing.
+        if !isDemo, next != previous { WidgetSnapshot.markConnection(next) }
         switch policy.decision(from: previous, to: next) {
         case .keep: break
         case .startGrace: startGrace()
         case .cancelGrace: cancelGrace()
         case .end(let reason): await endSession(reason)
+        }
+    }
+
+    /// Whether the Mac is connected, as far as this connection says.
+    static func macConnected(_ connection: ConnectionState) -> Bool? {
+        switch connection {
+        case .connected: true
+        case .macOffline: false
+        default: nil
         }
     }
 
@@ -584,8 +595,9 @@ public final class AppModel {
         if updated.track == nil, let previous = attributes?.track { updated.track = previous }
         let previousArtworkID = attributes?.track?.artworkReference
         attributes = updated
-        // The Continue Listening widget's picture. Not the demo's songs.
-        if !isDemo { WidgetSnapshot.publish(updated) }
+        // The widgets' picture, with what the app knows of the connection.
+        // Not the demo's songs.
+        if !isDemo { WidgetSnapshot.publish(updated, connected: Self.macConnected(connection)) }
         let artworkID = updated.track?.artworkReference
         if artworkID != previousArtworkID {
             if let artworkID {
