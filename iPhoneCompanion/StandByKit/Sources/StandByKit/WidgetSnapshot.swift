@@ -39,12 +39,15 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// A word from a widget button, shown for a moment: a command that
     /// didn't go through, or one the Mac took but hasn't reported back on.
     public var note: WidgetNote?
+    /// The first songs of the Mac's Up Next, with the song they follow
+    /// (14 December 2026, for the large size). See `WidgetUpNext`.
+    public var upNext: WidgetUpNext?
 
     public init(macName: String, title: String? = nil, artist: String? = nil, album: String? = nil, artworkID: String? = nil,
                 macPlaying: Bool = false, onIPhone: Bool = false, updatedAt: Date = Date(), revision: UInt64? = nil,
                 elapsed: TimeInterval? = nil, capturedAt: Date? = nil, duration: TimeInterval? = nil,
                 canGoNext: Bool? = nil, canGoPrevious: Bool? = nil, macConnected: Bool? = nil, macAway: MacAway? = nil,
-                note: WidgetNote? = nil) {
+                note: WidgetNote? = nil, upNext: WidgetUpNext? = nil) {
         self.macName = macName
         self.title = title
         self.artist = artist
@@ -62,6 +65,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.macConnected = macConnected
         self.macAway = macAway
         self.note = note
+        self.upNext = upNext
     }
 
     /// The Continue Listening widget's kind, for reloads. Unchanged since 22
@@ -89,6 +93,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
                               onIPhone: !attributes.isPlaying && sameSong && (previous?.onIPhone ?? false), updatedAt: now,
                               revision: attributes.revision, elapsed: attributes.elapsedTime, capturedAt: attributes.timestamp,
                               duration: track.map(\.duration), canGoNext: attributes.canGoNext, canGoPrevious: attributes.canGoPrevious)
+            .carryingUpNext(from: previous)
     }
 
     /// The relay's state as a widget button read it, with the connection.
@@ -108,6 +113,10 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         } else {
             snapshot = WidgetSnapshot(macName: state.mac.name, updatedAt: now)
         }
+        if let playback = state.playback, let queue = WidgetUpNext(playback), queue.follows(title: snapshot.title, artist: snapshot.artist) {
+            snapshot.upNext = queue
+        }
+        snapshot = snapshot.carryingUpNext(from: previous)
         snapshot.macConnected = state.macConnected
         snapshot.macAway = state.macConnected ? nil : (state.macAway ?? .lost)
         if !state.macConnected { snapshot.macPlaying = false }
@@ -160,9 +169,14 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// From the Mac's latest attributes. `connected` when the caller knows
     /// (the app does). Otherwise what was known stays while the song and
     /// its playing or paused do; a change unknown before stays unknown.
-    public static func publish(_ attributes: MacPlaybackAttributes, connected: Bool? = nil, to defaults: UserDefaults = WidgetSnapshot.defaults) {
+    /// `message`, when the caller has the Mac's state, brings its Up Next.
+    public static func publish(_ attributes: MacPlaybackAttributes, connected: Bool? = nil, message: PlaybackMessage? = nil,
+                               to defaults: UserDefaults = WidgetSnapshot.defaults) {
         let previous = load(from: defaults)
         var snapshot = from(attributes, previous: previous)
+        if let message, let queue = WidgetUpNext(message), queue.follows(title: snapshot.title, artist: snapshot.artist) {
+            snapshot.upNext = queue
+        }
         if let connected {
             snapshot.macConnected = connected
         } else if let previous, previous.title == snapshot.title, previous.artist == snapshot.artist,
@@ -174,6 +188,18 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         // A note stays for its moment, unless the music has moved on.
         if let note = previous?.note, previous?.title == snapshot.title { snapshot.note = note }
         publish(snapshot, to: defaults)
+    }
+
+    /// A fresher Up Next for the same song, as the app reads it: the Mac sends
+    /// an edited queue at the same revision, without a push. Saved, and the
+    /// playback widget reloaded, only when its rows would change.
+    public static func publishUpNext(from message: PlaybackMessage, to defaults: UserDefaults = WidgetSnapshot.defaults, reload: Bool = true) {
+        guard var snapshot = load(from: defaults), let queue = WidgetUpNext(message),
+              queue.follows(title: snapshot.title, artist: snapshot.artist), queue != snapshot.upNext else { return }
+        snapshot.upNext = queue
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        defaults.set(data, forKey: key)
+        if reload { WidgetCenter.shared.reloadTimelines(ofKind: playbackKind) }
     }
 
     /// After a hand-over: the iPhone has the music (true) or the Mac has it back (false).

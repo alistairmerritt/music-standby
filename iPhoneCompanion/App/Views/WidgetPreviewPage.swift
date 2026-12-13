@@ -30,6 +30,9 @@ struct WidgetPreviewPage: View {
         case playbackSmall = "playback-small"
         case playbackMedium = "playback-medium"
         case playbackMediumNotes = "playback-medium-notes"
+        case playbackLarge = "playback-large"
+        case playbackLargeStates = "playback-large-states"
+        case playbackLargeMore = "playback-large-more"
         case coversBundled = "covers-bundled"
         case coversRange = "covers-range"
         case compare
@@ -41,6 +44,8 @@ struct WidgetPreviewPage: View {
     // Measured on the reference screenshot (iPhone 15 Pro, iOS 27).
     static let smallSide: CGFloat = 162.2
     static let mediumWidth: CGFloat = 343.6
+    /// Music's large widget on the same Home Screen.
+    static let largeHeight: CGFloat = 360
     static let gap: CGFloat = 19.2
     static let margin: CGFloat = 17.7
     static let cornerRadius: CGFloat = 24
@@ -103,6 +108,22 @@ struct WidgetPreviewPage: View {
                 tile(.macPlayback, Sample.nothing(), .systemMedium, "Nothing playing"),
                 tile(.macPlayback, nil, .systemMedium, "Not paired"),
             ]
+        case .playbackLarge:
+            return [
+                tile(.macPlayback, Sample.playing("low-sun"), .systemLarge, "Playing, with Up Next"),
+                tile(.macPlayback, Sample.paused("small-hours"), .systemLarge, "Paused"),
+            ]
+        case .playbackLargeStates:
+            return [
+                tile(.macPlayback, Sample.asleep("tidewater"), .systemLarge, "Mac asleep: no queue shown"),
+                tile(.macPlayback, Sample.playing("allotment", queue: .empty), .systemLarge, "Nothing queued"),
+            ]
+        case .playbackLargeMore:
+            return [
+                tile(.macPlayback, Sample.lastKnown("rooftop-season"), .systemLarge, "Last played: no queue shown"),
+                tile(.macPlayback, Sample.playing("ticket-hall", queue: .unreadable, note: WidgetNote(message: "No longer in Up Next")),
+                     .systemLarge, "Not connected to Music; a row's song gone"),
+            ]
         case .coversBundled:
             let covers = ["low-sun", "small-hours", "rooftop-season", "ticket-hall", "tidewater", "allotment"]
             return pairs(covers.map { (.continueListening, Sample.paused($0), $0) }, family: .systemSmall)
@@ -144,7 +165,8 @@ struct WidgetPreviewPage: View {
     /// container background and corner, and a label beneath.
     private func tile(_ kind: Kind, _ entry: MusicWidgetEntry?, _ family: WidgetFamily, _ label: String) -> AnyView {
         let entry = entry ?? MusicWidgetEntry(date: Date(), snapshot: nil, artwork: nil, tint: nil)
-        let width = family == .systemMedium ? Self.mediumWidth : Self.smallSide
+        let width = family == .systemSmall ? Self.smallSide : Self.mediumWidth
+        let height = family == .systemLarge ? Self.largeHeight : Self.smallSide
         return AnyView(VStack(spacing: 6) {
             Group {
                 switch kind {
@@ -153,8 +175,13 @@ struct WidgetPreviewPage: View {
                 }
             }
             .padding(Self.margin)
-            .frame(width: width, height: Self.smallSide)
-            .background { WidgetTintBackground(tint: entry.tint) }
+            .frame(width: width, height: height)
+            .background {
+                switch kind {
+                case .continueListening: WidgetTintBackground(tint: entry.tint)
+                case .macPlayback: MacPlaybackBackground(tint: entry.tint, familyOverride: family)
+                }
+            }
             .clipShape(.rect(cornerRadius: Self.cornerRadius, style: .continuous))
             .environment(\.colorScheme, .dark)
             Text(label)
@@ -198,20 +225,32 @@ private enum Sample {
         "allotment": ("Allotment", "The Small Holdings", "Allotment", 187),
     ]
 
-    private static func snapshot(_ cover: String, playing: Bool, updated: TimeInterval = 0, note: WidgetNote? = nil) -> WidgetSnapshot {
+    /// Up Next as the Mac might send it.
+    enum Queue { case demo, empty, unreadable }
+
+    private static func snapshot(_ cover: String, playing: Bool, updated: TimeInterval = 0, note: WidgetNote? = nil,
+                                 queue: Queue = .demo) -> WidgetSnapshot {
         let song = songs[cover] ?? songs["low-sun"]!
         let at = Date().addingTimeInterval(-updated)
+        var upNext = MusicWidgetEntry.demoUpNext(after: song.title, artist: song.artist)
+        switch queue {
+        case .demo: break
+        case .empty: upNext.songs = []
+        case .unreadable: upNext = WidgetUpNext(afterTitle: song.title, afterArtist: song.artist, songs: [], takesCommands: false, readable: false)
+        }
         return WidgetSnapshot(macName: "Mac", title: song.title, artist: song.artist, album: song.album,
                               artworkID: "mock-art-\(cover)", macPlaying: playing, updatedAt: at, revision: 1,
                               elapsed: 42, capturedAt: at, duration: song.duration, canGoNext: true, canGoPrevious: true,
-                              macConnected: true, note: note)
+                              macConnected: true, note: note, upNext: upNext)
     }
 
     private static func entry(_ snapshot: WidgetSnapshot) -> MusicWidgetEntry {
-        MusicWidgetEntry(date: Date(), snapshot: snapshot)
+        MusicWidgetEntry(date: Date(), snapshot: snapshot, upNext: true)
     }
 
-    static func playing(_ cover: String, note: WidgetNote? = nil) -> MusicWidgetEntry { entry(snapshot(cover, playing: true, note: note)) }
+    static func playing(_ cover: String, queue: Queue = .demo, note: WidgetNote? = nil) -> MusicWidgetEntry {
+        entry(snapshot(cover, playing: true, note: note, queue: queue))
+    }
     static func paused(_ cover: String, note: WidgetNote? = nil) -> MusicWidgetEntry { entry(snapshot(cover, playing: false, note: note)) }
     static func lastKnown(_ cover: String) -> MusicWidgetEntry { entry(snapshot(cover, playing: false, updated: 3_600)) }
 

@@ -198,4 +198,23 @@ enum WidgetImagery {
         let tint = ArtworkTint.cached(id: artworkID, in: WidgetSnapshot.defaults) { image?.cgImage }
         return (image, tint)
     }
+
+    /// Up Next's covers, by place, as cached (`QueueArtwork`): read here,
+    /// never fetched, since a widget's view can't wait. The demo's songs
+    /// have their bundled covers. A song with neither draws a plain square.
+    static func queueCovers(for upNext: WidgetUpNext?, pixels: CGFloat = 150) -> [Int: UIImage] {
+        guard let upNext else { return [:] }
+        let store = QueueArtwork(container: SharedContainer.appGroup())
+        var covers: [Int: UIImage] = [:]
+        for song in upNext.songs {
+            let data = song.catalogID.flatMap(store.cover(catalogID:)) ?? demoCover(title: song.title, artist: song.artist)
+            covers[song.position] = data.flatMap(UIImage.init(data:))?.preparingThumbnail(of: CGSize(width: pixels, height: pixels))
+        }
+        return covers
+    }
+
+    /// The bundled cover of one of the demo's invented songs.
+    private static func demoCover(title: String, artist: String) -> Data? {
+        MockLibrary.standard.tracks.first { $0.title == title && $0.artist == artist }?.artworkID.flatMap(MockArtwork.cover(id:))
+    }
 }
