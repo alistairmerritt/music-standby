@@ -32,7 +32,9 @@ struct ContinueFromPhoneIntent: AppIntent {
         // album that isn't in the library goes as the phone's setting says,
         // and Ask Every Time plays the song's station (28 November 2026).
         companion.continueFromPhone(canAsk: false)
-        guard let id = companion.handBack?.id else { return .result(value: .continued, dialog: "Continuing on your Mac.") }
+        // Every request sets `handBack`, so this shouldn't happen; if it
+        // does, nothing is known, and it isn't reported as continued.
+        guard let id = companion.handBack?.id else { throw ContinueFromPhoneError(message: "Second Chair couldn’t ask your iPhone. Try again.") }
         let started = ContinuousClock.now
         while true {
             switch HandBackShortcutAnswer.answer(for: companion.handBack, requestID: id, waited: started.duration(to: .now)) {
