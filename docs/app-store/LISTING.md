@@ -89,7 +89,7 @@ Your playlists, albums, stations and playback settings can come along too, with 
 
 Make it your own.
 
-Use Apple Shortcuts to bring your music between devices as part of your routine. Continue listening on your iPhone when you connect to CarPlay, or return to your Mac when you reconnect your headphones.
+Use Apple Shortcuts to bring your music between devices as part of your routine. Continue listening on your iPhone when you connect to CarPlay, then return to your Mac with one tap at your desk.
 
 What you'll need
 
