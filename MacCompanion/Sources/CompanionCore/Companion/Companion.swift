@@ -354,7 +354,7 @@ public final class Companion {
     private func requestHandBack(library: HandBackLibraryChoice?, remember: Bool?) {
         let id = UUID()
         guard connection.phase == .connected else {
-            handBack = HandBackProgress(id: id, status: .unreachable)
+            handBack = HandBackProgress(id: id, status: .unreachable, macOffline: true)
             recordHandBack("continue from iPhone: not connected to the relay")
             return
         }
@@ -1491,15 +1491,19 @@ public struct HandBackProgress: Equatable, Sendable {
     /// The library dialog is open for this request: the request has its
     /// answer from the phone, but the hand-over waits on the person.
     public var askingYou = false
+    /// Nothing was sent because this Mac isn't connected to the relay: the
+    /// Mac is the one that's offline, not the phone (14 December 2026).
+    public var macOffline = false
 
     public init(id: UUID, status: HandBackStatus? = nil, timedOut: Bool = false, library: HandBackLibraryChoice? = nil,
-                item: HandBackLibraryItem? = nil, askingYou: Bool = false) {
+                item: HandBackLibraryItem? = nil, askingYou: Bool = false, macOffline: Bool = false) {
         self.id = id
         self.status = status
         self.timedOut = timedOut
         self.library = library
         self.item = item
         self.askingYou = askingYou
+        self.macOffline = macOffline
     }
 
     /// Still under way, for the menu: no answer yet, or the dialog is open.
@@ -1511,6 +1515,7 @@ public struct HandBackProgress: Equatable, Sendable {
     /// One line for the menu and the Shortcuts action. Nil for a status this
     /// build doesn't know.
     public var message: String? {
+        if macOffline { return "This Mac isn’t connected, so your iPhone couldn’t be asked. Check that this Mac is online." }
         if timedOut { return "Your iPhone didn’t answer. Try again." }
         if askingYou { return "Waiting for your choice…" }
         if library == .add, status == .working { return "Adding it to your library…" }
