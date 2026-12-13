@@ -59,9 +59,15 @@ public struct PhoneSnapshot: Codable, Equatable, Sendable {
         guard let other else { return true }
         if track != other.track || playback != other.playback || artworkID != other.artworkID { return true }
         if activity?.settled() != other.activity?.settled() { return true }
+        // Seen again much later (Second Chair open a while): the widget's
+        // "Last played" would otherwise come at the old time.
+        if let mine = trustedUntil, let theirs = other.trustedUntil, mine.timeIntervalSince(theirs) > Self.revouchedAfter { return true }
         guard playback == .playing, let mine = expectedEnd, let theirs = other.expectedEnd else { return false }
         return abs(mine.timeIntervalSince(theirs)) > 30
     }
+
+    /// A look this much later than the last one is worth a reload.
+    static let revouchedAfter: TimeInterval = 5 * 60
 
     // MARK: What a widget can say
 

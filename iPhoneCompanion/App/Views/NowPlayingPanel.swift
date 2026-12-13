@@ -5,15 +5,13 @@ import SwiftUI
 private let seekLog = Logger(subsystem: "com.alistairmerritt.MusicStandBy", category: "seekbar")
 
 /// Where the Mac's song stands, for the panel's top label and its controls.
+///
+/// 14 December 2026 (adaptive listening): the iPhone's own states went.
+/// While this iPhone's session leads, Home shows its song instead, and the
+/// Mac's panel opens from a row below it, as it is: never greyed.
 enum NowPlayingMode: Equatable {
     /// The Mac's state is live: the full remote.
     case live
-    /// Apple Music on this iPhone plays the Mac's song, as after Continue on
-    /// iPhone. The Mac is paused, so its controls would mislead: hidden.
-    case onIPhone
-    /// Apple Music on this iPhone plays a different song. The Mac's song,
-    /// paused, with the remote as usual.
-    case iPhonePlaysOther(String?)
     /// The Mac can't be reached: the last song, without controls.
     case lastKnown
 }
@@ -23,7 +21,6 @@ enum NowPlayingMode: Equatable {
 struct NowPlayingPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.openURL) private var openURL
     @Environment(\.compactHome) private var compact
     @Environment(\.homeSpacing) private var homeSpacing
     let attributes: MacPlaybackAttributes?
@@ -39,44 +36,21 @@ struct NowPlayingPanel: View {
     /// What the label above the title says while the Mac's session is live:
     /// "Playing on Mac" or "Paused on Mac" only from a current state.
     var liveWording: MacSessionWording = .unconfirmed
+    /// With nothing anywhere, whether to say a song on this iPhone would show
+    /// too: only once Apple Music here can be read.
+    var emptyMentionsPhone = false
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
-    /// The label above the title ("Playing on Mac"), as laid out.
-    @State private var labelHeight: CGFloat = 24
 
     var body: some View {
         if let attributes, let track = attributes.track {
             VStack(alignment: .leading, spacing: spacing.songToControls) {
                 header(track: track)
                 switch mode {
-                case .live, .iPhonePlaysOther:
+                case .live:
                     controls(attributes: attributes, track: track)
-                    // The Mac's paused song while the iPhone plays another: its
-                    // controls aren't what's playing, so they step back (as
-                    // before the redesign, 17 November 2026).
-                    .disabled(dimsMacSong)
-                    .opacity(dimsMacSong ? 0.4 : 1)
-                    .transition(.blurReplace)
-                case .onIPhone:
-                    // The song's controls are in Apple Music now, so the way
-                    // there takes the remote's place, as Home's one accent;
-                    // Continue on Mac steps back (Alistair, 23 November 2026).
-                    VStack(spacing: 10) {
-                        Button {
-                            openURL(SystemMusicPhonePlayer.appURL)
-                        } label: {
-                            Label("Open Apple Music", systemImage: "arrow.up.forward.app")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        Text("Paused on Mac at \(Duration.seconds(attributes.elapsed(at: Date())), format: .time(pattern: .minuteSecond))")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .transition(.blurReplace)
+                        .transition(.blurReplace)
                 case .lastKnown:
                     if let attentionCard {
                         attentionCard.transition(.opacity)
@@ -91,8 +65,8 @@ struct NowPlayingPanel: View {
     /// Home's spacing, with its extra only while the controls show.
     private var spacing: HomeSpacing {
         switch mode {
-        case .live, .iPhonePlaysOther: homeSpacing
-        case .onIPhone, .lastKnown: homeSpacing.plain
+        case .live: homeSpacing
+        case .lastKnown: homeSpacing.plain
         }
     }
 
@@ -107,7 +81,7 @@ struct NowPlayingPanel: View {
     @ViewBuilder private func header(track: SessionTrack) -> some View {
         let stacked = typeSize.isAccessibilitySize
         HStack(alignment: stacked ? .top : .center, spacing: textToLibrary) {
-            song(track: track, stacked: stacked)
+            song(track: track)
             // Where Apple Music has its own song action, the star. Not for
             // the last song of a Mac that can't be reached.
             if let songActions, mode != .lastKnown {
@@ -161,61 +135,9 @@ struct NowPlayingPanel: View {
         }
     }
 
-    @ViewBuilder private func song(track: SessionTrack, stacked: Bool) -> some View {
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-                             : AnyLayout(HStackLayout(alignment: .songMiddle, spacing: 16))
-        let artworkSize = stacked ? 180 : spacing.artwork
-        layout {
-            HandoffArtwork {
-                Artwork(image: model.artwork, size: artworkSize)
-            }
-                // Greyed while the iPhone plays and the Mac is paused: this is
-                // the Mac's song, not what's playing (Alistair, 21 November 2026).
-                .saturation(dimsMacSong ? 0 : 1)
-                .opacity(dimsMacSong ? 0.5 : 1)
-            VStack(alignment: .leading, spacing: SongLabelPlacement.gap) {
-                if let label {
-                    label.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
-                        .padding(.trailing, -labelOverhang)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { labelHeight = $0 }
-                }
-                // Apple Music's player: the title and artist the same size,
-                // the title semibold, set line on line. The album, which
-                // Apple Music doesn't show, is a quieter third line
-                // (measured against Apple Music, 7 December 2026).
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(track.title)
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(2)
-                        // A title that nearly fits one line otherwise
-                        // truncates at large text sizes instead of wrapping.
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(track.artist)
-                        .font(.title3)
-                        .lineLimit(1)
-                    // Up to two lines in every state (8 December 2026): title 2,
-                    // artist 1 and album 2 stay within the artwork's height.
-                    Text(track.album)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 3)
-                }
-                .opacity(dimsMacSong ? 0.45 : 1)
-                // The title, artist and album keep their middle on the
-                // artwork's, with the label above them. The label never
-                // starts above the artwork's top (9 December 2026): when
-                // there isn't room, the text goes down instead.
-                .alignmentGuide(.songMiddle) { block in
-                    guard label != nil else { return block.height / 2 }
-                    return SongLabelPlacement.textMiddle(textHeight: block.height, labelHeight: labelHeight, artwork: artworkSize)
-                }
-            }
-            .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityElement(children: .combine)
+    private func song(track: SessionTrack) -> some View {
+        SongBlock(artwork: model.artwork, artworkSize: spacing.artwork, title: track.title, artist: track.artist,
+                  album: track.album, label: label, labelOverhang: labelOverhang, quiet: mode == .lastKnown)
     }
 
     /// How far the label above the title may run past the text column: over
@@ -227,44 +149,28 @@ struct NowPlayingPanel: View {
         return textToLibrary + 22 + LibraryButton.glyph / 2
     }
 
-    /// The iPhone plays while the Mac is paused: the Mac's song greys out.
-    private var dimsMacSong: Bool {
-        switch mode {
-        case .onIPhone, .iPhonePlaysOther: true
-        case .live, .lastKnown: false
-        }
-    }
-
     /// Above the title, where the music is, in every state (8 December 2026,
     /// direction R of the playback-source review). The Mac's own session in
-    /// plain words beside the Mac's symbol; a capsule when the music isn't
-    /// where it usually is. The same height either way, so nothing moves.
+    /// plain words beside the Mac's symbol; a capsule when it's the last
+    /// song of a Mac that can't be reached. The same height as every other
+    /// session's words, so nothing moves (`SongBlock.sessionWords`).
     private var label: StatusCapsule? {
         switch mode {
         case .live:
-            StatusCapsule(symbol: "laptopcomputer", text: liveWording.text, style: .plain, heightOf: Self.handOverWords)
-        case .onIPhone: StatusCapsule(symbol: "iphone", text: "Playing on iPhone", heightOf: Self.handOverWords)
-        case .iPhonePlaysOther(let title):
-            StatusCapsule(symbol: "iphone", text: title.map { "iPhone is playing “\($0)”" } ?? "iPhone is playing")
+            StatusCapsule(symbol: "laptopcomputer", text: liveWording.text, style: .plain, heightOf: SongBlock.sessionWords)
         case .lastKnown: StatusCapsule(symbol: "clock", text: "Last played on Mac")
         }
     }
-
-    /// What the label says as the Mac plays, pauses and hands over, each
-    /// as it shows. They share one height, so none of those moves the song:
-    /// at the larger accessibility sizes the capsule's "Playing on iPhone"
-    /// takes two lines where "Playing on Mac" takes one (9 December 2026).
-    private static let handOverWords: [StatusCapsule.Words] =
-        MacSessionWording.allCases.map { StatusCapsule.Words(symbol: "laptopcomputer", text: $0.text, style: .plain) }
-            + [StatusCapsule.Words(symbol: "iphone", text: "Playing on iPhone", style: .capsule)]
 
     private var emptyState: some View {
         HStack(alignment: .center, spacing: 16) {
             Artwork(image: nil, size: spacing.artwork)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Nothing playing on your Mac.")
+                // Either device's music shows here (14 December 2026).
+                Text(emptyMentionsPhone ? "Nothing playing." : "Nothing playing on your Mac.")
                     .font(.title3.weight(.semibold))
-                Text("Play something in Music and it’ll appear here.")
+                Text(emptyMentionsPhone ? "Play something in Music on your Mac or this iPhone, and it’ll appear here."
+                                        : "Play something in Music and it’ll appear here.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -344,7 +250,91 @@ struct StatusCapsule: View {
     }
 }
 
-private struct Artwork: View {
+/// A song beside its artwork, with where it's playing above the title: the
+/// Mac's on Home, and since 14 December 2026 this iPhone's, the same size in
+/// the same place, so the music moving between them moves nothing else.
+struct SongBlock: View {
+    let artwork: CGImage?
+    let artworkSize: CGFloat
+    let title: String
+    let artist: String
+    let album: String
+    let label: StatusCapsule?
+    /// How far the label may run past the text column (the +'s column).
+    var labelOverhang: CGFloat = 0
+    /// The last song of a Mac that can't be reached: secondary text.
+    var quiet = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The label above the title, as laid out.
+    @State private var labelHeight: CGFloat = 24
+
+    /// Every session's words above the title, at one height: the Mac's
+    /// playing, paused or unconfirmed, and this iPhone's. At the larger
+    /// accessibility sizes one may take two lines where another takes one,
+    /// so the tallest sets it (9 December 2026).
+    static let sessionWords: [StatusCapsule.Words] =
+        MacSessionWording.allCases.map { StatusCapsule.Words(symbol: "laptopcomputer", text: $0.text, style: .plain) }
+            + ["Playing on iPhone", "Paused on iPhone", "Last played on iPhone"].map {
+                StatusCapsule.Words(symbol: "iphone", text: $0, style: .plain)
+            }
+
+    var body: some View {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+                             : AnyLayout(HStackLayout(alignment: .songMiddle, spacing: 16))
+        let size = stacked ? 180 : artworkSize
+        layout {
+            HandoffArtwork {
+                Artwork(image: artwork, size: size)
+            }
+            VStack(alignment: .leading, spacing: SongLabelPlacement.gap) {
+                if let label {
+                    label.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                        .padding(.trailing, -labelOverhang)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { labelHeight = $0 }
+                }
+                // Apple Music's player: the title and artist the same size,
+                // the title semibold, set line on line. The album, which
+                // Apple Music doesn't show, is a quieter third line
+                // (measured against Apple Music, 7 December 2026).
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(2)
+                        // A title that nearly fits one line otherwise
+                        // truncates at large text sizes instead of wrapping.
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(artist)
+                        .font(.title3)
+                        .lineLimit(1)
+                    // Up to two lines in every state (8 December 2026): title 2,
+                    // artist 1 and album 2 stay within the artwork's height.
+                    if !album.isEmpty {
+                        Text(album)
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 3)
+                    }
+                }
+                // The title, artist and album keep their middle on the
+                // artwork's, with the label above them. The label never
+                // starts above the artwork's top (9 December 2026): when
+                // there isn't room, the text goes down instead.
+                .alignmentGuide(.songMiddle) { block in
+                    guard label != nil else { return block.height / 2 }
+                    return SongLabelPlacement.textMiddle(textHeight: block.height, labelHeight: labelHeight, artwork: size)
+                }
+            }
+            .foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct Artwork: View {
     let image: CGImage?
     let size: CGFloat
 

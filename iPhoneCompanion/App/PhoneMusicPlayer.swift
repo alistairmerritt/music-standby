@@ -1,6 +1,7 @@
 import MediaPlayer
 import MusicKit
 import StandByKit
+import UIKit
 
 /// Apple Music on this phone for Continue on iPhone, through MediaPlayer's
 /// system player. `setQueue(with:)` takes catalogue IDs (store IDs), and
@@ -67,8 +68,19 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
     func nowPlaying() -> PhoneNowPlaying? {
         guard MPMediaLibrary.authorizationStatus() == .authorized, let item = player.nowPlayingItem else { return nil }
         let id = item.playbackStoreID
+        // The song in full, for Home's iPhone session (14 December 2026).
         return PhoneNowPlaying(catalogID: id.isEmpty || id == "0" ? nil : id, position: player.currentPlaybackTime,
-                               isPlaying: player.playbackState == .playing, title: item.title)
+                               isPlaying: player.playbackState == .playing, title: item.title, artist: item.artist,
+                               album: item.albumTitle, duration: item.playbackDuration,
+                               isStopped: player.playbackState == .stopped, lastPlayedDate: item.lastPlayedDate)
+    }
+
+    /// The playing song's cover, from the library item, when it has one: a
+    /// song played from the catalogue outside the library often doesn't
+    /// (`PhoneListening` asks Apple Music's catalogue then).
+    func artwork(side: CGFloat) -> CGImage? {
+        guard MPMediaLibrary.authorizationStatus() == .authorized, let artwork = player.nowPlayingItem?.artwork else { return nil }
+        return artwork.image(at: CGSize(width: side, height: side))?.cgImage
     }
 
     func pause() { player.pause() }

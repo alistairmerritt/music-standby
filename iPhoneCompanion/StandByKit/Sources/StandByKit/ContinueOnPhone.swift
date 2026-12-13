@@ -225,7 +225,7 @@ public struct PhoneNowPlaying: Equatable, Sendable {
 
     /// Whether this is still the song `track` names: what a hand-over or a
     /// widget's button checks before it acts on the song it showed.
-    public func isPlaying(_ track: ListeningTrack) -> Bool {
+    public func isSong(_ track: ListeningTrack) -> Bool {
         self.track.map { $0.isSameSong(as: track) } ?? false
     }
 }

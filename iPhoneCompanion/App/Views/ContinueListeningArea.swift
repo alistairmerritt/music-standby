@@ -1,77 +1,117 @@
 import StandByKit
 import SwiftUI
 
-/// Continue on iPhone and Continue on Mac on Home: the one prominent
-/// button, and a second when both directions are open (21 November 2026
-/// redesign). Which directions are offered is decided exactly as before
-/// (`HandoffSection` until then); only the presentation changed:
-/// - a direction that can't be used now is left out rather than greyed;
-/// - with nothing wrong there's no status row; a problem shows as a note
-///   with its fix, in place of the buttons it stops.
+/// What one of Home's Continue Listening buttons does (14 December 2026,
+/// adaptive listening). Each acts on the song Home shows above it, the
+/// session that leads (`ListeningState`): moving it to the other device
+/// comes first, carrying on where it is comes second.
+enum ContinueAction: Hashable {
+    /// Continue on iPhone under the Mac's song: that song moves here.
+    case macToPhone
+    /// Continue on Mac under this iPhone's song: that song moves to the Mac.
+    case phoneToMac
+    /// Continue on Mac under the Mac's own paused song: it plays on there.
+    case resumeMac
+    /// Continue on iPhone under this iPhone's paused song: it plays on here.
+    case resumePhone
+    /// Open Apple Music, where the iPhone's song has its controls.
+    case openMusic
+
+    var direction: HandoffDirection? {
+        switch self {
+        case .macToPhone: .toPhone
+        case .phoneToMac: .toMac
+        case .resumeMac, .resumePhone, .openMusic: nil
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .macToPhone, .resumePhone: "Continue on iPhone"
+        case .phoneToMac, .resumeMac: "Continue on Mac"
+        case .openMusic: "Open Apple Music"
+        }
+    }
+
+    var workingTitle: String {
+        switch self {
+        case .macToPhone, .resumePhone: "Continuing on iPhone…"
+        case .phoneToMac, .resumeMac: "Continuing on Mac…"
+        case .openMusic: title
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .macToPhone, .resumePhone: "iphone"
+        case .phoneToMac, .resumeMac: "laptopcomputer"
+        case .openMusic: "arrow.up.forward.app"
+        }
+    }
+}
+
+/// A hand-over's progress and what it ended with, kept by Home rather than
+/// by the buttons: as the music moves, the buttons move between the floor
+/// (under the Mac's song) and the iPhone's song, and the words and the
+/// library question go with them.
+@MainActor
+@Observable
+final class ContinueListeningRun {
+    struct Outcome: Equatable {
+        var text: String
+        var isFailure: Bool
+    }
+
+    var working: ContinueAction?
+    var result: Outcome?
+    /// Continue on Mac's question about the library, while it's open.
+    var libraryPrompt: LibraryPrompt?
+    /// The last hand-over stopped with nothing moved (Cancel): no ripple, no words.
+    @ObservationIgnored var stoppedQuietly = false
+
+    /// The sheet answers Cancel itself when it goes (`LibraryChoiceSheet`):
+    /// by now SwiftUI has cleared `libraryPrompt`, so there's nothing to answer here.
+    func libraryPromptClosed() {
+        libraryPrompt?.answer(.cancel)
+        libraryPrompt = nil
+    }
+}
+
+/// Home's Continue Listening: the one prominent button, and a quieter second
+/// (21 November 2026 redesign; 14 December 2026, adaptive listening).
+/// - Under the Mac's song: Continue on iPhone moves it here; while the Mac
+///   is paused, Continue on Mac plays it on there.
+/// - Under this iPhone's song: Continue on Mac moves it to the Mac; Open
+///   Apple Music while it plays, or Continue on iPhone while it's paused.
+///
+/// Both always act on the song shown, and check it's still the song before
+/// they do. A direction that can't be used now is left out, except Continue
+/// on Mac under the iPhone's song, which waits greyed while the Mac is
+/// away, so the iPhone's buttons don't come and go with the Mac. With
+/// nothing wrong there's no status row; a problem shows as a note with its
+/// fix, in place of the buttons it stops.
 struct ContinueListeningArea: View {
     @Environment(AppModel.self) private var model
-    let player: SystemMusicPhonePlayer
-    @Binding var here: PhoneNowPlaying?
+    @Environment(\.openURL) private var openURL
+    let runner: ContinueListeningRun
+    /// The sessions, and which leads: the buttons are for its song.
+    let listening: ListeningState
+    /// The Mac's state is current, so it can be asked to play.
+    let macIsLive: Bool
+    /// Why the Mac can't be asked now, in a few words; nil while it can.
+    var macAwayReason: String? = nil
     /// Whether Continue Listening can work, and what to do if not. Nil when
     /// there's nothing to say yet.
     let status: ContinueListeningStatus?
     let allowAppleMusic: (_ canAsk: Bool) async -> Void
     /// Continue Listening's setup, from the first run.
     let setUp: () -> Void
-    /// Both directions quiet, when Home's accent is elsewhere (Open Apple Music).
-    var quiet = false
 
-    private typealias Direction = HandoffDirection
-    @State private var working: Direction?
-    @State private var result: (text: String, isFailure: Bool)?
-    /// Continue on Mac's question about the library, while it's open.
-    @State private var libraryPrompt: LibraryPrompt?
-    /// The last hand-over stopped with nothing moved (Cancel): no ripple, no words.
-    @State private var stoppedQuietly = false
-
-    // Just after a hand-over lands, where the music went (HandoffMoment).
-    private var assumed: Bool? { HandoffMoment.shared.assumesPhonePlays }
-    private var macPlaying: Bool {
-        if let assumed { return !assumed }
-        return model.attributes?.isPlaying == true
-    }
-    private var phonePlaying: Bool {
-        if let assumed { return assumed }
-        #if DEBUG
-        if ScreenshotMode.iPhonePlaying { return true }
-        #endif
-        return here?.isPlaying == true
-    }
-    private var phoneSongInMacQueue: Bool {
-        if assumed == true { return true }
-        #if DEBUG
-        if ScreenshotMode.iPhonePlaying { return true }
-        #endif
-        return model.macQueuePosition(of: here?.catalogID) != nil
-    }
-    /// Any Apple Music song can go to the Mac: one its queue doesn't have goes as its station.
-    private var phoneHasAppleMusicSong: Bool {
-        if assumed == true { return true }
-        #if DEBUG
-        if ScreenshotMode.iPhonePlaying { return true }
-        #endif
-        return here?.catalogID != nil
-    }
-
-    // The rules as they were: offered, then open.
-    /// Whenever the Mac's song can move.
-    private var showsContinueOnPhone: Bool {
-        #if DEBUG
-        // Screenshots of nothing playing hide the demo Mac's song, as a real Mac would have none.
-        if HomeScreenshot.nothingPlaying { return false }
-        #endif
-        return model.canContinueOnPhone
-    }
-    /// While the phone plays, or when its paused song is one the Mac has; not
-    /// for whatever Apple Music here last played long ago.
-    private var showsContinueOnMac: Bool { phonePlaying || phoneSongInMacQueue }
-    private var continueOnPhoneOpen: Bool { !(phonePlaying && !macPlaying) }
-    private var continueOnMacOpen: Bool { phoneHasAppleMusicSong && !(macPlaying && !phonePlaying) }
+    private var phone: PhoneListening { .shared }
+    private var player: SystemMusicPhonePlayer { phone.player }
+    private var shown: DeviceSession? { listening.primarySession }
+    private var macPlaying: Bool { listening.mac?.isPlaying == true }
+    private var phonePlaying: Bool { listening.iPhone?.isPlaying == true }
 
     /// A status that stops both directions: the Mac's Music isn't connected,
     /// or Apple Music here isn't allowed.
@@ -82,27 +122,57 @@ struct ContinueListeningArea: View {
         }
     }
 
-    private var toPhone: Bool { !blocked && status != .needsAppleMusic && showsContinueOnPhone && continueOnPhoneOpen }
-    /// Continue on Mac stays in place while it's on offer and only greys out
-    /// while the Mac plays, so pausing and playing the Mac doesn't make it come
-    /// and go and move everything below it (Alistair, 23 November 2026).
-    private var toMac: Bool { !blocked && showsContinueOnMac && phoneHasAppleMusicSong }
-    private var toMacEnabled: Bool { continueOnMacOpen }
+    /// The Mac's song can move here: not when this iPhone already plays it.
+    private var offersMacToPhone: Bool {
+        #if DEBUG
+        // Screenshots of nothing playing hide the demo Mac's song, as a real Mac would have none.
+        if HomeScreenshot.nothingPlaying { return false }
+        #endif
+        guard !blocked, status != .needsAppleMusic, macIsLive, model.canContinueOnPhone, let mac = listening.mac else { return false }
+        return !(phonePlaying && listening.iPhone?.track.isSameSong(as: mac.track) == true)
+    }
+
+    /// Any Apple Music song can go to the Mac: one its queue doesn't have
+    /// goes as its station. Not a song of this iPhone's own, outside Apple Music.
+    private var offersPhoneToMac: Bool {
+        !blocked && listening.iPhone?.track.catalogID != nil
+    }
+
+    /// The buttons shown, moving the song first.
+    private var order: [ContinueAction] {
+        guard let shown else { return [] }
+        switch shown.device {
+        case .mac:
+            var actions: [ContinueAction] = []
+            if offersMacToPhone { actions.append(.macToPhone) }
+            if macIsLive, !shown.isPlaying { actions.append(.resumeMac) }
+            return actions
+        case .iPhone:
+            var actions: [ContinueAction] = []
+            if offersPhoneToMac { actions.append(.phoneToMac) }
+            actions.append(shown.isPlaying ? .openMusic : .resumePhone)
+            return actions
+        }
+    }
+
+    private func isEnabled(_ action: ContinueAction) -> Bool {
+        action == .phoneToMac ? macIsLive : true
+    }
 
     var body: some View {
         VStack(spacing: 14) {
             // A problem shows only when there is something to continue.
-            if showsContinueOnPhone || showsContinueOnMac, let note { note }
-            // Moving back comes first while the iPhone has the music. The
-            // buttons are slots, not directions: through a hand-over the first
-            // button stays the same button and morphs, its words, symbol and
-            // colour changing in place, rather than one button fading out for
-            // another to fade in (Alistair, 23 November 2026: "much more fluid").
-            ForEach(Array(order.enumerated()), id: \.offset) { slot, direction in
-                action(direction, prominent: slot == 0)
+            if listening.primary != nil, let note { note }
+            // The buttons are slots, not actions: through a hand-over the
+            // first button stays the same button and morphs, its words,
+            // symbol and colour changing in place, rather than one button
+            // fading out for another to fade in (Alistair, 23 November 2026:
+            // "much more fluid").
+            ForEach(Array(order.enumerated()), id: \.offset) { slot, action in
+                button(action, prominent: slot == 0)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
             }
-            if let result {
+            if let result = runner.result {
                 Text(result.text)
                     .font(.footnote)
                     .foregroundStyle(result.isFailure ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
@@ -113,74 +183,46 @@ struct ContinueListeningArea: View {
         }
         // One spring for all of it, the same as the panel's, with no delays.
         .animation(.smooth(duration: 0.45), value: order)
-        .animation(.smooth(duration: 0.45), value: quiet)
-        .animation(.smooth(duration: 0.45), value: toMacEnabled)
-        .animation(.smooth(duration: 0.45), value: working)
-        .animation(.smooth(duration: 0.45), value: result?.text)
-        .onChange(of: [macPlaying, phonePlaying]) { result = nil }
-        // Swiped away without a choice: Cancel.
-        .sheet(item: $libraryPrompt, onDismiss: { libraryPromptClosed() }) { LibraryChoiceSheet(prompt: $0) }
+        .animation(.smooth(duration: 0.45), value: macIsLive)
+        .animation(.smooth(duration: 0.45), value: runner.working)
+        .animation(.smooth(duration: 0.45), value: runner.result)
+        .onChange(of: [macPlaying, phonePlaying]) { runner.result = nil }
         #if DEBUG
         .onChange(of: DemoHandover.shared.autoRuns) {
-            Task { await run(DemoHandover.shared.autoDirection) }
+            Task { await run(DemoHandover.shared.autoDirection == .toPhone ? .macToPhone : .phoneToMac) }
         }
         #endif
     }
 
-    /// The buttons shown, the one to use most likely first.
-    private var order: [Direction] {
-        var shown: [Direction] = []
-        if phonePlaying {
-            if toMac { shown.append(.toMac) }
-            if toPhone { shown.append(.toPhone) }
-        } else {
-            if toPhone { shown.append(.toPhone) }
-            if toMac { shown.append(.toMac) }
-        }
-        return shown
-    }
-
-    private func action(_ direction: Direction, prominent: Bool) -> some View {
-        let toPhone = direction == .toPhone
-        let title = toPhone ? "Continue on iPhone" : "Continue on Mac"
-        let symbol = toPhone ? "iphone" : "laptopcomputer"
-        // "will pause" only when the other side is playing (Alistair, 23 November 2026).
-        let detail: String = if toPhone {
-            (model.macSongHasNoCatalogID
-                ? "Finds this song in Apple Music and picks up from the same point."
-                : "Picks up here from the same point.")
-                + (macPlaying ? " Your Mac will pause." : "")
-        } else {
-            phoneSongInMacQueue
-                ? "Picks up on your Mac from the same point." + (phonePlaying ? " Your iPhone will pause." : "")
-                : "Picks up on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station."
-        }
+    private func button(_ action: ContinueAction, prominent: Bool) -> some View {
+        let enabled = isEnabled(action)
+        let detail = detail(for: action)
         return VStack(spacing: 8) {
             Button {
-                Task { await run(direction) }
+                Task { await run(action) }
             } label: {
                 HStack(spacing: 8) {
-                    if working == direction {
+                    if runner.working == action {
                         ProgressView()
                             .transition(.opacity.combined(with: .scale(scale: 0.6)))
                     } else {
-                        Image(systemName: symbol)
+                        Image(systemName: action.symbol)
                             .contentTransition(.symbolEffect(.replace))
                             .transition(.opacity.combined(with: .scale(scale: 0.6)))
                     }
-                    Text(working == direction ? (toPhone ? "Continuing on iPhone…" : "Continuing on Mac…") : title)
+                    Text(runner.working == action ? action.workingTitle : action.title)
                         .contentTransition(.interpolate)
                 }
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(ContinueButtonStyle(prominent: prominent && !quiet))
-            .disabled(working != nil || (direction == .toMac && !toMacEnabled))
+            .buttonStyle(ContinueButtonStyle(prominent: prominent))
+            .disabled(runner.working != nil || !enabled)
             .accessibilityHint(detail)
-            if result == nil {
-                // Home keeps this area on the floor (8 December 2026), so a
+            if runner.result == nil {
+                // Home keeps this area where it is through a hand-over, so a
                 // line more or less here would move the button above it. Two
-                // lines held: the tapped button stays put through a
-                // hand-over, whichever words come under it.
+                // lines held: the tapped button stays put, whichever words
+                // come under it.
                 ZStack(alignment: .top) {
                     Text(verbatim: "\n").font(.footnote).hidden()
                     Text(detail)
@@ -189,16 +231,102 @@ struct ContinueListeningArea: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .contentTransition(.interpolate)
-                        .opacity(direction == .toMac && !toMacEnabled ? 0.5 : 1)
+                        .opacity(enabled ? 1 : 0.5)
                 }
                 .accessibilityHidden(true)
             }
         }
     }
 
-    private func run(_ direction: Direction) async {
-        working = direction
-        result = nil
+    /// What will happen, including what will pause and what will be
+    /// replaced, so nothing needs confirming. "Will pause" only when the
+    /// other side is playing (Alistair, 23 November 2026).
+    private func detail(for action: ContinueAction) -> String {
+        switch action {
+        case .macToPhone:
+            if phonePlaying { return "Replaces what’s playing on this iPhone." + (macPlaying ? " Your Mac will pause." : "") }
+            return (model.macSongHasNoCatalogID
+                ? "Finds this song in Apple Music and picks up from the same point."
+                : "Picks up here from the same point.")
+                + (macPlaying ? " Your Mac will pause." : "")
+        case .phoneToMac:
+            if let macAwayReason, !macIsLive { return macAwayReason }
+            let iPhoneWillPause = phonePlaying ? " Your iPhone will pause." : ""
+            if macPlaying { return "Replaces what’s playing on your Mac." + iPhoneWillPause }
+            return model.macQueuePosition(of: listening.iPhone?.track.catalogID) != nil
+                ? "Picks up on your Mac from the same point." + iPhoneWillPause
+                : "Picks up on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station."
+        case .resumeMac: return "Plays on your Mac from where it paused."
+        case .resumePhone: return "Plays on this iPhone from where it paused."
+        case .openMusic: return "Pause, skip and more are in Apple Music."
+        }
+    }
+
+    // MARK: Running
+
+    private func run(_ action: ContinueAction) async {
+        switch action {
+        case .openMusic:
+            openURL(SystemMusicPhonePlayer.appURL)
+        case .resumeMac:
+            await resumeMac()
+        case .resumePhone:
+            resumePhone()
+        case .macToPhone, .phoneToMac:
+            await handOver(action)
+        }
+    }
+
+    /// The song shown, still the Mac's: then it plays on.
+    private func resumeMac() async {
+        guard let shown, shown.device == .mac else { return }
+        runner.result = nil
+        guard model.macTrack.map({ $0.title == shown.track.title && $0.artist == shown.track.artist }) == true else {
+            runner.result = .init(text: "The song on your Mac changed. Try again.", isFailure: true)
+            return
+        }
+        runner.working = .resumeMac
+        await model.send(.play)
+        runner.working = nil
+    }
+
+    /// The song shown, still this iPhone's: then Apple Music plays on.
+    private func resumePhone() {
+        guard let shown, shown.device == .iPhone else { return }
+        runner.result = nil
+        let here = phone.readNow(macTrack: model.macTrack)
+        guard here?.isSong(shown.track) == true else {
+            phone.set(here)
+            runner.result = .init(text: "The song on this iPhone changed. Try again.", isFailure: true)
+            return
+        }
+        #if DEBUG
+        if ScreenshotMode.stagesPhone { return }
+        #endif
+        player.resume()
+        phone.set(player.nowPlaying())
+    }
+
+    private func handOver(_ action: ContinueAction) async {
+        guard let direction = action.direction, let shown else { return }
+        runner.working = action
+        runner.result = nil
+        // The song shown is the song that moves. Checked before anything
+        // starts: Apple Music here, or the Mac, may have moved on since
+        // Home last looked.
+        if direction == .toMac {
+            let here = phone.readNow(macTrack: model.macTrack)
+            guard here?.isSong(shown.track) == true else {
+                phone.set(here)
+                runner.result = .init(text: "The song on this iPhone changed. Try again.", isFailure: true)
+                runner.working = nil
+                return
+            }
+        } else if model.macTrack.map({ $0.title == shown.track.title && $0.artist == shown.track.artist }) != true {
+            runner.result = .init(text: "The song on your Mac changed. Try again.", isFailure: true)
+            runner.working = nil
+            return
+        }
         HandoffMoment.shared.begin(direction)
         // The ripple and the firm tap land the moment the music moves, while
         // the hand-over finishes off (HandoffMoment, 23 November 2026).
@@ -206,21 +334,23 @@ struct ContinueListeningArea: View {
         let arrived: @MainActor () -> Void = {
             guard !landed else { return }
             landed = true
+            // Chosen just now, so the iPhone's session leads from here.
+            if direction == .toPhone { PhoneListening.shared.chose() }
             HandoffMoment.shared.land(direction)
         }
-        let outcome: (text: String, isFailure: Bool)?
+        let outcome: ContinueListeningRun.Outcome?
         #if DEBUG
         if ScreenshotMode.isOn {
-            outcome = await DemoHandover.shared.run(direction, model: model, arrived: arrived)
+            outcome = await DemoHandover.shared.run(direction, model: model, arrived: arrived).map { .init(text: $0.text, isFailure: $0.isFailure) }
         } else {
             outcome = direction == .toPhone ? await continueHere(arrived) : await sendBack(arrived)
         }
         #else
         outcome = direction == .toPhone ? await continueHere(arrived) : await sendBack(arrived)
         #endif
-        result = outcome
-        if stoppedQuietly {
-            stoppedQuietly = false
+        runner.result = outcome
+        if runner.stoppedQuietly {
+            runner.stoppedQuietly = false
             HandoffMoment.shared.fail()
         } else if outcome == nil || outcome?.isFailure == false {
             arrived()
@@ -230,20 +360,23 @@ struct ContinueListeningArea: View {
             // It moved, then something failed (the Mac wouldn't pause): show what's real.
             HandoffMoment.shared.forgetAssumption()
         }
-        here = player.nowPlaying()
-        working = nil
+        phone.set(phone.readNow(macTrack: model.macTrack))
+        runner.working = nil
     }
 
-    private func continueHere(_ arrived: @escaping @MainActor () -> Void) async -> (text: String, isFailure: Bool)? {
-        switch await model.continueOnPhone(with: player, arrived: arrived) {
-        case .unavailable: ("This song couldn’t be found in Apple Music.", true)
-        case .notAllowed: ("Allow access to Apple Music in Settings to continue listening on your iPhone.", true)
-        case .didNotStart: (ContinueOutcome.didNotStartMessage(here: player.nowPlaying()), true)
-        // Stays here (17 November 2026): Home says the song is on the
-        // iPhone, and Continue on Mac is at hand. The Shortcuts action
-        // still opens Music unless told not to.
+    private func continueHere(_ arrived: @escaping @MainActor () -> Void) async -> ContinueListeningRun.Outcome? {
+        // The Mac's song, always: not Apple Music here resumed, as the
+        // untouched-Mac shortcut would (`Handover.continueOnPhone`).
+        switch await model.continueOnPhone(with: player, takesTheMacsSong: true, arrived: arrived) {
+        case .unavailable: .init(text: "This song couldn’t be found in Apple Music.", isFailure: true)
+        case .notAllowed: .init(text: "Allow access to Apple Music in Settings to continue listening on your iPhone.", isFailure: true)
+        case .didNotStart: .init(text: ContinueOutcome.didNotStartMessage(here: player.nowPlaying()), isFailure: true)
+        // Stays here (17 November 2026): Home shows the song on the iPhone,
+        // and Continue on Mac is at hand. The Shortcuts action still opens
+        // Music unless told not to.
         case .continued, .macStillPlaying, .resumedHere, .alreadyPlayingHere: nil
-        case .continuedWithoutMac(let away): (ContinueOutcome.withoutMacMessage(away, title: model.attributes?.track?.title), false)
+        case .continuedWithoutMac(let away):
+            .init(text: ContinueOutcome.withoutMacMessage(away, title: model.attributes?.track?.title), isFailure: false)
         }
     }
 
@@ -253,32 +386,25 @@ struct ContinueListeningArea: View {
     private func askLibrary(_ question: LibraryQuestion) async -> LibraryAnswer {
         HandoffMoment.shared.fail()
         // A sheet from an earlier question that's somehow still open is that question's Cancel.
-        libraryPrompt?.answer(.cancel)
+        runner.libraryPrompt?.answer(.cancel)
         // A second question (adding failed) comes just after the first sheet
         // went: give its dismissal time to finish, so the new one shows.
         if question.addFailed { try? await Task.sleep(for: .milliseconds(450)) }
-        let answer = await LibraryPrompt.ask(question) { libraryPrompt = $0 }
-        libraryPrompt = nil
+        let answer = await LibraryPrompt.ask(question) { runner.libraryPrompt = $0 }
+        runner.libraryPrompt = nil
         if answer != .cancel { HandoffMoment.shared.begin(.toMac) }
         return answer
     }
 
-    /// The sheet answers Cancel itself when it goes (`LibraryChoiceSheet`):
-    /// by now SwiftUI has cleared `libraryPrompt`, so there's nothing to answer here.
-    private func libraryPromptClosed() {
-        libraryPrompt?.answer(.cancel)
-        libraryPrompt = nil
-    }
-
-    private func sendBack(_ arrived: @escaping @MainActor () -> Void) async -> (text: String, isFailure: Bool)? {
+    private func sendBack(_ arrived: @escaping @MainActor () -> Void) async -> ContinueListeningRun.Outcome? {
         let outcome = await model.sendBackToMac(with: player, askLibrary: { await askLibrary($0) }, arrived: arrived)
         // Say only what's true now: headphones moving over can pause Apple Music here by themselves.
         let stillHere = player.nowPlaying()?.isPlaying == true ? " Music is still playing on your iPhone." : ""
-        if [.cancelled, .needsLibraryChoice, .libraryAddFailed].contains(outcome) { stoppedQuietly = true }
+        if [.cancelled, .needsLibraryChoice, .libraryAddFailed].contains(outcome) { runner.stoppedQuietly = true }
         return switch outcome {
-        case .sentAsStation: ("Your Mac is playing the station, which started with another song.", false)
-        case .macRefused: ("Couldn’t start playback on your Mac." + stillHere, true)
-        case .macDidNotStart: ("Your Mac didn’t respond. Try again." + stillHere, true)
+        case .sentAsStation: .init(text: "Your Mac is playing the station, which started with another song.", isFailure: false)
+        case .macRefused: .init(text: "Couldn’t start playback on your Mac." + stillHere, isFailure: true)
+        case .macDidNotStart: .init(text: "Your Mac didn’t respond. Try again." + stillHere, isFailure: true)
         case .sentBack, .nothingPlayingHere: nil
         // Cancel: nothing moved, and the person knows why (marked above).
         case .cancelled, .needsLibraryChoice, .libraryAddFailed: nil
@@ -301,9 +427,11 @@ struct ContinueListeningArea: View {
                    text: "Continue Listening plays your music in Apple Music on this iPhone.",
                    button: canAsk ? "Allow" : "Open Settings") { Task { await allowAppleMusic(canAsk) } }
         case .needsAppleMusic?:
-            // Continue on Mac may still be open, so a quiet line, not a box.
-            Notice(symbol: nil, title: nil,
-                   text: "Continue on iPhone needs an Apple Music subscription.", button: nil, action: nil)
+            // Only under the Mac's song, where Continue on iPhone would be:
+            // a quiet line, not a box.
+            listening.primary == .mac
+                ? Notice(symbol: nil, title: nil, text: "Continue on iPhone needs an Apple Music subscription.", button: nil, action: nil)
+                : nil
         case .ready?, nil:
             nil
         }

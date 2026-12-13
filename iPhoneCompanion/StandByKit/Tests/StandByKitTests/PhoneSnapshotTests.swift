@@ -53,6 +53,33 @@ import Testing
         #expect(seeked.looksDifferent(from: snapshot))
     }
 
+    @Test func aPausedSongSeenAgainMuchLaterIsWorthAReload() {
+        let snapshot = PhoneSnapshot(track: song, playback: .paused, position: 60, seenAt: t0)
+        var again = snapshot
+        again.seenAt = t0.addingTimeInterval(60)
+        #expect(!again.looksDifferent(from: snapshot))
+        again.seenAt = t0.addingTimeInterval(PhoneSnapshot.revouchedAfter + 1)
+        #expect(again.looksDifferent(from: snapshot), "its Last played would come at the old time")
+    }
+
+    @Test func thePhonesReadingAsASession() {
+        let here = PhoneNowPlaying(catalogID: "1799999999", position: 30, isPlaying: false, title: "Morning Ferry",
+                                   artist: "Fen Lights", album: "Crossings", duration: 200)
+        #expect(here.track == song)
+        #expect(here.playback == .paused)
+        #expect(here.isSong(song))
+        #expect(!here.isSong(ListeningTrack(title: "Morning Ferry", artist: "Fen Lights", catalogID: "1700000000")),
+                "another catalogue ID is another song, whatever its name")
+        var stopped = here
+        stopped.isStopped = true
+        #expect(stopped.playback == .stopped)
+        stopped.isPlaying = true
+        #expect(stopped.playback == .playing)
+        let untitled = PhoneNowPlaying(catalogID: "1799999999", position: 0, isPlaying: true)
+        #expect(untitled.track == nil, "nothing to show without a title")
+        #expect(!untitled.isSong(song))
+    }
+
     @Test func thePrimaryIsSaved() {
         let defaults = defaults()
         #expect(ListeningPrimary.load(from: defaults) == nil)
