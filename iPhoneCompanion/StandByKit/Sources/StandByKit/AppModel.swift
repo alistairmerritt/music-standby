@@ -573,6 +573,7 @@ public final class AppModel {
            Self.sameExceptUpNext(previous, message) {
             latestMessage = message
             updateUpNext(from: message)
+            if !isDemo { WidgetSnapshot.publishUpNext(from: message) }
             return
         }
         latestMessage = message
@@ -597,7 +598,7 @@ public final class AppModel {
         attributes = updated
         // The widgets' picture, with what the app knows of the connection.
         // Not the demo's songs.
-        if !isDemo { WidgetSnapshot.publish(updated, connected: Self.macConnected(connection)) }
+        if !isDemo { WidgetSnapshot.publish(updated, connected: Self.macConnected(connection), message: message) }
         let artworkID = updated.track?.artworkReference
         if artworkID != previousArtworkID {
             if let artworkID {

@@ -20,7 +20,11 @@ struct MacPlaybackView: View {
 
     var body: some View {
         Group {
-            if family == .systemMedium { medium } else { small }
+            switch family {
+            case .systemLarge: MacPlaybackLargeView(entry: entry)
+            case .systemMedium: medium
+            default: small
+            }
         }
         .dynamicTypeSize(...WidgetDesign.largestType)
     }

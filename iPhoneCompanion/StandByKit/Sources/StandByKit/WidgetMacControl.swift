@@ -67,23 +67,44 @@ public struct WidgetMacControl: Sendable {
     }
 
     public func perform(_ command: Command) async throws -> Outcome {
-        var state = try await client.fetchSession(timeout: Self.readTimeout)
+        let state = try await client.fetchSession(timeout: Self.readTimeout)
         guard command != .refresh else { return Outcome(state: state, confirmed: true) }
-        guard state.macConnected else { throw MacAway(state: state) }
-        guard state.playback?.track != nil else { throw TransportError.commandRejected(.noSession) }
         let kind: CommandKind = switch command {
         case .playPause: state.playback?.state == .playing ? .pause : .play
         case .next: .next
         case .previous: .previous
         case .refresh: .play // unreachable
         }
+        return try await send(after: state) { RemoteCommand(kind: kind, issuedAt: $0) }
+    }
+
+    /// Plays a song from Up Next, named as the widget showed it (14 December
+    /// 2026). The command carries the song's title and catalogue ID as well as
+    /// its place, so if Up Next has moved since the widget's read, the Mac
+    /// plays that song where it is now, or answers `queue_changed` when it's
+    /// gone: never a different song.
+    public func playFromUpNext(_ song: WidgetUpNext.Song) async throws -> Outcome {
+        let state = try await client.fetchSession(timeout: Self.readTimeout)
+        guard state.macConnected else { throw MacAway(state: state) }
+        guard state.playback?.queueControls == true else { throw TransportError.commandRejected(.unavailable) }
+        return try await send(after: state) {
+            .playQueueItem(at: song.position, title: song.title, catalogID: song.catalogID, issuedAt: $0)
+        }
+    }
+
+    /// Sends under the session `state` names, then waits for the Mac's result.
+    private func send(after read: SessionState,
+                      _ make: @Sendable (Date) -> RemoteCommand) async throws -> Outcome {
+        var state = read
+        guard state.macConnected else { throw MacAway(state: state) }
+        guard state.playback?.track != nil else { throw TransportError.commandRejected(.noSession) }
         let ack: CommandAck
         do {
-            ack = try await client.send(RemoteCommand(kind: kind, issuedAt: now()), sessionID: state.sessionID)
+            ack = try await client.send(make(now()), sessionID: state.sessionID)
         } catch TransportError.commandRejected(.sessionMismatch) {
             // The relay moved to another session since the read: once more.
             state = try await client.fetchSession(timeout: Self.readTimeout)
-            ack = try await client.send(RemoteCommand(kind: kind, issuedAt: now()), sessionID: state.sessionID)
+            ack = try await client.send(make(now()), sessionID: state.sessionID)
         }
         guard ack.accepted else { throw TransportError.commandRejected(ack.error?.code ?? .commandFailed) }
         // The command has worked by now. Failing to see its result changes nothing.
@@ -117,6 +138,8 @@ public struct WidgetMacControl: Sendable {
         case TransportError.notPaired: "Pair in Second Chair"
         case TransportError.notConnected, is MacAway: "Mac isn’t connected"
         case TransportError.commandRejected(.noSession): "Nothing to play on Mac"
+        case TransportError.commandRejected(.queueChanged): "No longer in Up Next"
+        case TransportError.commandRejected(.unavailable): "Mac can’t do that now"
         case TransportError.macUnreachable: "Mac didn’t answer"
         case TransportError.timedOut, TransportError.network: "iPhone is offline"
         case TransportError.rateLimited: "Try again in a moment"

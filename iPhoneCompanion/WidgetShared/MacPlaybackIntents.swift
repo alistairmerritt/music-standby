@@ -67,15 +67,50 @@ struct MacCheckAgainIntent: AppIntent {
     }
 }
 
+/// A row of the large size's Up Next (14 December 2026): plays that song on
+/// the Mac. It carries the song as the widget showed it, so the Mac plays
+/// that song or says it's gone, never another (`WidgetMacControl.playFromUpNext`).
+struct MacPlayUpNextSongIntent: AppIntent {
+    static let title: LocalizedStringResource = "Play from Up Next on Mac"
+    static let description: IntentDescription? = IntentDescription("Plays a song from Up Next in Music on your computer.")
+    static let isDiscoverable = false
+    static let supportedModes: IntentModes = .background
+    static let allowedExecutionTargets: IntentExecutionTargets = .widgetKitExtension
+
+    @Parameter(title: "Place") var position: Int
+    @Parameter(title: "Song") var songTitle: String
+    @Parameter(title: "Artist") var artist: String
+    @Parameter(title: "Catalogue ID") var catalogID: String?
+
+    init() {}
+
+    init(song: WidgetUpNext.Song) {
+        position = song.position
+        songTitle = song.title
+        artist = song.artist
+        catalogID = song.catalogID
+    }
+
+    func perform() async throws -> some IntentResult {
+        let song = WidgetUpNext.Song(position: position, title: songTitle, artist: artist, catalogID: catalogID)
+        await MacWidgetCommand.run { try await $0.playFromUpNext(song) }
+        return .result()
+    }
+}
+
 /// What every button does. Errors are recorded for the widget to show, not
 /// thrown: a widget has nowhere to show a thrown error, and the reload that
 /// follows draws the note.
 enum MacWidgetCommand {
     static func run(_ command: WidgetMacControl.Command) async {
+        await run { try await $0.perform(command) }
+    }
+
+    static func run(_ action: @Sendable (WidgetMacControl) async throws -> WidgetMacControl.Outcome) async {
         let defaults = WidgetSnapshot.defaults
         do {
             let control = try WidgetMacControl.paired(credentials: KeychainCredentialStore())
-            let outcome = try await control.perform(command)
+            let outcome = try await action(control)
             await control.cacheArtwork(for: outcome.state, in: .appGroup())
             var snapshot = WidgetSnapshot.from(outcome.state, previous: WidgetSnapshot.load(from: defaults))
             // The Mac took it but hasn't said what it did: the widget shows

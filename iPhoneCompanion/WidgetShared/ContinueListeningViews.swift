@@ -14,22 +14,29 @@ struct MusicWidgetEntry: TimelineEntry {
     let snapshot: WidgetSnapshot?
     let artwork: UIImage?
     let tint: ArtworkTint?
+    /// Up Next's covers, by the song's place in it: the large size only.
+    let queueCovers: [Int: UIImage]
 
     var phase: WidgetPhase { snapshot.phase(at: date) }
+    /// The Mac's Up Next, only while it's current (`WidgetSnapshot.upNext(at:)`).
+    var upNext: WidgetUpNext? { snapshot?.upNext(at: date) }
     var note: WidgetNote? { snapshot?.note(at: date) }
     var hasSong: Bool { snapshot?.title != nil }
 
-    init(date: Date, snapshot: WidgetSnapshot?, artwork: UIImage?, tint: ArtworkTint?) {
+    init(date: Date, snapshot: WidgetSnapshot?, artwork: UIImage?, tint: ArtworkTint?, queueCovers: [Int: UIImage] = [:]) {
         self.date = date
         self.snapshot = snapshot
         self.artwork = artwork
         self.tint = tint
+        self.queueCovers = queueCovers
     }
 
-    /// Reads the cover and its colour for `snapshot`.
-    init(date: Date, snapshot: WidgetSnapshot?) {
+    /// Reads the cover and its colour for `snapshot`, and with `upNext`, the
+    /// covers of the songs after it.
+    init(date: Date, snapshot: WidgetSnapshot?, upNext: Bool = false) {
         let imagery = WidgetImagery.load(artworkID: snapshot?.artworkID)
-        self.init(date: date, snapshot: snapshot, artwork: imagery.image, tint: imagery.tint)
+        let covers = upNext ? WidgetImagery.queueCovers(for: snapshot?.upNext) : [:]
+        self.init(date: date, snapshot: snapshot, artwork: imagery.image, tint: imagery.tint, queueCovers: covers)
     }
 
     static var placeholder: MusicWidgetEntry {
@@ -38,7 +45,20 @@ struct MusicWidgetEntry: TimelineEntry {
             date: now,
             snapshot: WidgetSnapshot(macName: "Mac", title: "Low Sun", artist: "Drift Hotel", album: "Breakwater",
                                      artworkID: "mock-art-low-sun", macPlaying: true, updatedAt: now,
-                                     elapsed: 30, capturedAt: now, duration: 214, canGoNext: true, canGoPrevious: true))
+                                     elapsed: 30, capturedAt: now, duration: 214, canGoNext: true, canGoPrevious: true,
+                                     upNext: demoUpNext(after: "Low Sun", artist: "Drift Hotel")),
+            upNext: true)
+    }
+
+    /// The demo's songs after one of them, for the gallery and for review.
+    static func demoUpNext(after title: String, artist: String) -> WidgetUpNext {
+        let tracks = MockLibrary.standard.tracks
+        let start = (tracks.firstIndex { $0.title == title } ?? 0) + 1
+        let songs = (0..<WidgetUpNext.shown).map { offset in
+            let track = tracks[(start + offset) % tracks.count]
+            return WidgetUpNext.Song(position: offset, title: track.title, artist: track.artist)
+        }
+        return WidgetUpNext(afterTitle: title, afterArtist: artist, songs: songs, takesCommands: true)
     }
 
     /// The title when there's no song, and, in the small size, the line
