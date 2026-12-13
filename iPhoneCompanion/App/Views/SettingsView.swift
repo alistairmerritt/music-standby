@@ -192,13 +192,27 @@ struct SettingsView: View {
         }
     }
 
+    /// Shortcuts, kept to one small section (14 December 2026): the
+    /// Shortcuts app, where Second Chair's ready-made shortcuts are, and the
+    /// guide. The footer no longer suggests moving the music when headphones
+    /// connect: on the phone that fires anywhere, and could start the Mac
+    /// playing at home with nobody there.
+    ///
+    /// Apple's ShortcutsLink would open Second Chair's own page there, but it
+    /// names the app by its bundle name, "MusicStandBy" (seen in the
+    /// simulator): only if that's changed to "Second Chair".
     private var shortcutsSection: some View {
         Section {
+            Link(destination: URL(string: "shortcuts://")!) {
+                LabeledContent("Open Shortcuts") { Image(systemName: "arrow.up.right").foregroundStyle(.tertiary) }
+            }
             Link(destination: URL(string: "https://madewithmerritt.com/second-chair/guide/#shortcuts")!) {
                 LabeledContent("Shortcuts and Automation") { Image(systemName: "arrow.up.right").foregroundStyle(.tertiary) }
             }
+        } header: {
+            Text("Shortcuts")
         } footer: {
-            Text("Control your Mac with Siri, or move your music when CarPlay or your headphones connect.")
+            Text("Control your Mac, continue listening and build your own listening routines with Shortcuts.")
         }
     }
 
