@@ -287,7 +287,7 @@ final class SongActions {
     /// search. `.absent` for a song Apple Music doesn't have; nil when it
     /// can't be told (no Apple Music access, offline, or cancelled), so it's
     /// asked again rather than remembered.
-    private static func find(_ track: TrackMetadata) async -> Found? {
+    static func find(_ track: TrackMetadata) async -> Found? {
         guard MusicAuthorization.currentStatus == .authorized, !Task.isCancelled else { return nil }
         if let id = track.catalogID { return .macID(id) }
         libraryLog.debug("Add to Library: searching Apple Music for the Mac's song, which has no Apple Music ID")
@@ -302,7 +302,7 @@ final class SongActions {
 
     /// The song with this Apple Music ID, to add it. `.absent` when Apple
     /// Music has none; nil when it can't be told.
-    private static func fetch(_ id: String) async -> Found? {
+    static func fetch(_ id: String) async -> Found? {
         guard MusicAuthorization.currentStatus == .authorized else { return nil }
         let request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
         guard let songs = try? await request.response().items else { return nil }
@@ -311,7 +311,7 @@ final class SongActions {
 
     /// False when Sync Library is off, or it can't be told: Add to Library
     /// would only fail, so it isn't offered.
-    private static func syncLibraryIsOn() async -> Bool {
+    static func syncLibraryIsOn() async -> Bool {
         (try? await MusicSubscription.current)?.hasCloudLibraryEnabled ?? false
     }
 
@@ -319,7 +319,7 @@ final class SongActions {
     /// when the library can't be read. MediaPlayer can't filter by it, so the
     /// songs are scanned, as `SystemMusicPhonePlayer` does (milliseconds for
     /// thousands of songs).
-    private nonisolated static func phoneLibraryHas(_ catalogID: String) -> Bool? {
+    nonisolated static func phoneLibraryHas(_ catalogID: String) -> Bool? {
         guard MPMediaLibrary.authorizationStatus() == .authorized else { return nil }
         guard let items = MPMediaQuery.songs().items else { return nil }
         return items.contains { $0.playbackStoreID == catalogID }

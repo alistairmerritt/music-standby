@@ -8,7 +8,7 @@ import StandByKit
 /// background. Should that ever fail, it opens Second Chair and tries again.
 struct ContinueOnIPhoneIntent: AppIntent {
     static let title: LocalizedStringResource = "Continue on iPhone"
-    static let description: IntentDescription? = IntentDescription("Plays the song from your computer on this phone, from the same point and with your Up Next queue, then pauses your computer. Your computer keeps playing if the song can’t start here.")
+    static let description: IntentDescription? = IntentDescription("Plays the song from your computer on this phone, from the same point and with your Up Next queue, then pauses your computer. Your computer keeps playing if the song can’t start here. Gives back what happened: continued live, or the last-known song played here because your computer was asleep or closed.", resultValueName: "Continue Result")
     static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
     /// On by default, as the app's button opens Music. Off for an automation
@@ -30,7 +30,7 @@ struct ContinueOnIPhoneIntent: AppIntent {
     @MainActor static func log(_ text: String) { shortcutLog.log("\(text, privacy: .public)") }
 
     @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
+    func perform() async throws -> some IntentResult & ReturnsValue<ContinueResultValue> & ProvidesDialog {
         let canOpen = systemContext.currentMode.canContinueInForeground
         // The Apple Music permission prompt can't appear in the background.
         if MPMediaLibrary.authorizationStatus() == .notDetermined, canOpen {
@@ -59,21 +59,23 @@ struct ContinueOnIPhoneIntent: AppIntent {
             }
         }
         let dialog: IntentDialog
+        let value: ContinueResultValue
         switch outcome {
-        case .continued: dialog = "Continuing on your iPhone."
-        case .macStillPlaying: dialog = "Playing on your iPhone, but your Mac didn’t pause."
+        case .continued: (value, dialog) = (.continued, "Continuing on your iPhone.")
+        case .macStillPlaying: (value, dialog) = (.continuedMacStillPlaying, "Playing on your iPhone, but your Mac didn’t pause.")
         // Nothing new on the Mac since the last time, as on the next drive
         // with a CarPlay automation: carry on with what the phone has.
-        case .resumedHere: dialog = "Continuing where your iPhone left off."
-        case .alreadyPlayingHere: dialog = "Already playing on your iPhone."
-        case .continuedWithoutMac(let away): dialog = IntentDialog(stringLiteral: ContinueOutcome.withoutMacMessage(away, title: title))
+        case .resumedHere: (value, dialog) = (.resumedOnIPhone, "Continuing where your iPhone left off.")
+        case .alreadyPlayingHere: (value, dialog) = (.alreadyPlaying, "Already playing on your iPhone.")
+        // Not live: the Mac's last-known song from where it last was.
+        case .continuedWithoutMac(let away): (value, dialog) = (.resumedLastKnown, IntentDialog(stringLiteral: ContinueOutcome.withoutMacMessage(away, title: title)))
         case .unavailable where !macConnected: throw ShortcutError(ShortcutError.notConnected)
         case .unavailable: throw ShortcutError("Nothing on your Mac can be continued here. The song has to be in Apple Music.")
         case .notAllowed: throw ShortcutError("Allow access to Apple Music in Settings to continue listening on your iPhone.")
         case .didNotStart: throw ShortcutError(ContinueOutcome.didNotStartMessage(here: player.nowPlaying()))
         }
-        guard opensMusic else { return .result(dialog: dialog) }
-        return .result(opensIntent: OpenURLIntent(SystemMusicPhonePlayer.appURL), dialog: dialog)
+        guard opensMusic else { return .result(value: value, dialog: dialog) }
+        return .result(value: value, opensIntent: OpenURLIntent(SystemMusicPhonePlayer.appURL), dialog: dialog)
     }
 }
 
@@ -81,11 +83,11 @@ struct ContinueOnIPhoneIntent: AppIntent {
 /// the Mac from the same point, when it's in the Mac's queue.
 struct ContinueOnMacIntent: AppIntent {
     static let title: LocalizedStringResource = "Continue on Mac"
-    static let description: IntentDescription? = IntentDescription("Plays the song from this phone on your computer from the same point, then pauses Music here. A song your computer’s queue doesn’t have plays there as its station, from the same point when the station starts with it. When a playlist or album isn’t in your library, automated handoffs use the song’s station unless you’ve chosen Add to Library in Settings.")
+    static let description: IntentDescription? = IntentDescription("Plays the song from this phone on your computer from the same point, then pauses Music here. A song your computer’s queue doesn’t have plays there as its station, from the same point when the station starts with it. When a playlist or album isn’t in your library, automated handoffs use the song’s station unless you’ve chosen Add to Library in Settings.", resultValueName: "Continue Result")
     static let supportedModes: IntentModes = .background
 
     @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
+    func perform() async throws -> some IntentResult & ReturnsValue<ContinueResultValue> & ProvidesDialog {
         let player = SystemMusicPhonePlayer()
         let outcome = try await ShortcutRemote.run { remote in
             try await remote.read()
@@ -98,11 +100,11 @@ struct ContinueOnMacIntent: AppIntent {
         // outside the library went as its song's station: say why, once, in
         // the action's own answer rather than a notification (28 November 2026).
         if outcome.outcome == .sentBack || outcome.outcome == .sentAsStation, outcome.keptOut {
-            return .result(dialog: "Continuing on your Mac with a station from this song. When a playlist or album isn’t in your library, automated handoffs use the song’s station unless you’ve chosen Add to Library in Settings.")
+            return .result(value: .continuedAsStation, dialog: "Continuing on your Mac with a station from this song. When a playlist or album isn’t in your library, automated handoffs use the song’s station unless you’ve chosen Add to Library in Settings.")
         }
         switch outcome.outcome {
-        case .sentBack: return .result(dialog: "Continuing on your Mac.")
-        case .sentAsStation: return .result(dialog: "Continuing on your Mac with a station from this song.")
+        case .sentBack: return .result(value: .continuedOnMac, dialog: "Continuing on your Mac.")
+        case .sentAsStation: return .result(value: .continuedAsStation, dialog: "Continuing on your Mac with a station from this song.")
         case .nothingPlayingHere: throw ShortcutError("Nothing is playing in Apple Music on your iPhone.")
         case .macRefused: throw ShortcutError("Couldn’t start playback on your Mac." + stillHere)
         case .macDidNotStart: throw ShortcutError("Your Mac didn’t respond. Try again." + stillHere)

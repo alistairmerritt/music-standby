@@ -1,7 +1,9 @@
 import AppIntents
 import StandByKit
 
-/// The app's "Show in Now Playing". It runs in the background, with the phone
+/// "Show on Lock Screen", as the app and its control call it (named "Show in
+/// Now Playing" until 14 December 2026; the type keeps its name, which saved
+/// shortcuts use). It runs in the background, with the phone
 /// locked or not, and opens the app (asking to unlock) only when the Mac's
 /// state doesn't arrive in time. Until 19 November 2026 it always opened the
 /// app, because iOS lets only an app on screen put its player on the Lock
@@ -12,8 +14,8 @@ import StandByKit
 /// false there). A shortcut can then open Second Chair only when that's
 /// needed, instead of every time, as with Open When Run (23 November 2026).
 struct ShowInNowPlayingIntent: AppIntent {
-    static let title: LocalizedStringResource = "Show in Now Playing"
-    static let description: IntentDescription? = IntentDescription("Puts your computer’s music on the Lock Screen and in StandBy, as the app’s Show in Now Playing does. If your computer’s music can’t be reached in the background, it opens Second Chair. Gives back whether it’s showing, so a shortcut can open Second Chair only when it isn’t.", resultValueName: "Showing")
+    static let title: LocalizedStringResource = "Show on Lock Screen"
+    static let description: IntentDescription? = IntentDescription("Puts your computer’s music on the Lock Screen and in StandBy, as the app’s Show on Lock Screen does. If your computer’s music can’t be reached in the background, it opens Second Chair. Gives back whether it’s showing, so a shortcut can open Second Chair only when it isn’t.", resultValueName: "Showing")
     static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
     /// How long to wait for the Mac's state before opening the app.
@@ -62,9 +64,10 @@ struct ShowInNowPlayingIntent: AppIntent {
     }
 }
 
-/// The app's "Stop Showing", without opening it.
+/// The app's "Stop Showing", without opening it. Titled for the Shortcuts
+/// list, where "Stop Showing" alone didn't say what (14 December 2026).
 struct StopShowingIntent: AppIntent {
-    static let title: LocalizedStringResource = "Stop Showing"
+    static let title: LocalizedStringResource = "Stop Showing on Lock Screen"
     static let description: IntentDescription? = IntentDescription("Takes your computer’s music off the Lock Screen and StandBy until you show it again. The music on your computer carries on.")
     static let supportedModes: IntentModes = .background
 

@@ -8,6 +8,7 @@ struct SecondChairWidgets: WidgetBundle {
         MacPlaybackWidget()
         ContinueOnIPhoneControl()
         ShowOnLockScreenControl()
+        PlayPauseMacControl()
         MacPlaybackLiveActivity()
     }
 }
