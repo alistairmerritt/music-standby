@@ -178,7 +178,9 @@ struct PhoneSessionRow: View {
 /// The other device's player in a sheet, over the session that leads: the
 /// same panel Home shows when that device leads, then its Continue, over its
 /// artwork. Either session opens and plays on its own (14 December 2026,
-/// from review).
+/// from review). It fills the screen, as Apple Music's player does, the
+/// player at the top and Continue on the floor, as on Home (15 December
+/// 2026, from review: it was sized to fit, about half the screen).
 private struct SessionSheetFrame<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -187,34 +189,31 @@ private struct SessionSheetFrame<Content: View>: View {
     /// Add to Library's confirmation and alert show here, unless a sheet
     /// over this one has them.
     let feedbackInFront: Bool
-    /// While a hand-over runs, the sheet keeps the height it had: once the
-    /// song has moved its Continue goes, just before the sheet closes, and
-    /// the sheet shrank to fit for that moment (seen in the Simulator, 14
-    /// December 2026).
-    let holdsHeight: Bool
     @ViewBuilder let content: () -> Content
-    @State private var measured: CGFloat = 480
-    @State private var held: CGFloat?
+    @State private var viewportHeight: CGFloat = 0
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 content()
+                    // The sheet's height, so Continue sits on its floor;
+                    // taller than the sheet, it scrolls.
+                    .environment(\.sessionSheetHeight, max(0, viewportHeight - 4 - 24))
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
                     .padding(.bottom, 24)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
+                viewportHeight = height
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close", systemImage: "xmark") { dismiss() }
                 }
             }
         }
-        .onAppear { if holdsHeight { held = measured } }
-        .onChange(of: holdsHeight) { _, holds in held = holds ? measured : nil }
-        .presentationDetents([.height((held ?? measured) + 64), .large])
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationBackground {
             HomeBackground(artwork: artwork, style: HomeBackground.style)
@@ -224,15 +223,23 @@ private struct SessionSheetFrame<Content: View>: View {
     }
 }
 
-/// The player and Continue in a sheet, spaced as on Home.
+private extension EnvironmentValues {
+    /// The room inside a session sheet, for its column's floor.
+    @Entry var sessionSheetHeight: CGFloat = 0
+}
+
+/// The player and Continue in a sheet, spaced as on Home: the player at the
+/// top and Continue on the floor.
 private struct SessionSheetColumn<Panel: View>: View {
+    @Environment(\.sessionSheetHeight) private var height
     let continueArea: AnyView?
     @ViewBuilder let panel: () -> Panel
 
     var body: some View {
-        VStack(spacing: HomeSpacing(compact: false, extra: 0).minAboveContinue) {
+        let spacing = HomeSpacing(compact: false, extra: 0)
+        FootAnchoredStack(minHeight: height, minGap: spacing.minAboveContinue) {
             panel()
-                .environment(\.homeSpacing, HomeSpacing(compact: false, extra: 0))
+                .environment(\.homeSpacing, spacing)
             if let continueArea {
                 // A column, with its words, whichever way Home is held.
                 continueArea.environment(\.continueInline, false)
@@ -253,16 +260,13 @@ struct MacSessionSheet: View {
     let attentionCard: AnyView?
     /// Each tap on the transport (`NowPlayingPanel.onTransport`).
     var onTransport: ((CommandKind) -> Void)? = nil
-    /// A hand-over is running: the sheet keeps its height.
-    var holdsHeight = false
     /// Continue on iPhone for the Mac's song, under its player, as on Home
     /// (14 December 2026, from review).
     var continueArea: AnyView? = nil
     @State private var showsUpNext = false
 
     var body: some View {
-        SessionSheetFrame(artwork: model.artwork, songActions: songActions, feedbackInFront: !showsUpNext,
-                          holdsHeight: holdsHeight) {
+        SessionSheetFrame(artwork: model.artwork, songActions: songActions, feedbackInFront: !showsUpNext) {
             SessionSheetColumn(continueArea: continueArea) {
                 NowPlayingPanel(attributes: attributes, mode: mode, songActions: songActions,
                                 showUpNext: mode == .live ? { showsUpNext = true } : nil,
@@ -287,12 +291,10 @@ struct PhoneSessionSheet: View {
     /// Home's hand-over, for Continue on Mac's question about the library,
     /// asked over this sheet while it's open.
     @Bindable var runner: ContinueListeningRun
-    var holdsHeight = false
     var continueArea: AnyView? = nil
 
     var body: some View {
-        SessionSheetFrame(artwork: panel?.artwork, songActions: songActions, feedbackInFront: runner.libraryPrompt == nil,
-                          holdsHeight: holdsHeight) {
+        SessionSheetFrame(artwork: panel?.artwork, songActions: songActions, feedbackInFront: runner.libraryPrompt == nil) {
             SessionSheetColumn(continueArea: continueArea) {
                 if let attributes, let panel {
                     NowPlayingPanel(attributes: attributes, mode: .live, songActions: songActions, phone: panel)
