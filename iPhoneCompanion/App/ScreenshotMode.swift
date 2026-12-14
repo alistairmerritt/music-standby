@@ -103,7 +103,13 @@ enum ScreenshotMode {
     /// when neither or both play; otherwise the Mac's did. Staged here
     /// because the demo Mac's times are its launch's.
     static func stagedPhoneActivity(playing: Bool, at now: Date) -> DeviceActivity? {
-        guard stagesPhone, ProcessInfo.processInfo.arguments.contains("-screenshotPhoneLeads") else { return nil }
+        guard stagesPhone else { return nil }
+        guard ProcessInfo.processInfo.arguments.contains("-screenshotPhoneLeads") else {
+            // No times of its own, as the Mac's first paused state has none
+            // (15 December 2026): neither can be told apart, so the Mac leads.
+            return DeviceActivity(lastActiveAt: nil, startedAt: nil, wasPlaying: playing, trackKey: nil, position: nil,
+                                  seenAt: now, playingBy: playing ? now : nil)
+        }
         let later = now.addingTimeInterval(60)
         return DeviceActivity(lastActiveAt: later, startedAt: playing ? later : nil, wasPlaying: playing,
                               trackKey: nil, position: nil, seenAt: now)

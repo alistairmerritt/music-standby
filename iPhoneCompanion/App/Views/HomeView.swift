@@ -28,7 +28,7 @@ struct HomeView: View {
     /// The Mac's player, open over this iPhone's session.
     @State private var showsMacSession = false
     /// Which session led last, for when the times can't tell.
-    @State private var lastPrimary: ListeningDevice? = ListeningPrimary.load()
+    @State private var lastPrimary: ListeningDevice? = Self.savedPrimary
     /// For Continue Listening: Apple Music access and subscription here.
     @State private var appleMusicAccess: AppleMusicAccess = .allowed
     @State private var canPlayCatalog: Bool?
@@ -484,6 +484,15 @@ struct HomeView: View {
     }
 
     // MARK: Listening (14 December 2026)
+
+    /// The primary kept for a tie. Staged screenshots start without one,
+    /// whatever the simulator's real widgets last saved.
+    private static var savedPrimary: ListeningDevice? {
+        #if DEBUG
+        if ScreenshotMode.stagesPhone { return nil }
+        #endif
+        return ListeningPrimary.load()
+    }
 
     /// Both sessions, and which leads.
     private var listening: ListeningState {

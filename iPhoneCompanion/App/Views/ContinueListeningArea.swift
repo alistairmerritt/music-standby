@@ -1,52 +1,10 @@
 import StandByKit
 import SwiftUI
 
-/// What one of Home's Continue Listening buttons does (14 December 2026,
-/// adaptive listening). Each acts on the song Home shows above it, the
-/// session that leads (`ListeningState`): moving it to the other device
-/// comes first, carrying on where it is comes second.
-enum ContinueAction: Hashable {
-    /// Continue on iPhone under the Mac's song: that song moves here.
-    case macToPhone
-    /// Continue on Mac under this iPhone's song: that song moves to the Mac.
-    case phoneToMac
-    /// Continue on Mac under the Mac's own paused song: it plays on there.
-    case resumeMac
-    /// Continue on iPhone under this iPhone's paused song: it plays on here.
-    case resumePhone
-    /// Open Apple Music, where the iPhone's song has its controls.
-    case openMusic
-
+/// A hand-over's direction, for Home's moment (`HandoffMoment`).
+extension ContinueAction {
     var direction: HandoffDirection? {
-        switch self {
-        case .macToPhone: .toPhone
-        case .phoneToMac: .toMac
-        case .resumeMac, .resumePhone, .openMusic: nil
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .macToPhone, .resumePhone: "Continue on iPhone"
-        case .phoneToMac, .resumeMac: "Continue on Mac"
-        case .openMusic: "Open Apple Music"
-        }
-    }
-
-    var workingTitle: String {
-        switch self {
-        case .macToPhone, .resumePhone: "Continuing on iPhone…"
-        case .phoneToMac, .resumeMac: "Continuing on Mac…"
-        case .openMusic: title
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .macToPhone, .resumePhone: "iphone"
-        case .phoneToMac, .resumeMac: "laptopcomputer"
-        case .openMusic: "arrow.up.forward.app"
-        }
+        destination.map { $0 == .iPhone ? .toPhone : .toMac }
     }
 }
 
@@ -78,21 +36,17 @@ final class ContinueListeningRun {
 }
 
 /// Home's Continue Listening: the one prominent button, and a quieter second
-/// (21 November 2026 redesign; 14 December 2026, adaptive listening).
-/// - Under the Mac's song: Continue on iPhone moves it here; while the Mac
-///   is paused, Continue on Mac plays it on there.
-/// - Under this iPhone's song: Continue on Mac moves it to the Mac; Open
-///   Apple Music while it plays, or Continue on iPhone while it's paused.
+/// (21 November 2026 redesign; 14 December 2026, adaptive listening; 15
+/// December 2026, review). Which buttons, their order and their words are
+/// `ContinueOptions`, tested in StandByKit.
 ///
-/// Both always act on the song shown, and check it's still the song before
-/// they do. A direction that can't be used now is left out, except Continue
-/// on Mac under the iPhone's song, which waits greyed while the Mac is
-/// away, so the iPhone's buttons don't come and go with the Mac. With
-/// nothing wrong there's no status row; a problem shows as a note with its
-/// fix, in place of the buttons it stops.
+/// Both always act on the song shown, and the hand-over checks it's still
+/// the song as it starts. With nothing wrong there's no status row; a
+/// problem shows as a note with its fix, in place of the buttons it stops.
 struct ContinueListeningArea: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
     let runner: ContinueListeningRun
     /// The sessions, and which leads: the buttons are for its song.
     let listening: ListeningState
@@ -106,6 +60,9 @@ struct ContinueListeningArea: View {
     let allowAppleMusic: (_ canAsk: Bool) async -> Void
     /// Continue Listening's setup, from the first run.
     let setUp: () -> Void
+
+    /// A hand-over that would replace a different song, while it's asked about.
+    @State private var confirming: ContinueAction?
 
     private var phone: PhoneListening { .shared }
     private var player: SystemMusicPhonePlayer { phone.player }
@@ -122,55 +79,36 @@ struct ContinueListeningArea: View {
         }
     }
 
-    /// The Mac's song can move here: not when this iPhone already plays it.
-    private var offersMacToPhone: Bool {
+    private var options: ContinueOptions {
+        var canContinueOnPhone = model.canContinueOnPhone
         #if DEBUG
         // Screenshots of nothing playing hide the demo Mac's song, as a real Mac would have none.
-        if HomeScreenshot.nothingPlaying { return false }
+        if HomeScreenshot.nothingPlaying { canContinueOnPhone = false }
         #endif
-        guard !blocked, status != .needsAppleMusic, macIsLive, model.canContinueOnPhone, let mac = listening.mac else { return false }
-        return !(phonePlaying && listening.iPhone?.track.isSameSong(as: mac.track) == true)
-    }
-
-    /// Any Apple Music song can go to the Mac: one its queue doesn't have
-    /// goes as its station. Not a song of this iPhone's own, outside Apple Music.
-    private var offersPhoneToMac: Bool {
-        !blocked && listening.iPhone?.track.catalogID != nil
-    }
-
-    /// The buttons shown, moving the song first.
-    private var order: [ContinueAction] {
-        guard let shown else { return [] }
-        switch shown.device {
-        case .mac:
-            var actions: [ContinueAction] = []
-            if offersMacToPhone { actions.append(.macToPhone) }
-            if macIsLive, !shown.isPlaying { actions.append(.resumeMac) }
-            return actions
-        case .iPhone:
-            var actions: [ContinueAction] = []
-            if offersPhoneToMac { actions.append(.phoneToMac) }
-            actions.append(shown.isPlaying ? .openMusic : .resumePhone)
-            return actions
-        }
-    }
-
-    private func isEnabled(_ action: ContinueAction) -> Bool {
-        action == .phoneToMac ? macIsLive : true
+        return .make(.init(listening: listening, macIsLive: macIsLive, macAwayReason: macAwayReason, blocked: blocked,
+                           needsAppleMusic: status == .needsAppleMusic, canContinueOnPhone: canContinueOnPhone,
+                           macSongHasNoCatalogID: model.macSongHasNoCatalogID,
+                           macQueueHasPhoneSong: model.macQueuePosition(of: listening.iPhone?.track.catalogID) != nil))
     }
 
     var body: some View {
+        let options = options
         VStack(spacing: 14) {
             // A problem shows only when there is something to continue.
             if listening.primary != nil, let note { note }
-            // The buttons are slots, not actions: through a hand-over the
-            // first button stays the same button and morphs, its words,
-            // symbol and colour changing in place, rather than one button
-            // fading out for another to fade in (Alistair, 23 November 2026:
-            // "much more fluid").
-            ForEach(Array(order.enumerated()), id: \.offset) { slot, action in
-                button(action, prominent: slot == 0)
+            if options.isPair {
+                pair(options)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+            } else {
+                // The buttons are slots, not actions: through a hand-over the
+                // first button stays the same button and morphs, its words,
+                // symbol and colour changing in place, rather than one button
+                // fading out for another to fade in (Alistair, 23 November 2026:
+                // "much more fluid").
+                ForEach(Array(options.actions.enumerated()), id: \.offset) { _, action in
+                    button(action, options: options)
+                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                }
             }
             if let result = runner.result {
                 Text(result.text)
@@ -182,11 +120,19 @@ struct ContinueListeningArea: View {
             }
         }
         // One spring for all of it, the same as the panel's, with no delays.
-        .animation(.smooth(duration: 0.45), value: order)
+        .animation(.smooth(duration: 0.45), value: options.actions)
+        .animation(.smooth(duration: 0.45), value: options.isPair)
         .animation(.smooth(duration: 0.45), value: macIsLive)
         .animation(.smooth(duration: 0.45), value: runner.working)
         .animation(.smooth(duration: 0.45), value: runner.result)
         .onChange(of: [macPlaying, phonePlaying]) { runner.result = nil }
+        // Only before stopping a different song at the destination (review §9).
+        .confirmationDialog(confirming.flatMap { options.confirmations[$0]?.title } ?? "",
+                            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                            titleVisibility: .visible, presenting: confirming) { action in
+            Button(options.confirmations[action]?.button ?? action.title) { Task { await run(action) } }
+            Button("Cancel", role: .cancel) {}
+        }
         #if DEBUG
         .onChange(of: DemoHandover.shared.autoRuns) {
             Task { await run(DemoHandover.shared.autoDirection == .toPhone ? .macToPhone : .phoneToMac) }
@@ -194,71 +140,105 @@ struct ContinueListeningArea: View {
         #endif
     }
 
-    private func button(_ action: ContinueAction, prominent: Bool) -> some View {
-        let enabled = isEnabled(action)
-        let detail = detail(for: action)
+    /// Taps ask first only before replacing a different song.
+    private func tap(_ action: ContinueAction, options: ContinueOptions) {
+        if options.confirmations[action] != nil {
+            confirming = action
+        } else {
+            Task { await run(action) }
+        }
+    }
+
+    private func button(_ action: ContinueAction, options: ContinueOptions) -> some View {
+        let enabled = options.isEnabled(action)
+        let prominent = options.prominent == action
+        let caption = options.captions[action]
         return VStack(spacing: 8) {
             Button {
-                Task { await run(action) }
+                tap(action, options: options)
             } label: {
-                HStack(spacing: 8) {
-                    if runner.working == action {
-                        ProgressView()
-                            .transition(.opacity.combined(with: .scale(scale: 0.6)))
-                    } else {
-                        Image(systemName: action.symbol)
-                            .contentTransition(.symbolEffect(.replace))
-                            .transition(.opacity.combined(with: .scale(scale: 0.6)))
-                    }
-                    Text(runner.working == action ? action.workingTitle : action.title)
-                        .contentTransition(.interpolate)
-                }
-                .frame(maxWidth: .infinity)
+                label(action, title: action.title)
             }
-            .buttonStyle(ContinueButtonStyle(prominent: prominent))
+            .buttonStyle(ContinueButtonStyle(kind: prominent ? .prominent : action == .openMusic ? .link : .quiet))
             .disabled(runner.working != nil || !enabled)
-            .accessibilityHint(detail)
-            if runner.result == nil {
+            .accessibilityHint(caption ?? (action == .openMusic ? "Opens Apple Music." : ""))
+            if runner.result == nil, let caption {
                 // Home keeps this area where it is through a hand-over, so a
                 // line more or less here would move the button above it. Two
                 // lines held: the tapped button stays put, whichever words
                 // come under it.
                 ZStack(alignment: .top) {
                     Text(verbatim: "\n").font(.footnote).hidden()
-                    Text(detail)
+                    Text(caption)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        // The reason a button can't be used, with little weight (review §4).
+                        .foregroundStyle(enabled ? .secondary : .tertiary)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .contentTransition(.interpolate)
-                        .opacity(enabled ? 1 : 0.5)
                 }
                 .accessibilityHidden(true)
             }
         }
     }
 
-    /// What will happen, including what will pause and what will be
-    /// replaced, so nothing needs confirming. "Will pause" only when the
-    /// other side is playing (Alistair, 23 November 2026).
-    private func detail(for action: ContinueAction) -> String {
-        switch action {
-        case .macToPhone:
-            if phonePlaying { return "Replaces what’s playing on this iPhone." + (macPlaying ? " Your Mac will pause." : "") }
-            return (model.macSongHasNoCatalogID
-                ? "Finds this song in Apple Music and picks up from the same point."
-                : "Picks up here from the same point.")
-                + (macPlaying ? " Your Mac will pause." : "")
-        case .phoneToMac:
-            if let macAwayReason, !macIsLive { return macAwayReason }
-            let iPhoneWillPause = phonePlaying ? " Your iPhone will pause." : ""
-            if macPlaying { return "Replaces what’s playing on your Mac." + iPhoneWillPause }
-            return model.macQueuePosition(of: listening.iPhone?.track.catalogID) != nil
-                ? "Picks up on your Mac from the same point." + iPhoneWillPause
-                : "Picks up on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station."
-        case .resumeMac: return "Plays on your Mac from where it paused."
-        case .resumePhone: return "Plays on this iPhone from where it paused."
-        case .openMusic: return "Pause, skip and more are in Apple Music."
+    private func label(_ action: ContinueAction, title: String) -> some View {
+        HStack(spacing: 8) {
+            if runner.working == action {
+                ProgressView()
+                    .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            } else if action != .openMusic {
+                Image(systemName: action.symbol)
+                    .contentTransition(.symbolEffect(.replace))
+                    .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            }
+            Text(runner.working == action ? action.workingTitle : title)
+                .contentTransition(.interpolate)
+            // Leaves the app, as Apple's own links out do: the arrow after the words.
+            if action == .openMusic {
+                Image(systemName: action.symbol)
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Both devices paused on the song shown: one choice, "Continue on" Mac
+    /// or iPhone, side by side (stacked at the largest text sizes), with
+    /// one line of words (review §6). The one that moves the song leads.
+    private func pair(_ options: ContinueOptions) -> some View {
+        VStack(spacing: 8) {
+            Text("Continue on")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+                ForEach(options.actions, id: \.self) { action in
+                    Button {
+                        tap(action, options: options)
+                    } label: {
+                        label(action, title: action.shortTitle)
+                    }
+                    .buttonStyle(ContinueButtonStyle(kind: options.prominent == action ? .prominent : .quiet))
+                    .disabled(runner.working != nil)
+                    .accessibilityLabel(action.title)
+                    .accessibilityHint(options.pairCaption ?? "")
+                }
+            }
+            if runner.result == nil, let caption = options.pairCaption {
+                ZStack(alignment: .top) {
+                    Text(verbatim: "\n").font(.footnote).hidden()
+                    Text(caption)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .contentTransition(.interpolate)
+                }
+                .accessibilityHidden(true)
+            }
         }
     }
 
@@ -435,21 +415,38 @@ struct ContinueListeningArea: View {
 /// from the accent to the quiet style blends its colour instead of switching
 /// (23 November 2026).
 private struct ContinueButtonStyle: ButtonStyle {
-    let prominent: Bool
+    enum Kind {
+        /// Filled with the accent colour: the one to tap.
+        case prominent
+        /// A grey capsule with accent words, as `.bordered`.
+        case quiet
+        /// Words alone, as Apple's links out of an app (review §4: a native
+        /// secondary style for Open Apple Music).
+        case link
+    }
+
+    let kind: Kind
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.medium))
+            .font(.body.weight(kind == .link ? .regular : .medium))
             // Greyed out, the quiet style's words go grey too: blue on the
             // faded grey was hard to read (Alistair, 23 November 2026).
-            .foregroundStyle(prominent ? Color.white : isEnabled ? Color.accentColor : Color.primary.opacity(0.4))
+            .foregroundStyle(kind == .prominent ? Color.white : isEnabled ? Color.accentColor : Color.primary.opacity(0.4))
             .padding(.horizontal, 20)
-            .frame(minHeight: 50)
-            .background(Capsule().fill(prominent ? Color.accentColor : Color.primary.opacity(isEnabled ? 0.12 : 0.07)))
+            .frame(minHeight: kind == .link ? 44 : 50)
+            .background {
+                switch kind {
+                case .prominent: Capsule().fill(Color.accentColor)
+                case .quiet: Capsule().fill(Color.primary.opacity(isEnabled ? 0.12 : 0.07))
+                case .link: Color.clear
+                }
+            }
             .contentShape(Capsule())
-            .opacity(isEnabled || !prominent ? 1 : 0.45)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .opacity(isEnabled || kind != .prominent ? 1 : 0.45)
+            .opacity(configuration.isPressed && kind == .link ? 0.5 : 1)
+            .scaleEffect(configuration.isPressed && kind != .link ? 0.98 : 1)
             .animation(.smooth(duration: 0.2), value: configuration.isPressed)
     }
 }
