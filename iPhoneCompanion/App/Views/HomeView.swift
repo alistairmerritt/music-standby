@@ -397,12 +397,15 @@ struct HomeView: View {
                     }
                     .frame(minHeight: height)
                 } else {
-                    // The column keeps room for its top row and the
-                    // transport; the artwork takes what's left, to its share.
-                    let gap: CGFloat = isLandscape ? 28 : 56
+                    // The artwork is the tallest thing, as tall as the space
+                    // allows, leaving the column room for its top row. The
+                    // column runs from the artwork's top to its bottom: its
+                    // top row level with the top, Continue level with the
+                    // bottom (14 December 2026).
+                    let gap: CGFloat = isLandscape ? 28 : 48
                     let column: CGFloat = isLandscape ? 360 : 400
-                    let art = max(120, min(height, width * (isLandscape ? 0.42 : 0.46), width - gap - column))
-                    HStack(alignment: .center, spacing: gap) {
+                    let art = max(120, min(height, width - gap - column, isLandscape ? .infinity : width * 0.58))
+                    HStack(alignment: .top, spacing: gap) {
                         wideArtwork(size: art)
                         widePlayerColumn(minHeight: art)
                     }
@@ -451,7 +454,9 @@ struct HomeView: View {
     private func widePlayerColumn(minHeight: CGFloat) -> some View {
         let wide = WidePlayer(scale: isLandscape ? .landscape : .expanded, volume: !isLandscape,
                               upNext: !tightWide && !displayMode)
-        return VStack(alignment: .leading, spacing: 0) {
+        // The song at the top and Continue on the floor, as the column's own
+        // Home is: as tall as the artwork, unless they need more.
+        return FootAnchoredStack(minHeight: minHeight, minGap: isLandscape ? 14 : 28) {
             Group {
                 if phoneLeads, let panel = phonePanel, let phoneAttributes {
                     NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, phone: panel,
@@ -464,9 +469,17 @@ struct HomeView: View {
                 }
             }
             .transition(.opacity)
-            Spacer(minLength: isLandscape ? 14 : 32)
             VStack(spacing: 14) {
-                if phoneLeads || isLive || macAway == .asleep { continueArea }
+                HStack(alignment: .top, spacing: 12) {
+                    if phoneLeads || isLive || macAway == .asleep { continueArea }
+                    // The Mac's Up Next beside Continue where there's no room
+                    // for its line, as Open Apple Music is beside Continue on
+                    // Mac (14 December 2026).
+                    if tightWide, !displayMode, !phoneLeads, isLive {
+                        RoundGlassButton(symbol: "list.bullet", label: "Up Next") { showsUpNext = true }
+                            .padding(.top, 3)
+                    }
+                }
                 // The other device's session, as a row where there's room.
                 if !tightWide, !displayMode { wideSecondaryRow }
                 if !phoneLeads, !model.isNowPlayingEnabled, !displayMode {
@@ -474,7 +487,7 @@ struct HomeView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     /// The other device's session below Continue, on an iPad or an open
@@ -490,12 +503,13 @@ struct HomeView: View {
         }
     }
 
-    /// The end of the label's row: on an iPhone on its side, or in Full
-    /// Screen, the other device's session as a small button; Up Next there
-    /// too on its side; Full Screen; and Settings, outside Full Screen,
-    /// wherever there's no title row to hold it (side by side).
+    /// The end of the label's row: where there's no room for its row, or in
+    /// Full Screen, the other device's session as a small button; Full
+    /// Screen; and Settings, outside Full Screen, wherever there's no title
+    /// row to hold it (side by side). Their 44-point touch areas meet: what
+    /// shows is 36 points tall, so 12 apart.
     private var wideAccessories: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 4) {
             if tightWide || displayMode {
                 if phoneLeads, let mac = listening.mac {
                     SessionChip(session: mac, artwork: model.artwork, symbol: "laptopcomputer") { showsMacSession = true }
@@ -505,9 +519,6 @@ struct HomeView: View {
                     }
                     .accessibilityHint("Opens Apple Music.")
                 }
-            }
-            if tightWide, !displayMode, !phoneLeads, isLive {
-                RoundGlassButton(symbol: "list.bullet", label: "Up Next") { showsUpNext = true }
             }
             RoundGlassButton(symbol: displayMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                              label: displayMode ? "Exit Full Screen" : "Full Screen") {

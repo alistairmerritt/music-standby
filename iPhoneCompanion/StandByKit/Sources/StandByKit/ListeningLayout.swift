@@ -87,7 +87,7 @@ public enum DisplayDimming {
     /// How much of the light stays.
     public static let level: Double = 0.45
 
-    public static func isDimmed(lastTouch: Date, now: Date, enabled: Bool) -> Bool {
+    public static func isDimmed(lastTouch: Date, now: Date, enabled: Bool, after: TimeInterval = after) -> Bool {
         enabled && now.timeIntervalSince(lastTouch) >= after
     }
 }

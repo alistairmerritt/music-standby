@@ -19,8 +19,8 @@ enum WideDirection {
 }
 
 /// The other device's session as a small button, in the label's row on an
-/// iPhone on its side and in Full Screen: its cover and its device, and a
-/// waveform while it plays. It opens what the row would: the Mac's player,
+/// iPhone on its side and in Full Screen: its cover, dimmed while it's
+/// paused, and its device. It opens what the row would: the Mac's player,
 /// or Apple Music. Opening it never plays or moves anything.
 struct SessionChip: View {
     let session: DeviceSession
@@ -32,15 +32,13 @@ struct SessionChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
+                // Nothing animates: Full Screen may be left on for hours, and
+                // a repeating waveform here kept the CPU busy (6.5% against
+                // 1.2% upright, in the simulator, 14 December 2026).
                 Artwork(image: artwork, size: 26 * min(scale, 1.4), cornerRadius: 5)
+                    .opacity(session.isPlaying ? 1 : 0.5)
                 Image(systemName: symbol)
                     .font(.subheadline.weight(.semibold))
-                if session.isPlaying {
-                    Image(systemName: "waveform")
-                        .font(.footnote.weight(.semibold))
-                        .symbolEffect(.variableColor.iterative, options: .repeat(.periodic(delay: 2)), isActive: session.isPlaying)
-                        .foregroundStyle(.secondary)
-                }
             }
             .padding(.leading, 5)
             .padding(.trailing, 12)
@@ -107,10 +105,20 @@ struct FullScreenDimming: ViewModifier {
             .animation(reduceMotion ? .linear(duration: 0.2) : .easeInOut(duration: dimmed ? 1.2 : 0.3), value: dimmed)
             .task(id: TaskKey(isOn: isOn, lastTouch: lastTouch, active: phase == .active)) {
                 guard isOn, phase == .active else { dimmed = false; return }
-                try? await Task.sleep(for: .seconds(DisplayDimming.after))
+                try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled else { return }
-                dimmed = DisplayDimming.isDimmed(lastTouch: lastTouch, now: Date(), enabled: isOn)
+                dimmed = DisplayDimming.isDimmed(lastTouch: lastTouch, now: Date(), enabled: isOn, after: delay)
             }
+    }
+
+    /// `-dimAfter 5` in development builds, to see it without waiting.
+    private var delay: TimeInterval {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let at = arguments.firstIndex(of: "-dimAfter"), arguments.count > at + 1,
+           let seconds = TimeInterval(arguments[at + 1]) { return seconds }
+        #endif
+        return DisplayDimming.after
     }
 
     private struct TaskKey: Equatable {

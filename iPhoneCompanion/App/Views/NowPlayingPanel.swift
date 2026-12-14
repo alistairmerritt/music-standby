@@ -214,11 +214,15 @@ struct NowPlayingPanel: View {
             HStack(alignment: .center, spacing: 12) {
                 // The label gives way to the buttons beside it: it wraps,
                 // as the column's does.
-                if let label { label.layoutPriority(-1) }
+                if let wideLabel { wideLabel.layoutPriority(-1) }
                 Spacer(minLength: 0)
                 if let labelAccessory { labelAccessory }
             }
             .frame(minHeight: 44)
+            // The buttons are 36 points to the eye in 44 to the finger: up
+            // by the difference, so what's seen starts level with the
+            // artwork's top.
+            .padding(.top, -4)
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title)
@@ -291,6 +295,15 @@ struct NowPlayingPanel: View {
             StatusCapsule(symbol: "laptopcomputer", text: liveWording.text, style: .plain, heightOf: SongBlock.sessionWords)
         case .lastKnown: StatusCapsule(symbol: "clock", text: "Last played on Mac")
         }
+    }
+
+    /// The label on the wider layouts' top row, whose buttons set its
+    /// height: it keeps none of its own for other words, so it sits on
+    /// their middle.
+    private var wideLabel: StatusCapsule? {
+        guard var label else { return nil }
+        label.heightOf = []
+        return label
     }
 
     private var emptyState: some View {
