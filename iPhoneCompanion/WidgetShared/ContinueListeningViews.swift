@@ -278,6 +278,9 @@ struct ContinueListeningView: View {
         case checkMac(MacAway)
         /// No song can be named for a Continue: Second Chair opens.
         case open
+        /// Continue toward a device playing a different song: Home opens
+        /// and asks before replacing it (14 December 2026). Drawn as Continue.
+        case review(to: ListeningDevice, ListeningTrack?)
     }
 
     /// Continue, toward the device the music isn't on, with the song shown,
@@ -291,18 +294,25 @@ struct ContinueListeningView: View {
     /// - Open for the Mac's last song once it went to the iPhone, with no
     ///   iPhone session to name (before, a greyed Continue on Mac with no
     ///   song): Second Chair reads Apple Music here again.
+    ///
+    /// Toward a device known to play a different song, Continue opens Home,
+    /// which asks first (14 December 2026). If the widget doesn't know, the
+    /// hand-over itself checks, and declines rather than replace it.
     var buttonKind: ButtonKind? {
         guard entry.hasSong else { return nil }
         if let iPhone {
             if case .away(let away) = snapshot?.macAvailability(at: entry.date) { return .checkMac(away) }
+            if ContinueOptions.replacesPlaying(at: .mac, in: entry.listening) { return .review(to: .mac, iPhone.track) }
             return .continueOnMac(iPhone.track)
         }
         if phase == .onIPhone { return .open }
         if case .macAway(let away) = phase, away != .asleep { return .checkMac(away) }
-        return .continueOnIPhone(snapshot.flatMap { snapshot in
+        let track = snapshot.flatMap { snapshot in
             snapshot.title.map { ListeningTrack(title: $0, artist: snapshot.artist ?? "", album: snapshot.album ?? "",
                                                 duration: snapshot.duration.flatMap { $0 > 0 ? $0 : nil }) }
-        })
+        }
+        if ContinueOptions.replacesPlaying(at: .iPhone, in: entry.listening) { return .review(to: .iPhone, track) }
+        return .continueOnIPhone(track)
     }
 
     @ViewBuilder private var button: some View {
@@ -326,6 +336,13 @@ struct ContinueListeningView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Check the Mac again")
             .accessibilityHint(away == .asleep ? "Your Mac is asleep." : "Your Mac isn’t available.")
+        case .review(let device, let track)?:
+            Button(intent: WidgetReviewContinueIntent(to: device, expecting: track)) {
+                pill(device == .mac ? "laptopcomputer" : "iphone", full: "Continue", short: "Continue")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(device == .mac ? "Continue on Mac" : "Continue on iPhone")
+            .accessibilityHint("Opens Second Chair to confirm replacing what’s playing.")
         case .open?:
             Button(intent: WidgetOpenAppIntent()) {
                 pill("arrow.up.forward.app", full: "Open Second Chair", short: "Open")

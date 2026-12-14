@@ -41,6 +41,11 @@ public struct Handover {
     /// 2026). The Shortcuts action says so in its answer.
     @MainActor final class LibraryNote { var keptOut = false }
     private let libraryNote = LibraryNote()
+    /// Whether this hand-over may stop a different song playing where the
+    /// music goes. Not from a widget or control, which can't ask first
+    /// (14 December 2026): Home asks, Shortcuts' description says it does.
+    @MainActor final class Replacing { var allowed = true }
+    private let replacing = Replacing()
     /// One hand-over at a time across the app; tests pass their own.
     var gate: HandoverGate = .shared
     /// See `LibraryNote`.
@@ -101,10 +106,15 @@ public struct Handover {
     ///
     /// Only one hand-over runs at a time (`HandoverGate`): another one
     /// running makes this one `busy`, with nothing moved.
+    ///
+    /// `mayReplace` false (a widget or control, 14 December 2026): Apple
+    /// Music here playing a different song makes this `wouldReplace`, with
+    /// nothing moved, rather than stop it unasked.
     public func continueOnPhone(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                                 within: TimeInterval? = nil,
                                 from source: HandoverSource = .unknown,
                                 expecting expected: ListeningTrack? = nil,
+                                mayReplace: Bool = true,
                                 arrived: (@MainActor () -> Void)? = nil) async -> ContinueOutcome {
         guard gate.enter("Continue on iPhone from \(source.rawValue)") else {
             LockScreenRecord.add("Continue on iPhone from \(source.rawValue): busy, \(gate.running ?? "another hand-over") is running; nothing moved",
@@ -114,9 +124,11 @@ public struct Handover {
         defer { gate.leave() }
         arrival.call = arrived
         budget.deadline = within.map { now().addingTimeInterval($0) }
+        replacing.allowed = mayReplace
         defer {
             arrival.call = nil
             budget.deadline = nil
+            replacing.allowed = true
         }
         let started = now()
         let outcome = await performContinueOnPhone(with: player, timeout: timeout, expected: expected)
@@ -128,7 +140,8 @@ public struct Handover {
         switch outcome {
         case .continued, .macStillPlaying, .resumedHere, .alreadyPlayingHere, .continuedWithoutMac:
             WidgetSnapshot.markOnIPhone(true, in: widgetDefaults)
-        case .unavailable, .notAllowed, .didNotStart, .busy, .songChanged: break
+        // The Mac moved on and plays its own song: not on the iPhone.
+        case .unavailable, .notAllowed, .didNotStart, .busy, .songChanged, .continuedMacMovedOn, .wouldReplace: break
         }
         return outcome
     }
@@ -252,8 +265,19 @@ public struct Handover {
                 return .alreadyPlayingHere
             }
             player.resume()
+            // Only once it plays (14 December 2026): a resume that doesn't
+            // take isn't a hand-over.
+            guard await isPlayingHere(player) else {
+                record("Continue on iPhone: Apple Music here didn't resume")
+                return .didNotStart
+            }
             record("Continue on iPhone: resumed Apple Music here; nothing new on the Mac since it was continued")
             return .resumedHere
+        }
+        if !replacing.allowed, let here = player.nowPlaying(), here.isPlaying,
+           here.track.map({ ListeningTrack(track).isSameSong(as: $0) }) != true {
+            record("Continue on iPhone: Apple Music here plays \(here.title ?? "another song"), and nobody could be asked before replacing it; nothing moved")
+            return .wouldReplace
         }
         guard await player.requestAccess() else {
             record("Continue on iPhone: no access to Apple Music")
@@ -282,7 +306,7 @@ public struct Handover {
                 memory.saveAlbum(nil)
                 record("Continue on iPhone: the Mac's playlist plays here, from song \(played.index + 1) of \(played.count)\(played.isShuffled ? ", shuffled" : "")")
                 return await finishContinuing(catalogID, songsAfter: played.isShuffled ? played.count - 1 : played.count - played.index - 1,
-                                              from: "the playlist", repeatMode: message.repeatMode, with: player)
+                                              from: "the playlist", moved: message, with: player)
             }
             record("Continue on iPhone: the Mac's playlist isn't here with the song; its next songs instead")
         } else if let album = message.album, album.isValid {
@@ -291,7 +315,7 @@ public struct Handover {
                 memory.saveAlbum(played)
                 record("Continue on iPhone: the Mac's album plays here, from song \(played.index + 1) of \(played.count)\(played.isShuffled ? ", shuffled" : "")")
                 return await finishContinuing(catalogID, songsAfter: played.isShuffled ? played.count - 1 : played.count - played.index - 1,
-                                              from: "the album", repeatMode: message.repeatMode, with: player)
+                                              from: "the album", moved: message, with: player)
             }
             record("Continue on iPhone: the Mac's album isn't here with the song; its next songs instead")
         } else if message.shuffledLibrary == true {
@@ -299,7 +323,7 @@ public struct Handover {
                 memory.savePlaylist(nil)
                 memory.saveAlbum(nil)
                 record("Continue on iPhone: the song plays here, then the library shuffled")
-                return await finishContinuing(catalogID, songsAfter: Self.stationBelow, from: "the library", repeatMode: message.repeatMode,
+                return await finishContinuing(catalogID, songsAfter: Self.stationBelow, from: "the library", moved: message,
                                               with: player)
             }
             record("Continue on iPhone: the song isn't in the library here; the Mac's next songs instead")
@@ -322,7 +346,7 @@ public struct Handover {
                 record("Continue on iPhone: the Mac's Apple Music playlist plays here, from song \(played.index + 1) of \(played.count)")
                 let left = played.count - played.index - 1
                 return await finishContinuing(catalogID, songsAfter: played.isShuffled ? played.count - 1 : left,
-                                              from: "the playlist", repeatMode: message.repeatMode, with: player,
+                                              from: "the playlist", moved: message, with: player,
                                               then: played.isShuffled ? nil : theMacsSongs(after: left, of: "playlist", upNext, with: player))
             case .album(let played, _)?:
                 memory.savePlaylist(nil)
@@ -330,13 +354,14 @@ public struct Handover {
                 record("Continue on iPhone: the Mac's Apple Music album plays here, from song \(played.index + 1) of \(played.count)")
                 let left = played.count - played.index - 1
                 return await finishContinuing(catalogID, songsAfter: played.isShuffled ? played.count - 1 : left,
-                                              from: "the album", repeatMode: message.repeatMode, with: player,
+                                              from: "the album", moved: message, with: player,
                                               then: played.isShuffled ? nil : theMacsSongs(after: left, of: "album", upNext, with: player))
             case .station?:
                 memory.savePlaylist(nil)
                 memory.saveAlbum(nil)
                 record("Continue on iPhone: the song plays here, then the Mac's station")
-                return await finishContinuing(catalogID, songsAfter: Self.stationBelow, from: "the station", repeatMode: nil, with: player)
+                return await finishContinuing(catalogID, songsAfter: Self.stationBelow, from: "the station", moved: message, repeats: false,
+                                              with: player)
             case nil:
                 record("Continue on iPhone: Apple Music doesn't list what the Mac plays from yet; its next songs instead")
             }
@@ -354,7 +379,7 @@ public struct Handover {
             return .didNotStart
         }
         memory.saveQueued(Array(queue))
-        return await finishContinuing(catalogID, songsAfter: queue.count - 1, from: "the Mac", repeatMode: message.repeatMode, with: player)
+        return await finishContinuing(catalogID, songsAfter: queue.count - 1, from: "the Mac", moved: message, with: player)
     }
 
     /// How much longer Apple Music's recently played may take to answer.
@@ -366,14 +391,17 @@ public struct Handover {
     /// Once the song plays here: repeat as on the Mac, the Mac paused, then
     /// `then` (which says how many songs it added after the queue), and a
     /// station from the song when few songs are left to play.
-    private func finishContinuing(_ catalogID: String, songsAfter queued: Int, from source: String, repeatMode: RepeatMode?,
-                                  with player: any PhoneMusicPlaying,
+    /// `moved`: the Mac's state the song was taken from, to check the Mac
+    /// against before it's paused.
+    private func finishContinuing(_ catalogID: String, songsAfter queued: Int, from source: String, moved: PlaybackMessage,
+                                  repeats: Bool = true, with player: any PhoneMusicPlaying,
                                   then addMore: (@MainActor () async -> Int)? = nil) async -> ContinueOutcome {
+        let repeatMode = repeats ? moved.repeatMode : nil
         // The song plays here now: that's the moment the music moved.
         arrival.fire()
         if source != "the Mac" { memory.saveQueued(nil) }
         if let repeatMode { player.setRepeat(repeatMode) }
-        let outcome = await pauseMac(for: catalogID, songsAfter: queued)
+        let outcome = await pauseMac(for: catalogID, songsAfter: queued, moved: moved)
         var songsAfter = queued
         if let addMore, repeatMode != .all, repeatMode != .one {
             if isBudgeted {
@@ -459,13 +487,28 @@ public struct Handover {
 
     /// Once the song plays here: the Mac pauses, and learns from the
     /// command's reason that the phone has its music.
-    private func pauseMac(for catalogID: String, songsAfter: Int) async -> ContinueOutcome {
+    ///
+    /// Only the music that moved (14 December 2026): the Mac's newest state
+    /// is read just before, and a Mac that has moved on to another song of
+    /// the person's own meanwhile plays on (`continuedMacMovedOn`). Its own
+    /// queue playing on into the next song is still the music that moved.
+    private func pauseMac(for catalogID: String, songsAfter: Int, moved: PlaybackMessage) async -> ContinueOutcome {
         // Nothing to pause: the Mac isn't there. Its music stopped when it
         // went to sleep, or it's gone; it learns nothing, and plays nothing.
         if let away = macAway() {
             remember(catalogID)
             record("Continue on iPhone: playing here; the Mac isn't connected (\(away.rawValue)), so it wasn't asked to pause")
             return .continuedWithoutMac(away)
+        }
+        // Never long: both play until the pause lands.
+        _ = await Self.answer(within: remaining(Self.recheckWait)) { [self] in
+            await refresh()
+            return true
+        }
+        if let current = latest(), !Self.isStill(moved, current: current, at: now()) {
+            memory.save(nil)
+            record("Continue on iPhone: playing here; the Mac moved on to \(current.track?.title ?? "another song") meanwhile, so it wasn't paused")
+            return .continuedMacMovedOn
         }
         // The pause goes to a paused Mac too: its reason is how the Mac learns
         // the phone has its music, to offer Continue from iPhone, and Music
@@ -507,6 +550,38 @@ public struct Handover {
         memory.save(HandoverMark(catalogID: catalogID, position: current.elapsed(at: now()), takenAt: now()))
     }
 
+    /// How long a hand-over waits to read the Mac again before pausing it;
+    /// past that, the newest state it has decides.
+    static let recheckWait: TimeInterval = 2
+
+    /// Whether the Mac still plays the music taken from it in `moved`: the
+    /// same song, or nothing at all (a pause then changes nothing), or the
+    /// next song of its queue once that one had time to end by itself.
+    static func isStill(_ moved: PlaybackMessage, current: PlaybackMessage, at now: Date) -> Bool {
+        guard let song = moved.track, let playing = current.track else { return true }
+        if playing.id == song.id || ListeningTrack(playing).isSameSong(as: ListeningTrack(song)) { return true }
+        guard moved.state == .playing, song.duration > 0, moved.elapsed(at: now) >= song.duration - seekTolerance,
+              let next = moved.upNext?.first else { return false }
+        return Self.isSame(next, as: playing)
+    }
+
+    /// A song of the Mac's Up Next and the song the Mac plays: by catalogue
+    /// ID when both have one, else by title and artist.
+    static func isSame(_ queued: QueuedTrack, as track: TrackMetadata) -> Bool {
+        if let mine = queued.catalogID, let theirs = track.catalogID { return mine == theirs }
+        return queued.title == track.title && queued.artist == track.artist
+    }
+
+    /// Whether Apple Music here plays, once asked to: at once, or within a
+    /// couple of seconds.
+    private func isPlayingHere(_ player: any PhoneMusicPlaying) async -> Bool {
+        for attempt in 0..<8 {
+            if player.nowPlaying()?.isPlaying == true { return true }
+            if attempt < 7 { try? await sleep(0.25) }
+        }
+        return false
+    }
+
     /// How many songs ahead in the Mac's queue this catalogue ID is: 0 for
     /// the Mac's current song, 1 for the first of its Up Next. Nil when the
     /// Mac's last state doesn't have it.
@@ -539,9 +614,13 @@ public struct Handover {
     /// shown, which is the song that moves, or nothing does (`songChanged`).
     /// Checked once this hand-over has the gate, and again after any
     /// question about the library, which can be open for a while.
+    ///
+    /// `mayReplace` false (a widget, 14 December 2026): a Mac playing a
+    /// different song makes this `wouldReplace`, with nothing moved.
     public func sendBackToMac(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                               from source: HandoverSource = .unknown,
                               expecting expected: ListeningTrack? = nil,
+                              mayReplace: Bool = true,
                               askLibrary: LibraryAsker? = nil,
                               arrived: (@MainActor () -> Void)? = nil) async -> SendBackOutcome {
         guard gate.enter("Continue on Mac from \(source.rawValue)") else {
@@ -551,7 +630,11 @@ public struct Handover {
         }
         defer { gate.leave() }
         arrival.call = arrived
-        defer { arrival.call = nil }
+        replacing.allowed = mayReplace
+        defer {
+            arrival.call = nil
+            replacing.allowed = true
+        }
         libraryNote.keptOut = false
         let started = now()
         let outcome = await performSendBackToMac(with: player, timeout: timeout, ask: askLibrary, expected: expected)
@@ -561,7 +644,10 @@ public struct Handover {
         let why = libraryNote.keptOut ? "; the song’s station, as the playlist or album isn’t in the library and nobody could be asked (Ask Every Time)" : ""
         LockScreenRecord.add("Continue on Mac from \(source.rawValue): \(outcome) in \(Self.seconds(since: started, now: now()))\(why)",
                              at: now(), in: widgetDefaults)
-        if outcome == .sentBack || outcome == .sentAsStation { WidgetSnapshot.markOnIPhone(false, in: widgetDefaults) }
+        switch outcome {
+        case .sentBack, .sentAsStation, .sentKeptHere: WidgetSnapshot.markOnIPhone(false, in: widgetDefaults)
+        default: break
+        }
         return outcome
     }
 
@@ -584,6 +670,12 @@ public struct Handover {
             record("Send back to Mac: Apple Music here has moved on from \(expected.title) to \(here.title); nothing moved")
             return .songChanged
         }
+        if !replacing.allowed, macAway() == nil, let mac = latest(), mac.state == .playing, let theirs = mac.track,
+           here.track.map({ ListeningTrack(theirs).isSameSong(as: $0) }) != true {
+            record("Send back to Mac: the Mac plays \(theirs.title), and nobody could be asked before replacing it; nothing moved")
+            return .wouldReplace
+        }
+        let started = now()
         let ahead = macQueuePosition(of: catalogID)
         // A song from the Mac's Up Next that Continue on iPhone queued here
         // comes from no playlist, album or station: don't look for one.
@@ -614,7 +706,7 @@ public struct Handover {
         }
         let hasSource = place != nil || album != nil || appleMusic != nil || shuffledLibrary
         if let ahead, !hasSource || (ahead <= Self.skipsAtMost && sameAsTheMac) {
-            return await skipMacAhead(ahead, to: catalogID, here: here, with: player, timeout: timeout)
+            return await skipMacAhead(ahead, to: catalogID, here: here, since: started, with: player, timeout: timeout)
         }
         var station: StationPlace?
         var allowance = Self.stationStartAllowance
@@ -671,7 +763,7 @@ public struct Handover {
                 record("Send back to Mac: the song, then the library shuffled")
             }
         }
-        return await sendAsStation(here, catalogID: catalogID, playlist: place, album: album, station: station,
+        return await sendAsStation(here, since: started, catalogID: catalogID, playlist: place, album: album, station: station,
                                    shuffledLibrary: shuffledLibrary ? true : nil, repeatMode: player.repeatMode(), with: player,
                                    timeout: timeout + allowance)
     }
@@ -786,13 +878,13 @@ public struct Handover {
     }
 
     /// The round trip: the Mac skips ahead in its own queue to the phone's song.
-    private func skipMacAhead(_ ahead: Int, to catalogID: String, here: PhoneNowPlaying, with player: any PhoneMusicPlaying,
-                              timeout: TimeInterval) async -> SendBackOutcome {
+    private func skipMacAhead(_ ahead: Int, to catalogID: String, here: PhoneNowPlaying, since started: Date,
+                              with player: any PhoneMusicPlaying, timeout: TimeInterval) async -> SendBackOutcome {
         for _ in 0..<ahead {
             guard await step(RemoteCommand(kind: .next, issuedAt: now())) else { return .macRefused }
         }
         // Where the phone is now, plus about the time the seek takes to land.
-        let position = (player.nowPlaying()?.position ?? here.position) + 0.3
+        let position = self.position(of: here, since: started, with: player) + 0.3
         guard await step(.seek(to: position, issuedAt: now())), await step(RemoteCommand(kind: .play, issuedAt: now())) else {
             return .macRefused
         }
@@ -802,11 +894,11 @@ public struct Handover {
             if let current = latest(), current.state == .playing, current.track?.catalogID == catalogID {
                 arrival.fire()
                 // Headphones following the music to the Mac may have paused it already.
-                if player.nowPlaying()?.isPlaying == true { player.pause() }
+                let kept = pauseHere(here, since: started, with: player)
                 // The Mac has the music again: the next Continue on iPhone takes it.
                 memory.save(nil)
-                record("Send back to Mac: playing on the Mac \(ahead) song\(ahead == 1 ? "" : "s") on; Apple Music here is paused")
-                return .sentBack
+                record("Send back to Mac: playing on the Mac \(ahead) song\(ahead == 1 ? "" : "s") on\(kept ? "" : "; Apple Music here is paused")")
+                return kept ? .sentKeptHere(asStation: false) : .sentBack
             }
             try? await sleep(0.5)
         }
@@ -828,44 +920,119 @@ public struct Handover {
     /// With `playlist`, a Mac connected to Music that has it plays the
     /// playlist from the song instead, which starts with the song every
     /// time; an older Mac, or one without the playlist, plays the station.
-    private func sendAsStation(_ here: PhoneNowPlaying, catalogID: String, playlist: PlaylistPlace? = nil, album: AlbumPlace? = nil,
-                               station: StationPlace? = nil, shuffledLibrary: Bool? = nil, repeatMode: RepeatMode? = nil,
-                               with player: any PhoneMusicPlaying, timeout: TimeInterval) async -> SendBackOutcome {
+    ///
+    /// What the Mac then plays must be what was asked (14 December 2026):
+    /// the song, or a station or list that starts on another song, never
+    /// the Mac's own queue moving on or another library playlist or album.
+    /// Anything else, and Apple Music here plays on (`macPlaysOther`).
+    private func sendAsStation(_ here: PhoneNowPlaying, since started: Date, catalogID: String, playlist: PlaylistPlace? = nil,
+                               album: AlbumPlace? = nil, station: StationPlace? = nil, shuffledLibrary: Bool? = nil,
+                               repeatMode: RepeatMode? = nil, with player: any PhoneMusicPlaying,
+                               timeout: TimeInterval) async -> SendBackOutcome {
         let before = latest()
         // Where the phone is and the song's title, so the Mac can seek itself
         // the moment Music starts the song (16 November 2026).
         let nowPlaying = player.nowPlaying()
-        let position = nowPlaying?.position ?? here.position
+        let stillTheSong = nowPlaying.map { Self.isSameSong(here, $0) } ?? false
+        let position = stillTheSong ? nowPlaying?.position ?? here.position : self.position(of: here, since: started, with: player)
         // A paused phone isn't moving on, so the Mac mustn't add the time
         // since `issuedAt` (it overshot to 10 s instead of 6.5 s in the 19
         // November 2026 soak test).
-        let paused = (nowPlaying?.isPlaying ?? here.isPlaying) == false
+        let paused = (stillTheSong ? nowPlaying?.isPlaying ?? here.isPlaying : here.isPlaying) == false
         guard await step(.playStation(seededBy: catalogID, position: position, title: here.title, playlist: playlist, album: album,
                                       station: station, shuffledLibrary: shuffledLibrary, repeatMode: repeatMode,
                                       positionIsPaused: paused ? true : nil, issuedAt: now())) else {
             return .macRefused
         }
         let deadline = now().addingTimeInterval(timeout)
+        var other: TrackMetadata?
         while now() < deadline {
             await refresh()
             if let current = latest(), current.state == .playing, let track = current.track,
                current.revision > (before?.revision ?? 0), track.id != before?.track?.id || track.catalogID == catalogID {
-                arrival.fire()
                 let sameSong = track.catalogID == catalogID
                     || (track.catalogID == nil && here.title.map { track.title.caseInsensitiveCompare($0) == .orderedSame } == true)
-                if sameSong { await seekIfTheMacMissedIt(player: player, here: here) }
-                if player.nowPlaying()?.isPlaying == true { player.pause() }
-                memory.save(nil)
-                let what = playlist != nil ? "the song's playlist (or its station)" : album != nil ? "the song's album (or its station)"
-                    : station != nil ? "the phone's station" : shuffledLibrary == true ? "the library, shuffled (or the song's station)" : "the song's station"
-                record(sameSong ? "Send back to Mac: \(what) plays on the Mac from the same point; Apple Music here is paused"
-                                : "Send back to Mac: \(what) plays on the Mac, from another song; Apple Music here is paused")
-                return sameSong ? .sentBack : .sentAsStation
+                if sameSong || Self.startsElsewhere(current, before: before, playlist: playlist, album: album) {
+                    arrival.fire()
+                    if sameSong { await seekIfTheMacMissedIt(player: player, here: here, since: started) }
+                    let kept = pauseHere(here, since: started, with: player)
+                    memory.save(nil)
+                    let what = playlist != nil ? "the song's playlist (or its station)" : album != nil ? "the song's album (or its station)"
+                        : station != nil ? "the phone's station" : shuffledLibrary == true ? "the library, shuffled (or the song's station)" : "the song's station"
+                    let pausedHere = kept ? "" : "; Apple Music here is paused"
+                    record(sameSong ? "Send back to Mac: \(what) plays on the Mac from the same point\(pausedHere)"
+                                    : "Send back to Mac: \(what) plays on the Mac, from another song\(pausedHere)")
+                    if kept { return .sentKeptHere(asStation: !sameSong) }
+                    return sameSong ? .sentBack : .sentAsStation
+                }
+                if other?.id != track.id {
+                    other = track
+                    record("Send back to Mac: the Mac plays \(track.title), which is neither the song nor where it was asked to play from; waiting")
+                }
+            } else if let current = latest(), current.state != .playing || current.track?.id != other?.id {
+                other = nil
             }
             try? await sleep(0.5)
         }
+        if let other, latest()?.state == .playing, latest()?.track?.id == other.id {
+            record("Send back to Mac: the Mac plays \(other.title), not what was asked, after \(Int(timeout)) s; Apple Music here plays on")
+            return .macPlaysOther
+        }
         record("Send back to Mac: the Mac didn't start the song's station in \(Int(timeout)) s")
         return .macDidNotStart
+    }
+
+    /// Whether a song other than the phone's, new on the Mac, is where it
+    /// was asked to play from: a station, or the playlist or album, which
+    /// can start on another song. Not when it's what the Mac's own queue
+    /// had next while it played, nor a library playlist or album that's
+    /// neither the one asked for nor the one it had (14 December 2026).
+    static func startsElsewhere(_ current: PlaybackMessage, before: PlaybackMessage?, playlist: PlaylistPlace?,
+                                album: AlbumPlace?) -> Bool {
+        guard let track = current.track else { return false }
+        if before?.state == .playing, let next = before?.upNext?.first, isSame(next, as: track) { return false }
+        if let list = current.playlist?.name, list != playlist?.name, list != before?.playlist?.name { return false }
+        if let title = current.album?.title, title != album?.title, title != before?.album?.title { return false }
+        return true
+    }
+
+    /// Apple Music here, the same song as `moved`: by catalogue ID when
+    /// both have one, else as the listening state tells songs apart.
+    static func isSameSong(_ moved: PhoneNowPlaying, _ current: PhoneNowPlaying) -> Bool {
+        if let mine = moved.catalogID, let theirs = current.catalogID { return mine == theirs }
+        guard let song = moved.track else { return false }
+        return current.isSong(song)
+    }
+
+    /// Whether Apple Music here still plays the music that moved (14
+    /// December 2026): the same song, or nothing, or the next song once the
+    /// moved one had time to end by itself. Another song, sooner, is the
+    /// person's own choice.
+    static func isStill(_ moved: PhoneNowPlaying, since started: Date, current: PhoneNowPlaying?, at now: Date) -> Bool {
+        guard let current, current.track != nil || current.catalogID != nil else { return true }
+        if isSameSong(moved, current) { return true }
+        guard moved.isPlaying, let duration = moved.duration, duration > 0 else { return false }
+        return moved.position + now.timeIntervalSince(started) >= duration - seekTolerance
+    }
+
+    /// Pauses Apple Music here once the Mac has the music, unless it moved
+    /// on to another song of the person's own meanwhile: that plays on
+    /// (14 December 2026). True when it was left playing.
+    private func pauseHere(_ moved: PhoneNowPlaying, since started: Date, with player: any PhoneMusicPlaying) -> Bool {
+        guard let current = player.nowPlaying(), current.isPlaying else { return false }
+        guard Self.isStill(moved, since: started, current: current, at: now()) else {
+            record("Send back to Mac: Apple Music here moved on to \(current.title ?? "another song") meanwhile, so it plays on")
+            return true
+        }
+        player.pause()
+        return false
+    }
+
+    /// Where the moved song is here now: Apple Music's position while it
+    /// still plays that song, else where it would be by now.
+    private func position(of moved: PhoneNowPlaying, since started: Date, with player: any PhoneMusicPlaying) -> TimeInterval {
+        if let current = player.nowPlaying(), Self.isSameSong(moved, current) { return current.position }
+        return moved.position + (moved.isPlaying ? now().timeIntervalSince(started) : 0)
     }
 
     /// How far the Mac may be from the phone and still count as there.
@@ -874,10 +1041,10 @@ public struct Handover {
     /// The Mac seeks itself once the station starts with the song. A Mac
     /// from before 16 November 2026 doesn't, and a seek can go astray, so
     /// give its seek a moment to show, then seek from here if it's still off.
-    private func seekIfTheMacMissedIt(player: any PhoneMusicPlaying, here: PhoneNowPlaying) async {
+    private func seekIfTheMacMissedIt(player: any PhoneMusicPlaying, here: PhoneNowPlaying, since started: Date) async {
         func gap() -> TimeInterval? {
             guard let mac = latest() else { return nil }
-            return abs(mac.elapsed(at: now()) - (player.nowPlaying()?.position ?? here.position))
+            return abs(mac.elapsed(at: now()) - position(of: here, since: started, with: player))
         }
         // Six looks, 3 s: the Mac now says where it is straight after its seek.
         for attempt in 0..<6 {
@@ -888,9 +1055,9 @@ public struct Handover {
             }
         }
         // Where the phone is now, plus about the time the seek takes to land.
-        let position = (player.nowPlaying()?.position ?? here.position) + 0.3
+        let target = position(of: here, since: started, with: player) + 0.3
         record("Send back to Mac: the Mac didn't seek to the phone's point; seeking from here")
-        _ = await step(.seek(to: position, issuedAt: now()))
+        _ = await step(.seek(to: target, issuedAt: now()))
     }
 
     /// False only when the Mac says no. A reply that doesn't come in time

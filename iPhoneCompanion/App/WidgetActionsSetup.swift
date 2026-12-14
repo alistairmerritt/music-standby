@@ -24,19 +24,26 @@ extension WidgetActions {
                 // the hand-over checks it against the state just read, once
                 // no other hand-over is running. If not, the widgets catch
                 // up with the Mac's song, and nothing moves.
+                // Never over a different song playing here unasked (14
+                // December 2026): the widget opens Home to ask instead.
                 let outcome = await remote.handover().continueOnPhone(with: player, within: ContinueOnIPhoneIntent.timeLimit, from: .widget,
-                                                                      expecting: expected)
+                                                                      expecting: expected, mayReplace: false)
                 if outcome == .songChanged {
                     WidgetSnapshot.publish(WidgetSnapshot.from(state, previous: WidgetSnapshot.load()), confirmed: true)
                 }
                 return outcome
             }
             switch outcome {
-            case .continued, .macStillPlaying, .resumedHere, .alreadyPlayingHere, .continuedWithoutMac:
+            case .continued, .macStillPlaying, .resumedHere, .alreadyPlayingHere, .continuedWithoutMac, .continuedMacMovedOn:
                 // Chosen here: the widgets lead with this iPhone's session now.
                 PhoneListening.shared.chose()
                 PhoneListening.shared.set(player.nowPlaying())
                 return
+            case .wouldReplace:
+                // The widgets learn what plays here, and ask in Home next time.
+                PhoneListening.shared.set(player.nowPlaying())
+                PhoneListening.shared.publishLatest()
+                throw WidgetActionError(message: "This iPhone is playing another song. Open Second Chair to replace it.")
             case .unavailable where !macConnected: throw WidgetActionError(message: ShortcutError.notConnected)
             case .unavailable: throw WidgetActionError(message: "Nothing on your Mac can be continued here. The song has to be in Apple Music.")
             case .notAllowed: throw WidgetActionError(message: "Allow access to Apple Music in Settings to continue listening on your iPhone.")
@@ -52,12 +59,20 @@ extension WidgetActions {
             // hand-over is running. If not, the widgets catch up with what
             // Apple Music has now, and nothing moves.
             let outcome = try await ShortcutRemote.run { remote in
-                try await remote.read()
-                return await remote.handover().sendBackToMac(with: player, from: .widget, expecting: expected)
+                let state = try await remote.read()
+                // Never over a different song playing on the Mac unasked (14
+                // December 2026): the widgets learn of it, and ask in Home.
+                let outcome = await remote.handover().sendBackToMac(with: player, from: .widget, expecting: expected, mayReplace: false)
+                if outcome == .wouldReplace {
+                    WidgetSnapshot.publish(WidgetSnapshot.from(state, previous: WidgetSnapshot.load()), confirmed: true)
+                }
+                return outcome
             }
             PhoneListening.shared.set(player.nowPlaying())
             switch outcome {
-            case .sentBack, .sentAsStation: return
+            case .sentBack, .sentAsStation, .sentKeptHere: return
+            case .wouldReplace: throw WidgetActionError(message: "Your Mac is playing another song. Open Second Chair to replace it.")
+            case .macPlaysOther: throw WidgetActionError(message: SendBackOutcome.macPlaysOtherMessage)
             case .nothingPlayingHere: throw WidgetActionError(message: "Nothing is playing in Apple Music on your iPhone.")
             case .macRefused: throw WidgetActionError(message: "Couldn’t start playback on your Mac.")
             case .macDidNotStart: throw WidgetActionError(message: "Your Mac didn’t respond. Try again.")
@@ -86,12 +101,19 @@ extension WidgetActions {
         // On screen too: Home reads Apple Music here itself; this is for
         // the widgets, at once.
         refreshListening = {
-            PhoneListening.shared.set(PhoneListening.shared.player.nowPlaying())
+            PhoneListening.shared.set(PhoneListening.shared.readNow(macTrack: model.macTrack))
             PhoneListening.shared.publishLatest()
             _ = try? await ShortcutRemote.run { remote in
                 let state = try await remote.read()
                 WidgetSnapshot.publish(WidgetSnapshot.from(state, previous: WidgetSnapshot.load()), confirmed: true)
             }
+        }
+        // On screen too: Home asks, as for its own Continue, about what
+        // Apple Music here plays now. The Mac's state follows.
+        reviewHandover = { destination, song in
+            PhoneListening.shared.set(PhoneListening.shared.readNow(macTrack: model.macTrack))
+            HandoverReview.shared.ask(destination, song: song)
+            await WidgetActions.shared.refreshListening?()
         }
     }
 }

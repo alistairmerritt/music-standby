@@ -135,11 +135,24 @@ struct ContinueListeningArea: View {
             Button(options.confirmations[action]?.button ?? action.title) { Task { await run(action) } }
             Button("Cancel", role: .cancel) {}
         }
+        // A widget's Continue that would replace a song asks here (14 December 2026).
+        .onAppear { askForWidget(options) }
+        .onChange(of: HandoverReview.shared.pending) { askForWidget(options) }
+        .onChange(of: options.actions) { askForWidget(options) }
+        .onChange(of: options.confirmations.count) { askForWidget(options) }
         #if DEBUG
         .onChange(of: DemoHandover.shared.autoRuns) {
             Task { await run(DemoHandover.shared.autoDirection == .toPhone ? .macToPhone : .phoneToMac) }
         }
         #endif
+    }
+
+    /// The same question as a tap's, for a widget's Continue that would
+    /// replace a different song, once Home shows that hand-over.
+    private func askForWidget(_ options: ContinueOptions) {
+        guard confirming == nil, runner.working == nil,
+              let action = HandoverReview.shared.take(shown: shown?.track, options: options) else { return }
+        confirming = action
     }
 
     /// Taps ask first only before replacing a different song.
@@ -348,6 +361,10 @@ struct ContinueListeningArea: View {
         case .continued, .macStillPlaying, .resumedHere, .alreadyPlayingHere: nil
         case .continuedWithoutMac(let away):
             .init(text: ContinueOutcome.withoutMacMessage(away, title: model.attributes?.track?.title), isFailure: false)
+        // Only the song that moved pauses (14 December 2026).
+        case .continuedMacMovedOn: .init(text: ContinueOutcome.macMovedOnMessage, isFailure: false)
+        // Home asks first, so this is only for widgets.
+        case .wouldReplace: .init(text: "Nothing moved.", isFailure: true)
         }
     }
 
@@ -374,11 +391,16 @@ struct ContinueListeningArea: View {
         if [.cancelled, .needsLibraryChoice, .libraryAddFailed].contains(outcome) { runner.stoppedQuietly = true }
         return switch outcome {
         case .sentAsStation: .init(text: "Your Mac is playing the station, which started with another song.", isFailure: false)
+        // Only the song that moved pauses (14 December 2026).
+        case .sentKeptHere: .init(text: SendBackOutcome.keptHereMessage, isFailure: false)
+        case .macPlaysOther: .init(text: SendBackOutcome.macPlaysOtherMessage + stillHere, isFailure: true)
         case .macRefused: .init(text: "Couldn’t start playback on your Mac." + stillHere, isFailure: true)
         case .macDidNotStart: .init(text: "Your Mac didn’t respond. Try again." + stillHere, isFailure: true)
         case .sentBack: nil
         case .nothingPlayingHere, .songChanged: .init(text: "The song on this iPhone changed. Try again.", isFailure: true)
         case .busy: .init(text: HandoverGate.busyMessage, isFailure: true)
+        // Home asks first, so this is only for widgets.
+        case .wouldReplace: .init(text: "Nothing moved.", isFailure: true)
         // Cancel: nothing moved, and the person knows why (marked above).
         case .cancelled, .needsLibraryChoice, .libraryAddFailed: nil
         }

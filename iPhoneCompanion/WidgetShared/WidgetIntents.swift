@@ -20,6 +20,9 @@ final class WidgetActions {
     var showOnLockScreen: (() async -> Void)?
     /// Reads Apple Music here and the Mac again, for the widgets.
     var refreshListening: (() async -> Void)?
+    /// Home, asking before a hand-over to `destination` replaces a
+    /// different song playing there (14 December 2026).
+    var reviewHandover: ((ListeningDevice, ListeningTrack?) async -> Void)?
     /// The Live Activity card's buttons (experiment, 23 November 2026).
     var playOrPauseOnMac: (() async throws -> Void)?
     var nextOnMac: (() async throws -> Void)?
@@ -140,6 +143,44 @@ struct WidgetOpenAppIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         await WidgetActions.shared.refreshListening?()
+        return .result()
+    }
+}
+
+/// A widget's Continue toward a device playing a different song (14
+/// December 2026): it opens Home, which asks before replacing that song,
+/// as it does for its own Continue. A widget can't ask, and never
+/// replaces unasked. It moves nothing by itself.
+struct WidgetReviewContinueIntent: AppIntent {
+    static let title: LocalizedStringResource = "Review Continue"
+    static let description: IntentDescription? = IntentDescription("Opens Second Chair to confirm replacing what’s playing on your computer or this phone.")
+    static let isDiscoverable = false
+    static let supportedModes: IntentModes = .foreground(.immediate)
+
+    /// "mac" or "iphone": where the music would go.
+    @Parameter(title: "Destination") var destination: String
+    @Parameter(title: "Song") var expectedTitle: String?
+    @Parameter(title: "Artist") var expectedArtist: String?
+    @Parameter(title: "Album") var expectedAlbum: String?
+    @Parameter(title: "Catalogue ID") var expectedCatalogID: String?
+    @Parameter(title: "Length") var expectedDuration: Double?
+
+    init() {}
+
+    init(to device: ListeningDevice, expecting track: ListeningTrack?) {
+        destination = device == .mac ? "mac" : "iphone"
+        expectedTitle = track?.title
+        expectedArtist = track?.artist
+        expectedAlbum = track?.album
+        expectedCatalogID = track?.catalogID
+        expectedDuration = track?.duration
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        await WidgetActions.shared.reviewHandover?(destination == "mac" ? .mac : .iPhone,
+                                                   ExpectedSong.track(title: expectedTitle, artist: expectedArtist, album: expectedAlbum,
+                                                                      catalogID: expectedCatalogID, duration: expectedDuration))
         return .result()
     }
 }

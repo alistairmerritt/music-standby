@@ -26,9 +26,11 @@ final class FakePhoneMusic: PhoneMusicPlaying {
         current?.isPlaying = false
     }
     private(set) var resumes = 0
+    /// Whether a resume takes.
+    var resumeStarts = true
     func resume() {
         resumes += 1
-        current?.isPlaying = true
+        if resumeStarts { current?.isPlaying = true }
     }
     var catalog: [CatalogCandidate] = []
     private(set) var searches: [String] = []

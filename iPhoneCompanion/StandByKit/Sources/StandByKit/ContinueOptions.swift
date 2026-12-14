@@ -241,6 +241,13 @@ public struct ContinueOptions: Equatable, Sendable {
         }
     }
 
+    /// Whether moving the other device's song to `destination` would stop
+    /// a different song playing there: Home asks first, and a widget's
+    /// Continue opens Home to ask rather than replace it (14 December 2026).
+    public static func replacesPlaying(at destination: ListeningDevice, in listening: ListeningState) -> Bool {
+        confirmation(for: destination == .iPhone ? .macToPhone : .phoneToMac, listening: listening) != nil
+    }
+
     /// Only a hand-over that would stop a different song already playing
     /// at its destination asks first (review §9). Every other is at once.
     static func confirmation(for action: ContinueAction, listening: ListeningState) -> Confirmation? {

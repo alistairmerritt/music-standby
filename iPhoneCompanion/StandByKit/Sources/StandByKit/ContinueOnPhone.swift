@@ -261,6 +261,17 @@ public enum SendBackOutcome: Equatable, Sendable {
     /// Apple Music here no longer has the song the person was shown
     /// (`expecting`). Nothing moved.
     case songChanged
+    /// Playing on the Mac (the song, or with `asStation` its station), but
+    /// Apple Music here had moved on to another song of the person's own by
+    /// then, so it wasn't paused (14 December 2026).
+    case sentKeptHere(asStation: Bool)
+    /// The Mac plays a song that is neither this one nor its station, as
+    /// when its own queue moved on: not what was asked. Apple Music here
+    /// carries on (14 December 2026).
+    case macPlaysOther
+    /// The Mac plays a different song, and nobody could be asked before
+    /// replacing it (a widget). Nothing moved (14 December 2026).
+    case wouldReplace
 }
 
 public enum ContinueOutcome: Equatable, Sendable {
@@ -290,9 +301,27 @@ public enum ContinueOutcome: Equatable, Sendable {
     /// The Mac no longer has the song the person was shown (`expecting`).
     /// Nothing moved.
     case songChanged
+    /// Playing here, but the Mac had moved on to another song by then, so
+    /// it wasn't paused: that song is the person's own (14 December 2026).
+    case continuedMacMovedOn
+    /// This iPhone plays a different song, and nobody could be asked before
+    /// replacing it (a widget or control). Nothing moved (14 December 2026).
+    case wouldReplace
+}
+
+extension SendBackOutcome {
+    /// The Mac plays the music, and Apple Music here plays on with the
+    /// person's own song (14 December 2026).
+    public static let keptHereMessage = "Playing on your Mac. Your iPhone moved on to another song, so it kept playing."
+    /// The Mac plays something that isn't this song or its station.
+    public static let macPlaysOtherMessage = "Your Mac is playing something else, not this song."
 }
 
 extension ContinueOutcome {
+    /// The song plays here, and the Mac plays on with the person's own
+    /// song (14 December 2026).
+    public static let macMovedOnMessage = "Playing on your iPhone. Your Mac moved on to another song, so it kept playing."
+
     /// What to say when the song plays here without the Mac (25 November 2026).
     public static func withoutMacMessage(_ away: MacAway, title: String?) -> String {
         let song = title.map { "“\($0)”" } ?? "your Mac’s song"

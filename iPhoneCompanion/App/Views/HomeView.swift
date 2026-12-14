@@ -159,6 +159,14 @@ struct HomeView: View {
             showsUpNext = false
             if device == .mac, phoneLeads { showsMacSession = true }
         }
+        // A widget's Continue that would replace a song: Home asks, so
+        // nothing covers it (14 December 2026).
+        .onChange(of: HandoverReview.shared.pending) { _, request in
+            guard request != nil else { return }
+            showsSettings = false
+            showsUpNext = false
+            showsMacSession = false
+        }
         // Continue on Mac's question about the library.
         .sheet(item: $runner.libraryPrompt, onDismiss: { runner.libraryPromptClosed() }) { LibraryChoiceSheet(prompt: $0) }
         .onChange(of: listening.primary) { _, primary in
