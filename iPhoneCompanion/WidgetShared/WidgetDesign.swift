@@ -149,20 +149,22 @@ struct WidgetDeviceSymbol: View {
 /// The label of Apple Music's Play button, for our own actions: a glyph and
 /// one word on a faint capsule, sized to its content.
 struct WidgetPillLabel: View {
-    let symbol: String
+    let symbol: String?
     let text: String
 
     var body: some View {
         // Measured in a render against Music's Play: the glyph's ink 13.7
         // from the edge, 8 to the word, the word's ink 16.6 from the end.
         HStack(spacing: 5) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+            }
             Text(text)
                 .font(WidgetDesign.buttonText)
                 .lineLimit(1)
         }
-        .padding(.leading, 12)
+        .padding(.leading, symbol == nil ? 16 : 12)
         .padding(.trailing, 16)
         .frame(height: WidgetDesign.buttonHeight)
         .background(WidgetDesign.buttonFill, in: .capsule)

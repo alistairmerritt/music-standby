@@ -78,30 +78,48 @@ public struct PhoneSnapshot: Codable, Equatable, Sendable {
     }
 
     /// How long the iPhone's state is vouched for without Second Chair
-    /// seeing it again: as the Mac's (`WidgetSnapshot`), a playing song
-    /// until it should have ended and a little after, a paused one for 20
-    /// minutes. After that it's "Last played on iPhone".
+    /// seeing it again. Unlike the Mac's, nothing tells Second Chair when
+    /// it changes, so it's held to a short window (15 December 2026,
+    /// review §10): a playing song until it should have ended and a
+    /// little after, a paused one for 20 minutes, and never more than
+    /// `trustedFor` either way. After that it's "Last played on iPhone".
     public var trustedUntil: Date? {
+        let most = seenAt.addingTimeInterval(Self.trustedFor)
         switch playback {
         case .stopped: return seenAt
-        case .paused: return seenAt.addingTimeInterval(WidgetSnapshot.pausedTrustedFor)
+        case .paused: return min(most, seenAt.addingTimeInterval(WidgetSnapshot.pausedTrustedFor))
         case .playing:
-            if let end = expectedEnd { return end.addingTimeInterval(WidgetSnapshot.songEndGrace) }
-            return seenAt.addingTimeInterval(WidgetSnapshot.playingTrustedFor)
+            if let end = expectedEnd { return min(most, end.addingTimeInterval(WidgetSnapshot.songEndGrace)) }
+            return min(most, seenAt.addingTimeInterval(WidgetSnapshot.playingTrustedFor))
         }
     }
 
-    /// The session as a widget can show it at `date`.
+    /// The most an iPhone snapshot is trusted, whatever the song.
+    public static let trustedFor: TimeInterval = 10 * 60
+    /// "Playing on iPhone" or "Paused on iPhone" only this soon after it
+    /// was seen; then "On iPhone" while it's trusted, as the Mac's state is
+    /// "On Mac" while unconfirmed (direction R).
+    public static let confirmedFor: TimeInterval = 2 * 60
+
+    /// The session as a widget can show it at `date`: seen just now, seen a
+    /// while ago and probably still so, or the last that was seen.
     public func session(at date: Date) -> DeviceSession {
-        let fresh = trustedUntil.map { date < $0 } ?? false
-        return DeviceSession(device: .iPhone, track: track, playback: playback,
-                             freshness: fresh && playback != .stopped ? .live : .stale, activity: activity)
+        let freshness: DeviceFreshness
+        if playback == .stopped || trustedUntil.map({ date >= $0 }) ?? true {
+            freshness = .stale
+        } else if date < seenAt.addingTimeInterval(Self.confirmedFor) {
+            freshness = .live
+        } else {
+            freshness = .unconfirmed
+        }
+        return DeviceSession(device: .iPhone, track: track, playback: playback, freshness: freshness, activity: activity)
     }
 
     /// When a widget showing this should look different with nothing new written.
     public func changeDates(after date: Date) -> [Date] {
         guard let trustedUntil, trustedUntil > date else { return [] }
-        return [trustedUntil]
+        let confirmedUntil = seenAt.addingTimeInterval(Self.confirmedFor)
+        return ([confirmedUntil, trustedUntil].filter { $0 > date && $0 <= trustedUntil }).sorted()
     }
 
     // MARK: The cover

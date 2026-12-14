@@ -18,11 +18,33 @@ import Testing
     @Test func aPlayingSongIsTrustedUntilItShouldHaveEnded() {
         let snapshot = PhoneSnapshot(track: song, playback: .playing, position: 60, seenAt: t0)
         let end = t0.addingTimeInterval(140 + WidgetSnapshot.songEndGrace)
-        #expect(snapshot.session(at: end.addingTimeInterval(-1)).isPlaying)
+        let confirmed = t0.addingTimeInterval(PhoneSnapshot.confirmedFor)
+        // Just seen: as it was.
+        #expect(snapshot.session(at: t0.addingTimeInterval(60)).isPlaying)
+        #expect(snapshot.session(at: t0.addingTimeInterval(60)).label == "Playing on iPhone")
+        // A while later, probably still: in restrained words, and not "playing".
+        #expect(snapshot.session(at: confirmed).freshness == .unconfirmed)
+        #expect(snapshot.session(at: end.addingTimeInterval(-1)).label == "On iPhone")
+        #expect(!snapshot.session(at: end.addingTimeInterval(-1)).isPlaying)
         #expect(snapshot.session(at: end).freshness == .stale)
         #expect(snapshot.session(at: end).label == "Last played on iPhone")
-        #expect(!snapshot.session(at: end).isPlaying)
-        #expect(snapshot.changeDates(after: t0) == [end])
+        #expect(snapshot.changeDates(after: t0) == [confirmed, end])
+        #expect(snapshot.changeDates(after: confirmed) == [end])
+    }
+
+    /// Review §10: never only the song's end.
+    @Test func noSnapshotIsTrustedForMoreThanTenMinutes() {
+        let long = ListeningTrack(title: "Tidewater (Extended)", artist: "Brennan & Hale", catalogID: "1", duration: 40 * 60)
+        let playing = PhoneSnapshot(track: long, playback: .playing, position: 0, seenAt: t0)
+        #expect(playing.trustedUntil == t0.addingTimeInterval(PhoneSnapshot.trustedFor))
+        let unknownLength = PhoneSnapshot(track: ListeningTrack(title: "Allotment", artist: "The Small Holdings"), playback: .playing,
+                                          position: 0, seenAt: t0)
+        #expect(unknownLength.trustedUntil == t0.addingTimeInterval(PhoneSnapshot.trustedFor))
+        let paused = PhoneSnapshot(track: song, playback: .paused, position: 60, seenAt: t0)
+        #expect(paused.trustedUntil == t0.addingTimeInterval(PhoneSnapshot.trustedFor))
+        #expect(paused.session(at: t0.addingTimeInterval(PhoneSnapshot.trustedFor)).label == "Last played on iPhone")
+        let stopped = PhoneSnapshot(track: song, playback: .stopped, position: 0, seenAt: t0)
+        #expect(stopped.session(at: t0).freshness == .stale)
     }
 
     @Test func aPausedSongAges() {

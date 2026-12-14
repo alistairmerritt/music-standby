@@ -91,12 +91,42 @@ extension WidgetSnapshot {
     /// The moments after `date` when the widget should look different with
     /// nothing new written: the song stops being trusted, a note clears.
     public func changeDates(after date: Date) -> [Date] {
-        var dates: [Date] = []
+        var dates: [Date] = availabilityChangeDates(after: date)
         if let trustedUntil, trustedUntil > date { dates.append(trustedUntil) }
         if let note, note.at.addingTimeInterval(WidgetNote.shownFor) > date {
             dates.append(note.at.addingTimeInterval(WidgetNote.shownFor))
         }
         return dates.sorted()
+    }
+}
+
+/// Whether a widget can send the music to the Mac (15 December 2026,
+/// review §10): known to be away, away a while ago and maybe back since,
+/// or not known to be away.
+public enum MacAvailability: Equatable, Sendable {
+    case available
+    /// Away, as heard within `WidgetSnapshot.awayKnownFor`.
+    case away(MacAway)
+    /// Away when last heard, long enough ago that it may be back.
+    case mayBeBack(MacAway)
+}
+
+extension WidgetSnapshot {
+    /// A Mac heard to be away is taken to be away this long; after that a
+    /// widget tries it again rather than ruling it out on old news.
+    public static let awayKnownFor: TimeInterval = 15 * 60
+
+    public func macAvailability(at date: Date) -> MacAvailability {
+        guard macConnected == false else { return .available }
+        let away = macAway ?? .lost
+        return date < updatedAt.addingTimeInterval(Self.awayKnownFor) ? .away(away) : .mayBeBack(away)
+    }
+
+    /// When `macAvailability` turns from away to maybe back.
+    func availabilityChangeDates(after date: Date) -> [Date] {
+        guard macConnected == false else { return [] }
+        let change = updatedAt.addingTimeInterval(Self.awayKnownFor)
+        return change > date ? [change] : []
     }
 }
 

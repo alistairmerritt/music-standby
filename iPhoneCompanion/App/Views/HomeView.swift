@@ -324,7 +324,8 @@ struct HomeView: View {
                     connectionCard.transition(.opacity)
                 }
             } else {
-                if isLive { continueArea }
+                // Asleep, the Mac's last song can still continue here (review §11).
+                if isLive || macAway == .asleep { continueArea }
                 // Both playing, the Mac's leading: this iPhone's below.
                 if let iPhone = listening.iPhone, iPhone.isPlaying {
                     PhoneSessionRow(session: iPhone, artwork: phoneArtwork)
@@ -353,9 +354,15 @@ struct HomeView: View {
 
     /// Continue Listening for the song that leads.
     private var continueArea: some View {
-        ContinueListeningArea(runner: runner, listening: listening, macIsLive: isLive, macAwayReason: macAwayReason,
+        ContinueListeningArea(runner: runner, listening: listening, macIsLive: isLive, macAwayReason: macAwayReason, macAway: macAway,
                               status: continueListening, allowAppleMusic: allowAppleMusic,
                               setUp: { onboarding.resume(.continueMusic) })
+    }
+
+    /// Why the Mac said it went, while it's away.
+    private var macAway: MacAway? {
+        if case .macOffline(_, let away) = connection { return away ?? .lost }
+        return nil
     }
 
     private var liveWording: MacSessionWording {

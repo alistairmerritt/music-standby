@@ -212,12 +212,30 @@ struct ContinueListeningView: View {
         if let note = entry.note {
             WidgetNoteText(note: note, font: WidgetDesign.label)
                 .textCase(.uppercase)
+        } else if let away = awayReason {
+            // The reason the button opens Second Chair, with little weight.
+            ViewThatFits(in: .horizontal) {
+                stateText("\(shownLabel) · \(away)")
+                stateText(shownLabel)
+            }
         } else {
-            Text(shownLabel)
-                .font(WidgetDesign.label)
-                .textCase(.uppercase)
-                .foregroundStyle(WidgetDesign.secondary)
+            stateText(shownLabel)
         }
+    }
+
+    private func stateText(_ text: String) -> some View {
+        Text(text)
+            .font(WidgetDesign.label)
+            .textCase(.uppercase)
+            .foregroundStyle(WidgetDesign.secondary)
+            .lineLimit(1)
+    }
+
+    /// Why the button is Try Again rather than Continue on Mac. (The Mac's
+    /// own song says so already: "Mac unavailable".)
+    private var awayReason: String? {
+        guard iPhone != nil, case .checkMac(let away)? = buttonKind else { return nil }
+        return away == .asleep ? "Mac asleep" : "Mac unavailable"
     }
 
     /// The small size's second line: the artist, as Apple Music's has. The
@@ -234,6 +252,7 @@ struct ContinueListeningView: View {
     }
 
     private var smallSecondary: String {
+        if let awayReason { return awayReason }
         if let iPhone { return iPhone.isLive ? iPhone.track.artist : iPhone.label }
         guard let snapshot, snapshot.title != nil else { return entry.emptySubtitle }
         switch phase {
@@ -248,34 +267,92 @@ struct ContinueListeningView: View {
         return [phase.label, title, snapshot.artist].compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// Continue, toward the device the music isn't on: the iPhone's glyph to
-    /// bring it here, the Mac's to send it back. One word, as Music's Play.
-    /// With the song shown, which moves, or nothing does (14 December 2026).
+    /// What the button does (15 December 2026, review §10).
+    enum ButtonKind: Equatable {
+        /// The iPhone's song, to the Mac.
+        case continueOnMac(ListeningTrack)
+        /// The Mac's song, here.
+        case continueOnIPhone(ListeningTrack?)
+        /// The Mac is known to be away: Try Again checks it, as the Mac's
+        /// own widget does, rather than a Continue that can't work.
+        case checkMac(MacAway)
+        /// No song can be named for a Continue: Second Chair opens.
+        case open
+    }
+
+    /// Continue, toward the device the music isn't on, with the song shown,
+    /// which moves or nothing does (14 December 2026). Where that can't work
+    /// (review §10–11):
+    /// - Try Again for the iPhone's song with the Mac heard to be away in
+    ///   the last 15 minutes (after that it may be back, and Continue
+    ///   tries), and for the Mac's song with the Mac closed or lost: it may
+    ///   still be playing, and couldn't be paused. Asleep, it continues here,
+    ///   as on Home;
+    /// - Open for the Mac's last song once it went to the iPhone, with no
+    ///   iPhone session to name (before, a greyed Continue on Mac with no
+    ///   song): Second Chair reads Apple Music here again.
+    var buttonKind: ButtonKind? {
+        guard entry.hasSong else { return nil }
+        if let iPhone {
+            if case .away(let away) = snapshot?.macAvailability(at: entry.date) { return .checkMac(away) }
+            return .continueOnMac(iPhone.track)
+        }
+        if phase == .onIPhone { return .open }
+        if case .macAway(let away) = phase, away != .asleep { return .checkMac(away) }
+        return .continueOnIPhone(snapshot.flatMap { snapshot in
+            snapshot.title.map { ListeningTrack(title: $0, artist: snapshot.artist ?? "", album: snapshot.album ?? "",
+                                                duration: snapshot.duration.flatMap { $0 > 0 ? $0 : nil }) }
+        })
+    }
+
     @ViewBuilder private var button: some View {
-        if entry.hasSong {
-            if let iPhone {
-                Button(intent: WidgetContinueOnMacIntent(expecting: iPhone.track)) {
-                    WidgetPillLabel(symbol: "laptopcomputer", text: "Continue")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Continue on Mac")
-            } else if phase == .onIPhone {
-                Button(intent: WidgetContinueOnMacIntent()) {
-                    WidgetPillLabel(symbol: "laptopcomputer", text: "Continue")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Continue on Mac")
-            } else {
-                Button(intent: WidgetContinueOnIPhoneIntent(expecting: snapshot.flatMap { snapshot in
-                    snapshot.title.map { ListeningTrack(title: $0, artist: snapshot.artist ?? "") }
-                })) {
-                    WidgetPillLabel(symbol: "iphone", text: "Continue")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Continue on iPhone")
+        switch buttonKind {
+        case .continueOnMac(let track)?:
+            Button(intent: WidgetContinueOnMacIntent(expecting: track)) {
+                pill("laptopcomputer", full: "Continue", short: "Continue")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Continue on Mac")
+        case .continueOnIPhone(let track)?:
+            Button(intent: WidgetContinueOnIPhoneIntent(expecting: track)) {
+                pill("iphone", full: "Continue", short: "Continue")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Continue on iPhone")
+        case .checkMac(let away)?:
+            Button(intent: MacCheckAgainIntent()) {
+                pill("arrow.clockwise", full: "Try Again", short: "Try Again")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Check the Mac again")
+            .accessibilityHint(away == .asleep ? "Your Mac is asleep." : "Your Mac isn’t available.")
+        case .open?:
+            Button(intent: WidgetOpenAppIntent()) {
+                pill("arrow.up.forward.app", full: "Open Second Chair", short: "Open")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open Second Chair")
+        case nil:
+            Color.clear
+        }
+    }
+
+    /// The medium size has room for a few more words ("Open Second Chair").
+    /// Not for "Continue on iPhone", which doesn't fit beside the cover at
+    /// the button's size (review §10, 15 December 2026): Continue keeps to
+    /// one word with the destination's glyph in both sizes, as Music's
+    /// Play, and VoiceOver says where.
+    @ViewBuilder private func pill(_ symbol: String, full: String, short: String) -> some View {
+        if family == .systemMedium {
+            ViewThatFits(in: .horizontal) {
+                WidgetPillLabel(symbol: symbol, text: full)
+                WidgetPillLabel(symbol: symbol, text: short)
             }
         } else {
-            Color.clear
+            ViewThatFits(in: .horizontal) {
+                WidgetPillLabel(symbol: symbol, text: short)
+                WidgetPillLabel(symbol: symbol, text: "Open")
+            }
         }
     }
 }

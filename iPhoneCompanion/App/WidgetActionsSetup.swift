@@ -11,6 +11,15 @@ extension WidgetActions {
             let outcome = try await ShortcutRemote.run { remote in
                 let state = try await remote.read()
                 macConnected = state.macConnected
+                // Without the Mac, only an asleep Mac's song continues here:
+                // closed or lost, it may still be playing, and couldn't be
+                // paused (15 December 2026, review §11). Shortcuts still
+                // continue either way, as their description says.
+                let away = state.macConnected ? nil : (state.macAway ?? .lost)
+                if let away, away != .asleep {
+                    WidgetSnapshot.publish(WidgetSnapshot.from(state, previous: WidgetSnapshot.load()), confirmed: true)
+                    throw ShortcutError(away == .quit ? "Second Chair isn’t open on your Mac." : ShortcutError.notConnected)
+                }
                 // The widget's song, still the Mac's (14–15 December 2026):
                 // the hand-over checks it against the state just read, once
                 // no other hand-over is running. If not, the widgets catch
@@ -74,5 +83,15 @@ extension WidgetActions {
         }
         // The app is on screen by now: the request for the player is granted.
         showOnLockScreen = { await model.activateNowPlaying() }
+        // On screen too: Home reads Apple Music here itself; this is for
+        // the widgets, at once.
+        refreshListening = {
+            PhoneListening.shared.set(PhoneListening.shared.player.nowPlaying())
+            PhoneListening.shared.publishLatest()
+            _ = try? await ShortcutRemote.run { remote in
+                let state = try await remote.read()
+                WidgetSnapshot.publish(WidgetSnapshot.from(state, previous: WidgetSnapshot.load()), confirmed: true)
+            }
+        }
     }
 }

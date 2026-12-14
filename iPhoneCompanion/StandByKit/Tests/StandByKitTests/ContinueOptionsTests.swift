@@ -76,6 +76,22 @@ import Testing
         #expect(o.actions.isEmpty, "historical: no button may send a command")
     }
 
+    /// Review §11: asleep, the Mac can't be playing, so its last song can
+    /// continue here without it. Closed or lost, it may be, and couldn't be paused.
+    @Test func anAsleepMacsLastSongCanContinueHere() {
+        let asleep = ContinueOptions.make(.init(listening: ListeningState(mac: mac(.paused, freshness: .unavailable(.asleep)), iPhone: nil,
+                                                                          primary: .mac),
+                                                macIsLive: false, macAway: .asleep))
+        #expect(asleep.actions == [.macToPhone] && asleep.prominent == .macToPhone)
+        #expect(asleep.captions[.macToPhone] == "Your Mac is asleep. This song plays here from where it stopped.")
+        for away in [MacAway.quit, .lost] {
+            let o = ContinueOptions.make(.init(listening: ListeningState(mac: mac(.paused, freshness: .unavailable(away)), iPhone: nil,
+                                                                         primary: .mac),
+                                               macIsLive: false, macAway: away))
+            #expect(o.actions.isEmpty)
+        }
+    }
+
     @Test func blockedOrWithoutAppleMusicTheMacsSongStaysThere() {
         #expect(options(mac: mac(.paused), phone: nil, primary: .mac, blocked: true).actions == [.resumeMac])
         #expect(options(mac: mac(.paused), phone: nil, primary: .mac, needsAppleMusic: true).actions == [.resumeMac])

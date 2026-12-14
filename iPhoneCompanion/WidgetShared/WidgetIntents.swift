@@ -18,6 +18,8 @@ final class WidgetActions {
     var continueOnIPhone: ((ListeningTrack?) async throws -> Void)?
     var continueOnMac: ((ListeningTrack?) async throws -> Void)?
     var showOnLockScreen: (() async -> Void)?
+    /// Reads Apple Music here and the Mac again, for the widgets.
+    var refreshListening: (() async -> Void)?
     /// The Live Activity card's buttons (experiment, 23 November 2026).
     var playOrPauseOnMac: (() async throws -> Void)?
     var nextOnMac: (() async throws -> Void)?
@@ -121,6 +123,23 @@ struct WidgetContinueOnMacIntent: AudioPlaybackIntent {
         guard let action = WidgetActions.shared.continueOnMac else { throw WidgetActionError.notReady }
         try await action(ExpectedSong.track(title: expectedTitle, artist: expectedArtist, album: expectedAlbum,
                                             catalogID: expectedCatalogID, duration: expectedDuration))
+        return .result()
+    }
+}
+
+/// Opens Second Chair from a widget (15 December 2026, review §10): where
+/// no song can be named, or the Mac is known to be away, instead of a
+/// Continue that can't work. Opening it reads Apple Music here and the Mac
+/// again, and the widgets catch up. It moves nothing.
+struct WidgetOpenAppIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open Second Chair"
+    static let description: IntentDescription? = IntentDescription("Opens Second Chair to check what’s playing on your computer and this phone.")
+    static let isDiscoverable = false
+    static let supportedModes: IntentModes = .foreground(.immediate)
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        await WidgetActions.shared.refreshListening?()
         return .result()
     }
 }

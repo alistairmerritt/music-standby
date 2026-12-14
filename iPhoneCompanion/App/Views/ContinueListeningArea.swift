@@ -54,6 +54,8 @@ struct ContinueListeningArea: View {
     let macIsLive: Bool
     /// Why the Mac can't be asked now, in a few words; nil while it can.
     var macAwayReason: String? = nil
+    /// Why the Mac said it went, while it's away.
+    var macAway: MacAway? = nil
     /// Whether Continue Listening can work, and what to do if not. Nil when
     /// there's nothing to say yet.
     let status: ContinueListeningStatus?
@@ -85,7 +87,7 @@ struct ContinueListeningArea: View {
         // Screenshots of nothing playing hide the demo Mac's song, as a real Mac would have none.
         if HomeScreenshot.nothingPlaying { canContinueOnPhone = false }
         #endif
-        return .make(.init(listening: listening, macIsLive: macIsLive, macAwayReason: macAwayReason, blocked: blocked,
+        return .make(.init(listening: listening, macIsLive: macIsLive, macAwayReason: macAwayReason, macAway: macAway, blocked: blocked,
                            needsAppleMusic: status == .needsAppleMusic, canContinueOnPhone: canContinueOnPhone,
                            macSongHasNoCatalogID: model.macSongHasNoCatalogID,
                            macQueueHasPhoneSong: model.macQueuePosition(of: listening.iPhone?.track.catalogID) != nil))

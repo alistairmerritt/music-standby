@@ -89,6 +89,9 @@ public struct ContinueOptions: Equatable, Sendable {
         public var macIsLive: Bool
         /// Why the Mac can't be asked now, in a few words.
         public var macAwayReason: String?
+        /// The Mac said it went away, and why: asleep, its last song can
+        /// still continue here, as it can't be playing (review §11).
+        public var macAway: MacAway?
         /// Continue Listening can't work in either direction (set up on the
         /// Mac, reconnect, or allow Apple Music here).
         public var blocked: Bool
@@ -101,12 +104,13 @@ public struct ContinueOptions: Equatable, Sendable {
         /// The Mac's queue has the iPhone's song, so the Mac skips to it.
         public var macQueueHasPhoneSong: Bool
 
-        public init(listening: ListeningState, macIsLive: Bool, macAwayReason: String? = nil, blocked: Bool = false,
+        public init(listening: ListeningState, macIsLive: Bool, macAwayReason: String? = nil, macAway: MacAway? = nil, blocked: Bool = false,
                     needsAppleMusic: Bool = false, canContinueOnPhone: Bool = true, macSongHasNoCatalogID: Bool = false,
                     macQueueHasPhoneSong: Bool = false) {
             self.listening = listening
             self.macIsLive = macIsLive
             self.macAwayReason = macAwayReason
+            self.macAway = macAway
             self.blocked = blocked
             self.needsAppleMusic = needsAppleMusic
             self.canContinueOnPhone = canContinueOnPhone
@@ -183,9 +187,12 @@ public struct ContinueOptions: Equatable, Sendable {
     }
 
     /// The Mac's song can move here: not when this iPhone already plays it.
+    /// With the Mac away, only when it's asleep: then its last song plays
+    /// here from where it stopped. Closed, or lost, it may still be playing,
+    /// and it couldn't be paused (review §11).
     private static func offersMacToPhone(_ context: Context, phonePlaying: Bool) -> Bool {
-        guard !context.blocked, !context.needsAppleMusic, context.macIsLive, context.canContinueOnPhone,
-              let mac = context.listening.mac else { return false }
+        guard !context.blocked, !context.needsAppleMusic, context.macIsLive || context.macAway == .asleep,
+              context.canContinueOnPhone, let mac = context.listening.mac else { return false }
         return !(phonePlaying && context.listening.iPhone?.track.isSameSong(as: mac.track) == true)
     }
 
@@ -197,6 +204,10 @@ public struct ContinueOptions: Equatable, Sendable {
     static func caption(for action: ContinueAction, context: Context, macPlaying: Bool, phonePlaying: Bool) -> String? {
         switch action {
         case .macToPhone:
+            if !context.macIsLive {
+                return "Your Mac is asleep. This song plays here from where it stopped."
+                    + (phonePlaying ? " It replaces what’s playing on this iPhone." : "")
+            }
             if phonePlaying { return "Replaces what’s playing on this iPhone." + (macPlaying ? " Your Mac will pause." : "") }
             return (context.macSongHasNoCatalogID
                 ? "Finds this song in Apple Music and plays it here from the same point."
