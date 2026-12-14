@@ -108,7 +108,6 @@ struct ContinueListeningArea: View {
                 HStack(spacing: 12) {
                     ForEach(Array(options.actions.enumerated()), id: \.offset) { _, action in
                         button(action, options: options)
-                            .fixedSize(horizontal: action == .openMusic, vertical: false)
                     }
                 }
             } else {
@@ -191,7 +190,7 @@ struct ContinueListeningArea: View {
             } label: {
                 label(action, title: action.title)
             }
-            .buttonStyle(ContinueButtonStyle(kind: prominent ? .prominent : action == .openMusic ? .link : .quiet))
+            .buttonStyle(ContinueButtonStyle(kind: prominent ? .prominent : action == .openMusic ? .link : .quiet, compact: inline))
             .disabled(runner.working != nil || !enabled)
             .accessibilityHint(caption ?? (action == .openMusic ? "Opens Apple Music." : ""))
             }
@@ -229,7 +228,6 @@ struct ContinueListeningArea: View {
                 // In a row, one line: the link takes its own width, the
                 // button the rest.
                 .lineLimit(inline ? 1 : nil)
-                .minimumScaleFactor(inline ? 0.8 : 1)
             // Leaves the app, as Apple's own links out do: the arrow after the words.
             if action == .openMusic {
                 Image(systemName: action.symbol)
@@ -237,7 +235,7 @@ struct ContinueListeningArea: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: inline ? nil : .infinity)
     }
 
     /// Both devices paused on the song shown: one choice, "Continue on" Mac
@@ -257,7 +255,7 @@ struct ContinueListeningArea: View {
                     } label: {
                         label(action, title: action.shortTitle)
                     }
-                    .buttonStyle(ContinueButtonStyle(kind: options.prominent == action ? .prominent : .quiet))
+                    .buttonStyle(ContinueButtonStyle(kind: options.prominent == action ? .prominent : .quiet, compact: inline))
                     .disabled(runner.working != nil)
                     .accessibilityLabel(action.title)
                     .accessibilityHint(options.pairCaption ?? "")
@@ -471,9 +469,28 @@ private struct ContinueButtonStyle: ButtonStyle {
     }
 
     let kind: Kind
+    /// An iPhone on its side (14 December 2026, from review): smaller, its
+    /// own width, in Liquid Glass with plain words, so the song leads.
+    var compact = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
+        if compact { compactBody(configuration) } else { fullBody(configuration) }
+    }
+
+    private func compactBody(_ configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.primary.opacity(isEnabled ? 1 : 0.4))
+            .padding(.horizontal, 18)
+            .frame(minHeight: 44)
+            .background { Capsule().fill(.clear).glassEffect(.regular.interactive(), in: .capsule) }
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.smooth(duration: 0.2), value: configuration.isPressed)
+    }
+
+    private func fullBody(_ configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(kind == .link ? .regular : .medium))
             // Greyed out, the quiet style's words go grey too: blue on the

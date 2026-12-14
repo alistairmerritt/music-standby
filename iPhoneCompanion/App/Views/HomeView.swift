@@ -396,6 +396,12 @@ struct HomeView: View {
                             .padding(.leading, isLandscape ? 28 : 56)
                     }
                     .frame(minHeight: height)
+                } else if isLandscape {
+                    // An iPhone on its side: the song centred with room
+                    // around it, the controls, then Continue in a quiet row
+                    // (14 December 2026, from review).
+                    widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false), footer: AnyView(landscapeFloor))
+                        .frame(height: height)
                 } else {
                     // The artwork is the tallest thing, as tall as the space
                     // allows, leaving the column room for its top row. The
@@ -457,18 +463,7 @@ struct HomeView: View {
         // The song at the top and Continue on the floor, as the column's own
         // Home is: as tall as the artwork, unless they need more.
         return FootAnchoredStack(minHeight: minHeight, minGap: isLandscape ? 14 : 28) {
-            Group {
-                if phoneLeads, let panel = phonePanel, let phoneAttributes {
-                    NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, phone: panel,
-                                    wide: wide, labelAccessory: AnyView(wideAccessories))
-                } else {
-                    NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
-                                    showUpNext: { showsUpNext = true },
-                                    attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
-                                    liveWording: liveWording, wide: wide, labelAccessory: AnyView(wideAccessories))
-                }
-            }
-            .transition(.opacity)
+            widePanel(wide)
             VStack(spacing: 14) {
                 HStack(alignment: .top, spacing: 12) {
                     if phoneLeads || isLive || macAway == .asleep { continueArea }
@@ -488,6 +483,47 @@ struct HomeView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    /// The leading session's player, for the wider layouts.
+    private func widePanel(_ wide: WidePlayer, footer: AnyView? = nil) -> some View {
+        Group {
+            if phoneLeads, let panel = phonePanel, let phoneAttributes {
+                NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, phone: panel,
+                                wide: wide, labelAccessory: AnyView(wideAccessories), footer: footer)
+            } else {
+                NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
+                                showUpNext: { showsUpNext = true },
+                                attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
+                                liveWording: liveWording, wide: wide, labelAccessory: AnyView(wideAccessories),
+                                footer: footer)
+            }
+        }
+        .transition(.opacity)
+    }
+
+    /// An iPhone on its side: Add to Library, Continue, and Up Next or Open
+    /// Apple Music, in one centred row of small glass buttons.
+    private var landscapeFloor: some View {
+        HStack(spacing: 14) {
+            landscapeLibraryButton
+            if phoneLeads || isLive || macAway == .asleep { continueArea.fixedSize(horizontal: true, vertical: false) }
+            if !displayMode, !phoneLeads, isLive {
+                RoundGlassButton(symbol: "list.bullet", label: "Up Next") { showsUpNext = true }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Add to Library for the leading song, in a glass circle like its neighbours.
+    @ViewBuilder private var landscapeLibraryButton: some View {
+        let actions = phoneLeads ? phoneSongActions : songActions
+        if let trackID = phoneLeads ? phoneAttributes?.track?.id : (isLive ? attributes?.track?.id : nil) {
+            LibraryButton(state: actions.libraryControl(for: trackID)) {
+                Task { await actions.addToLibrary(expecting: trackID) }
+            }
+            .background { Circle().fill(.clear).glassEffect(.regular, in: .circle).frame(width: 36, height: 36) }
+        }
     }
 
     /// The other device's session below Continue, on an iPad or an open

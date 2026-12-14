@@ -91,6 +91,12 @@ struct NowPlayingPanel: View {
     var wide: WidePlayer? = nil
     /// On a wide layout, at the end of the label's row: Home's own buttons.
     var labelAccessory: AnyView? = nil
+    /// An iPhone on its side: Home's row below the controls, spaced with
+    /// the rest (Continue Listening's).
+    var footer: AnyView? = nil
+    /// An iPhone on its side: the song as large as StandBy's.
+    @ScaledMetric(relativeTo: .largeTitle) private var standTitle: CGFloat = 44
+    @ScaledMetric(relativeTo: .title2) private var standArtist: CGFloat = 26
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
@@ -209,7 +215,64 @@ struct NowPlayingPanel: View {
 
     /// The label, the song in larger type for reading across a room, then
     /// the same controls as the column's. The artwork is Home's to place.
+    @ViewBuilder
     private func wideColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
+        if wide.scale == .landscape {
+            centredColumn(attributes: attributes, track: track)
+        } else {
+            sideColumn(attributes: attributes, track: track, wide: wide)
+        }
+    }
+
+    /// An iPhone on its side (14 December 2026, from review): no artwork,
+    /// which colours the background instead; the title and artist large and
+    /// centred, as StandBy shows a song, with room around them; then the
+    /// position and the transport. The spare height is shared out evenly,
+    /// so Home must give the panel a height.
+    private func centredColumn(attributes: MacPlaybackAttributes, track: SessionTrack) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                if let wideLabel { wideLabel.layoutPriority(-1) }
+                Spacer(minLength: 0)
+                if let labelAccessory { labelAccessory }
+            }
+            .frame(minHeight: 44)
+            Spacer(minLength: 8)
+            VStack(spacing: 6) {
+                Text(track.title)
+                    .font(.system(size: standTitle, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(track.artist)
+                    .font(.system(size: standArtist))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+            .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            switch mode {
+            case .live:
+                controls(attributes: attributes, track: track, volume: false, upNext: false)
+                    .frame(maxWidth: 560)
+                    .transition(.blurReplace)
+            case .lastKnown:
+                if let attentionCard {
+                    attentionCard.frame(maxWidth: 560).transition(.opacity)
+                }
+            }
+            if let footer {
+                Spacer(minLength: 8)
+                footer
+            }
+        }
+    }
+
+    private func sideColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
                 // The label gives way to the buttons beside it: it wraps,
