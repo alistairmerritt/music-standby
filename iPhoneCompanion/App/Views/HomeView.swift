@@ -94,10 +94,18 @@ struct HomeView: View {
         // column upright, or a wider layout. Everything below, from reading
         // Apple Music to the sheets, is the same for all of them, so turning
         // the device or resizing a window starts nothing again.
-        Group {
-            if usesWideLayout { wideHome } else { portraitHome }
+        //
+        // The space is the window's, measured by a GeometryReader, which
+        // never grows with what's inside it. Measured from the content
+        // instead, the wider layouts fed their own width back: an open
+        // iPhone Duo's 867 points crept to 1003, and closing it kept the
+        // open layout (14 December 2026, in the simulator).
+        GeometryReader { proxy in
+            Group {
+                if usesWideLayout { wideHome } else { portraitHome }
+            }
+            .onChange(of: proxy.size, initial: true) { _, size in containerSize = size }
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
         .onChange(of: usesWideLayout) { _, wide in
             // Full Screen belongs to the wider layouts: upright, or with
             // nothing to show, Home is itself again.
@@ -343,6 +351,12 @@ struct HomeView: View {
 
     private var isLandscape: Bool { layout == .landscape }
 
+    /// Short of room for the Up Next line and the other device's row: an
+    /// iPhone on its side, an open iPhone Duo (867 by 635 points in the
+    /// simulator), an iPad mini on its side. They go in the top row
+    /// instead, as small buttons.
+    private var tightWide: Bool { isLandscape || containerSize.height < 760 }
+
     /// The leading session's cover, as the panel shows it.
     private var wideCover: CGImage? { phoneLeads ? phoneArtwork : model.artwork }
 
@@ -351,13 +365,15 @@ struct HomeView: View {
     private var wideHome: some View {
         let hPad: CGFloat = isLandscape ? 16 : 40
         let vPad: CGFloat = isLandscape ? 12 : 28
-        let titleRoom: CGFloat = isLandscape || displayMode ? 0 : 76
+        let stacked = layout == .expanded(stacked: true)
+        // Side by side, Settings goes in the player's top row, as Apple
+        // Music's player has no title: the room goes to the song.
+        let titleRoom: CGFloat = stacked && !displayMode ? 76 : 0
         let width = max(0, containerSize.width - hPad * 2)
         let height = max(0, containerSize.height - vPad * 2 - titleRoom)
-        let stacked = layout == .expanded(stacked: true)
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if !isLandscape, !displayMode {
+                if titleRoom > 0 {
                     HomeTitleRow(connection: connection, isDemo: isDemoLayout) { showsSettings = true }
                         .frame(height: titleRoom - 24, alignment: .top)
                         .padding(.bottom, 24)
@@ -381,8 +397,12 @@ struct HomeView: View {
                     }
                     .frame(minHeight: height)
                 } else {
-                    let art = min(height, width * (isLandscape ? 0.42 : 0.46))
-                    HStack(alignment: .center, spacing: isLandscape ? 28 : 56) {
+                    // The column keeps room for its top row and the
+                    // transport; the artwork takes what's left, to its share.
+                    let gap: CGFloat = isLandscape ? 28 : 56
+                    let column: CGFloat = isLandscape ? 360 : 400
+                    let art = max(120, min(height, width * (isLandscape ? 0.42 : 0.46), width - gap - column))
+                    HStack(alignment: .center, spacing: gap) {
                         wideArtwork(size: art)
                         widePlayerColumn(minHeight: art)
                     }
@@ -430,7 +450,7 @@ struct HomeView: View {
     /// Continue Listening and the other device's session at the foot.
     private func widePlayerColumn(minHeight: CGFloat) -> some View {
         let wide = WidePlayer(scale: isLandscape ? .landscape : .expanded, volume: !isLandscape,
-                              upNext: !isLandscape && !displayMode)
+                              upNext: !tightWide && !displayMode)
         return VStack(alignment: .leading, spacing: 0) {
             Group {
                 if phoneLeads, let panel = phonePanel, let phoneAttributes {
@@ -448,7 +468,7 @@ struct HomeView: View {
             VStack(spacing: 14) {
                 if phoneLeads || isLive || macAway == .asleep { continueArea }
                 // The other device's session, as a row where there's room.
-                if !isLandscape, !displayMode { wideSecondaryRow }
+                if !tightWide, !displayMode { wideSecondaryRow }
                 if !phoneLeads, !model.isNowPlayingEnabled, !displayMode {
                     ShowOnLockScreenButton(enabled: attributes != nil && isLive, sessionIsActive: sessionIsActive)
                 }
@@ -473,10 +493,10 @@ struct HomeView: View {
     /// The end of the label's row: on an iPhone on its side, or in Full
     /// Screen, the other device's session as a small button; Up Next there
     /// too on its side; Full Screen; and Settings, outside Full Screen,
-    /// where there's no title row to hold it.
+    /// wherever there's no title row to hold it (side by side).
     private var wideAccessories: some View {
         HStack(spacing: 10) {
-            if isLandscape || displayMode {
+            if tightWide || displayMode {
                 if phoneLeads, let mac = listening.mac {
                     SessionChip(session: mac, artwork: model.artwork, symbol: "laptopcomputer") { showsMacSession = true }
                 } else if !phoneLeads, let iPhone = listening.iPhone, iPhone.isPlaying {
@@ -486,7 +506,7 @@ struct HomeView: View {
                     .accessibilityHint("Opens Apple Music.")
                 }
             }
-            if isLandscape, !displayMode, !phoneLeads, isLive {
+            if tightWide, !displayMode, !phoneLeads, isLive {
                 RoundGlassButton(symbol: "list.bullet", label: "Up Next") { showsUpNext = true }
             }
             RoundGlassButton(symbol: displayMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
@@ -494,7 +514,7 @@ struct HomeView: View {
                 lastTouch = Date()
                 displayMode.toggle()
             }
-            if isLandscape, !displayMode {
+            if layout != .expanded(stacked: true), !displayMode {
                 StatusSettingsCapsule(connection: connection, isDemo: isDemoLayout) { showsSettings = true }
                     .fixedSize()
             }

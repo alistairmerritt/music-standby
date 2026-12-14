@@ -35,16 +35,20 @@ struct KeepsScreenAwake: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: inputs, initial: true) { _, inputs in
-                // The battery is watched only for While Charging, while Home is in front.
-                power.watch(inputs.setting.watchesPower && inputs.active)
-                ScreenAwake.hold(inputs.setting.holdsScreen(isActive: inputs.active, showsSong: inputs.showsSong,
-                                                            isOnPower: inputs.onPower))
-            }
+            .onChange(of: inputs) { _, inputs in apply(inputs) }
+            // Again on coming back from Settings, which Home's stack covers it with.
+            .onAppear { apply(inputs) }
             .onDisappear {
                 power.watch(false)
                 ScreenAwake.hold(false)
             }
+    }
+
+    private func apply(_ inputs: Inputs) {
+        // The battery is watched only for While Charging, while Home is in front.
+        power.watch(inputs.setting.watchesPower && inputs.active)
+        ScreenAwake.hold(inputs.setting.holdsScreen(isActive: inputs.active, showsSong: inputs.showsSong,
+                                                    isOnPower: inputs.onPower))
     }
 }
 

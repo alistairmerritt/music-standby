@@ -212,7 +212,9 @@ struct NowPlayingPanel: View {
     private func wideColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
-                if let label { label.fixedSize() }
+                // The label gives way to the buttons beside it: it wraps,
+                // as the column's does.
+                if let label { label.layoutPriority(-1) }
                 Spacer(minLength: 0)
                 if let labelAccessory { labelAccessory }
             }
