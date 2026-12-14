@@ -244,21 +244,22 @@ struct NowPlayingPanel: View {
     /// height.
     private func centredColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                if let wideLabel { wideLabel.layoutPriority(-1) }
-                Spacer(minLength: 0)
-                if let labelAccessory { labelAccessory }
+            // As little as possible on its side (14 December 2026, from
+            // review): no "Playing on" words, Settings or the other
+            // session, which are all upright. A row only for what Home
+            // gives it: Full Screen's arrows, to bring the artwork back.
+            if let labelAccessory {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    labelAccessory
+                }
+                .frame(minHeight: 44)
+                // The spare height goes 3 : 3 : 2, around the song and then
+                // below the controls: room around the title and artist
+                // without crowding the controls onto Continue's row.
+                Spacer(minLength: 8)
+                Self.shares(2)
             }
-            .frame(minHeight: 44)
-            // The buttons are 36 points to the eye in 44 to the finger: up by
-            // the difference, so what's seen starts level with the artwork.
-            .padding(.top, wide.besideArtwork ? -4 : 0)
-            // The spare height goes 3 : 3 : 2, around the song and then
-            // below the controls: room around the title and artist without
-            // crowding the controls onto Continue's row (14 December 2026,
-            // from review on an iPhone).
-            Spacer(minLength: 8)
-            Self.shares(2)
             VStack(spacing: 6) {
                 Text(track.title)
                     .font(.system(size: wide.besideArtwork ? besideTitle : standTitle, weight: .bold))

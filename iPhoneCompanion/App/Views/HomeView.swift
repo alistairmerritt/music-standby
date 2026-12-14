@@ -456,13 +456,23 @@ struct HomeView: View {
                     if landscapeArtwork && !displayMode {
                         // Room between the artwork and the controls, as
                         // StandBy leaves (14 December 2026, from review: the
-                        // progress bar all but touched it at 28). The
-                        // controls keep their 360, so on most iPhones the
-                        // artwork gives a little, gaining room above and below.
+                        // progress bar all but touched it at 28). With
+                        // nothing in a row above the song, 320 holds the
+                        // controls, so the artwork can stay full height.
                         let gap: CGFloat = 56
-                        let art = max(120, min(height, width - gap - 360))
+                        let art = max(120, min(height, width - gap - 320))
                         HStack(alignment: .top, spacing: gap) {
-                            wideArtwork(size: art)
+                            // A tap puts the artwork away, as Full Screen's
+                            // arrows did; the arrows there bring it back.
+                            Button {
+                                lastTouch = Date()
+                                displayMode = true
+                            } label: {
+                                wideArtwork(size: art)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Full Screen")
+                            .accessibilityHint("Shows the song without its artwork.")
                             widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false, besideArtwork: true),
                                       footer: AnyView(landscapeFloor))
                                 .frame(height: art)
@@ -561,12 +571,12 @@ struct HomeView: View {
         Group {
             if phoneLeads, let panel = phonePanel, let phoneAttributes {
                 NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, phone: panel,
-                                wide: wide, labelAccessory: AnyView(wideAccessories), footer: footer)
+                                wide: wide, labelAccessory: wideLabelAccessory, footer: footer)
             } else {
                 NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
                                 showUpNext: { showsUpNext = true },
                                 attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
-                                liveWording: liveWording, wide: wide, labelAccessory: AnyView(wideAccessories),
+                                liveWording: liveWording, wide: wide, labelAccessory: wideLabelAccessory,
                                 footer: footer)
             }
         }
@@ -632,15 +642,29 @@ struct HomeView: View {
                     SessionChip(session: iPhone, artwork: phoneArtwork, symbol: ThisDevice.symbol) { showsPhoneSession = true }
                 }
             }
-            RoundGlassButton(symbol: displayMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                             label: displayMode ? "Exit Full Screen" : "Full Screen") {
-                lastTouch = Date()
-                displayMode.toggle()
-            }
+            fullScreenButton
             if layout != .expanded(stacked: true), !displayMode {
                 StatusSettingsCapsule(connection: connection, isDemo: isDemoLayout) { showsSettings = true }
                     .fixedSize()
             }
+        }
+    }
+
+    /// What goes beside the song's label. On an iPhone on its side, only
+    /// Full Screen's arrows, and only to bring the artwork back, or where
+    /// there's no artwork to tap (it's off in Settings): Settings and the
+    /// other session are upright (14 December 2026, from review).
+    private var wideLabelAccessory: AnyView? {
+        guard isLandscape else { return AnyView(wideAccessories) }
+        guard displayMode || !landscapeArtwork else { return nil }
+        return AnyView(fullScreenButton)
+    }
+
+    private var fullScreenButton: some View {
+        RoundGlassButton(symbol: displayMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                         label: displayMode ? "Exit Full Screen" : "Full Screen") {
+            lastTouch = Date()
+            displayMode.toggle()
         }
     }
 
