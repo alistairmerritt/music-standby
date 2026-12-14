@@ -338,10 +338,10 @@ struct ContinueListeningView: View {
     }
 
     /// The medium size has room for a few more words ("Open Second Chair").
-    /// Not for "Continue on iPhone", which doesn't fit beside the cover at
-    /// the button's size (review §10, 14 December 2026): Continue keeps to
-    /// one word with the destination's glyph in both sizes, as Music's
-    /// Play, and VoiceOver says where.
+    /// Continue keeps to one word with the destination's glyph in both
+    /// sizes, as Music's Play, and VoiceOver says where (review §10, 14
+    /// December 2026): beside the cover, "Continue on Mac" fitted only
+    /// without its glyph, and "Continue on iPhone" is longer still.
     @ViewBuilder private func pill(_ symbol: String, full: String, short: String) -> some View {
         if family == .systemMedium {
             ViewThatFits(in: .horizontal) {
