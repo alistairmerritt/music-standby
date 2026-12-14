@@ -97,8 +97,9 @@ struct NowPlayingPanel: View {
     /// An iPhone on its side: Home's row below the controls, spaced with
     /// the rest (Continue Listening's).
     var footer: AnyView? = nil
-    /// An iPhone on its side: the song as large as StandBy's.
-    @ScaledMetric(relativeTo: .largeTitle) private var standTitle: CGFloat = 44
+    /// An iPhone on its side: the song large, as StandBy's (alone, 40: a
+    /// tenth under 44, from review on an iPhone, 14 December 2026).
+    @ScaledMetric(relativeTo: .largeTitle) private var standTitle: CGFloat = 40
     @ScaledMetric(relativeTo: .title2) private var standArtist: CGFloat = 26
     @ScaledMetric(relativeTo: .largeTitle) private var besideTitle: CGFloat = 34
     @ScaledMetric(relativeTo: .title2) private var besideArtist: CGFloat = 22

@@ -532,15 +532,14 @@ struct HomeView: View {
 
     /// An iPhone on its side: Add to Library, Continue, and Up Next or Open
     /// Apple Music, in one centred row of small glass buttons.
-    /// The row's buttons are one height and sit on its floor. Beside the
-    /// artwork they're 36 points to the eye, as the Settings capsule above,
-    /// and the pills say only Continue; with the song alone, 44, and the
-    /// pills say where. Always 44 to the finger. Up Next stays in Full
-    /// Screen so the row stays balanced (14 December 2026, from review on
-    /// an iPhone).
+    /// The row's buttons are one height and sit on its floor: 36 points to
+    /// the eye, as the round buttons and Settings capsule at the top, in 44
+    /// to the finger. Beside the artwork the pills say only Continue; with
+    /// the song alone they say where. Up Next stays in Full Screen so the
+    /// row stays balanced (14 December 2026, from review on an iPhone).
     private func landscapeFloor(besideArtwork: Bool) -> some View {
-        let height: CGFloat = besideArtwork ? 36 : 44
-        return HStack(alignment: .bottom, spacing: besideArtwork ? 10 : 12) {
+        let height: CGFloat = 36
+        return HStack(alignment: .bottom, spacing: 10) {
             landscapeLibraryButton(diameter: height)
             if phoneLeads || isLive || macAway == .asleep {
                 continueArea
