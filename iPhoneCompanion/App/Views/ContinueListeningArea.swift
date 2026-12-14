@@ -72,6 +72,10 @@ struct ContinueListeningArea: View {
 
     /// A hand-over that would replace a different song, while it's asked about.
     @State private var confirming: ContinueAction?
+    /// In a sheet, the buttons as they were when its hand-over began: once
+    /// the song has moved there's nothing left to continue, and the sheet
+    /// closes on its own a moment later, so they stay put until then.
+    @State private var held: ContinueOptions?
 
     private var phone: PhoneListening { .shared }
     private var player: SystemMusicPhonePlayer { phone.player }
@@ -89,6 +93,11 @@ struct ContinueListeningArea: View {
     }
 
     private var options: ContinueOptions {
+        if device != nil, runner.working != nil, let held { return held }
+        return liveOptions
+    }
+
+    private var liveOptions: ContinueOptions {
         var canContinueOnPhone = model.canContinueOnPhone
         #if DEBUG
         // Screenshots of nothing playing hide the demo Mac's song, as a real Mac would have none.
@@ -136,6 +145,7 @@ struct ContinueListeningArea: View {
         .animation(.smooth(duration: 0.45), value: runner.working)
         .animation(.smooth(duration: 0.45), value: runner.result)
         .onChange(of: [macPlaying, phonePlaying]) { runner.result = nil }
+        .onChange(of: runner.working) { _, working in if working == nil { held = nil } }
         // Only before stopping a different song at the destination (review §9).
         .confirmationDialog(confirming.flatMap { options.confirmations[$0]?.title } ?? "",
                             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
@@ -166,6 +176,7 @@ struct ContinueListeningArea: View {
 
     /// Taps ask first only before replacing a different song.
     private func tap(_ action: ContinueAction, options: ContinueOptions) {
+        if device != nil { held = options }
         if options.confirmations[action] != nil {
             confirming = action
         } else {

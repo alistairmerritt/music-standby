@@ -141,7 +141,9 @@ public struct ContinueOptions: Equatable, Sendable {
                 actions.append(.phoneToMac)
                 if !context.macIsLive { unavailable.insert(.phoneToMac) }
             }
-            if shown.isPlaying { actions.append(.openMusic) }
+            // Apple Music, wherever this iPhone's song is shown, playing or
+            // paused (14 December 2026, from review: it was only while it played).
+            actions.append(.openMusic)
         }
         let prominent = actions.first { !unavailable.contains($0) }
 

@@ -33,7 +33,7 @@ private struct SystemVolumeSlider: UIViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
 
     func makeUIView(context: Context) -> MPVolumeView {
-        let view = MPVolumeView(frame: .zero)
+        let view = CentredVolumeView(frame: .zero)
         view.setVolumeThumbImage(Self.clearThumb, for: .normal)
         return view
     }
@@ -59,4 +59,14 @@ private struct SystemVolumeSlider: UIViewRepresentable {
     }
 
     private static let clearThumb: UIImage = UIGraphicsImageRenderer(size: CGSize(width: 28, height: 28)).image { _ in }
+}
+
+/// The slider level with the speakers: `MPVolumeView` draws it at the top of
+/// its frame, so it sat above them (14 December 2026, from review, seen on
+/// the iPhone; the Simulator draws no slider).
+private final class CentredVolumeView: MPVolumeView {
+    override func volumeSliderRect(forBounds bounds: CGRect) -> CGRect {
+        let rect = super.volumeSliderRect(forBounds: bounds)
+        return CGRect(x: rect.minX, y: bounds.midY - rect.height / 2, width: rect.width, height: rect.height)
+    }
 }

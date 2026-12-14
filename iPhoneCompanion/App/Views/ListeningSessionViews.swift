@@ -43,6 +43,47 @@ private struct SessionRow<Trailing: View>: View {
     }
 }
 
+/// The other device's session, on the same song as the one above (after a
+/// hand-over): where it is and where it stands there, not the song again.
+private struct SameSongRow: View {
+    let symbol: String
+    let title: String
+    let status: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Text(status)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            SessionChevron()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .padding(.trailing, 2)
+        .background(.fill.tertiary, in: .rect(cornerRadius: 18))
+        .contentShape(.rect(cornerRadius: 18))
+    }
+}
+
+/// A row opens its session's player, upwards.
+private struct SessionChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.up")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tertiary)
+    }
+}
+
 /// The Mac's session below this iPhone's: opens the Mac's own player, as it
 /// is on Home when the Mac leads. Opening it plays, pauses and moves nothing.
 struct MacSessionRow: View {
@@ -61,7 +102,7 @@ struct MacSessionRow: View {
                 compact(at: sameSongPosition)
             } else {
                 SessionRow(session: session, artwork: artwork, status: status, symbol: "laptopcomputer") {
-                    chevron
+                    SessionChevron()
                 }
             }
         }
@@ -70,36 +111,10 @@ struct MacSessionRow: View {
         .accessibilityHint("Shows your Mac’s player.")
     }
 
-    private var chevron: some View {
-        Image(systemName: "chevron.up")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.tertiary)
-    }
-
     /// The same song as above, so no song again: the Mac's session, and
     /// where it stands there. "Mac session", "Paused at 1:12".
     private func compact(at position: TimeInterval) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "laptopcomputer")
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Mac session")
-                    .font(.subheadline.weight(.semibold))
-                Text(compactStatus(at: position))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            chevron
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .padding(.trailing, 2)
-        .background(.fill.tertiary, in: .rect(cornerRadius: 18))
-        .contentShape(.rect(cornerRadius: 18))
+        SameSongRow(symbol: "laptopcomputer", title: "Mac session", status: compactStatus(at: position))
     }
 
     private func compactStatus(at position: TimeInterval) -> String {
@@ -126,65 +141,69 @@ struct MacSessionRow: View {
     }
 }
 
-/// This iPhone's session below the Mac's, while both play: Apple Music has
-/// its controls, so the row opens it.
+/// This iPhone's session below the Mac's, playing or paused: opens this
+/// iPhone's own player, as it is on Home when the iPhone leads, the way the
+/// Mac's row opens the Mac's. Opening it plays, pauses and moves nothing
+/// (14 December 2026, from review; until then it opened Apple Music, and
+/// showed only while this iPhone played).
 struct PhoneSessionRow: View {
     let session: DeviceSession
     let artwork: CGImage?
-    @Environment(\.openURL) private var openURL
+    /// Where this iPhone's song is, for the compact row: shown when the Mac
+    /// has the same song, after a hand-over.
+    var sameSongPosition: TimeInterval? = nil
+    let open: () -> Void
 
     var body: some View {
-        Button {
-            openURL(SystemMusicPhonePlayer.appURL)
-        } label: {
-            SessionRow(session: session, artwork: artwork, status: session.label, symbol: ThisDevice.symbol) {
-                Image(systemName: "arrow.up.forward.app")
-                    .font(.body)
-                    .foregroundStyle(.tint)
+        Button(action: open) {
+            if let sameSongPosition {
+                SameSongRow(symbol: ThisDevice.symbol, title: "\(ThisDevice.name) session",
+                            status: session.isPlaying ? "Playing" : "Paused at \(Self.time(sameSongPosition))")
+            } else {
+                SessionRow(session: session, artwork: artwork, status: session.label, symbol: ThisDevice.symbol) {
+                    SessionChevron()
+                }
             }
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens Apple Music.")
+        .accessibilityHint("Shows this \(ThisDevice.name)’s player.")
+    }
+
+    private static func time(_ position: TimeInterval) -> String {
+        Duration.seconds(max(0, position)).formatted(.time(pattern: .minuteSecond))
     }
 }
 
-/// The Mac's player in a sheet, while this iPhone's session leads: the same
-/// panel Home shows when the Mac leads, its controls and all, over the
-/// Mac's artwork.
-struct MacSessionSheet: View {
-    @Environment(AppModel.self) private var model
+/// The other device's player in a sheet, over the session that leads: the
+/// same panel Home shows when that device leads, then its Continue, over its
+/// artwork. Either session opens and plays on its own (14 December 2026,
+/// from review).
+private struct SessionSheetFrame<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
-    let attributes: MacPlaybackAttributes?
-    let mode: NowPlayingMode
+    @Environment(\.colorScheme) private var colorScheme
+    let artwork: CGImage?
     let songActions: SongActions
-    let liveWording: MacSessionWording
-    let attentionCard: AnyView?
-    /// Each tap on the transport (`NowPlayingPanel.onTransport`).
-    var onTransport: ((CommandKind) -> Void)? = nil
-    /// Continue on iPhone for the Mac's song, under its player, as on Home
-    /// (14 December 2026, from review).
-    var continueArea: AnyView? = nil
-    @State private var showsUpNext = false
-    @State private var contentHeight: CGFloat = 480
+    /// Add to Library's confirmation and alert show here, unless a sheet
+    /// over this one has them.
+    let feedbackInFront: Bool
+    /// While a hand-over runs, the sheet keeps the height it had: once the
+    /// song has moved its Continue goes, just before the sheet closes, and
+    /// the sheet shrank to fit for that moment (seen in the Simulator, 14
+    /// December 2026).
+    let holdsHeight: Bool
+    @ViewBuilder let content: () -> Content
+    @State private var measured: CGFloat = 480
+    @State private var held: CGFloat?
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: HomeSpacing(compact: false, extra: 0).minAboveContinue) {
-                    NowPlayingPanel(attributes: attributes, mode: mode, songActions: songActions,
-                                    showUpNext: mode == .live ? { showsUpNext = true } : nil,
-                                    attentionCard: attentionCard, liveWording: liveWording, onTransport: onTransport)
-                        .environment(\.homeSpacing, HomeSpacing(compact: false, extra: 0))
-                    if let continueArea {
-                        // A column, with its words, whichever way Home is held.
-                        continueArea.environment(\.continueInline, false)
-                    }
-                }
+                content()
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
                     .padding(.bottom, 24)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
             .toolbar {
@@ -193,16 +212,93 @@ struct MacSessionSheet: View {
                 }
             }
         }
-        .presentationDetents([.height(contentHeight + 64), .large])
+        .onAppear { if holdsHeight { held = measured } }
+        .onChange(of: holdsHeight) { _, holds in held = holds ? measured : nil }
+        .presentationDetents([.height((held ?? measured) + 64), .large])
         .presentationDragIndicator(.visible)
         .presentationBackground {
-            HomeBackground(artwork: model.artwork, style: HomeBackground.style)
+            HomeBackground(artwork: artwork, style: HomeBackground.style)
         }
-        .environment(\.colorScheme, model.artwork != nil && HomeBackground.style != .none ? .dark : colorScheme)
+        .environment(\.colorScheme, artwork != nil && HomeBackground.style != .none ? .dark : colorScheme)
+        .modifier(LibraryFeedback(songActions: songActions, isInFront: feedbackInFront))
+    }
+}
+
+/// The player and Continue in a sheet, spaced as on Home.
+private struct SessionSheetColumn<Panel: View>: View {
+    let continueArea: AnyView?
+    @ViewBuilder let panel: () -> Panel
+
+    var body: some View {
+        VStack(spacing: HomeSpacing(compact: false, extra: 0).minAboveContinue) {
+            panel()
+                .environment(\.homeSpacing, HomeSpacing(compact: false, extra: 0))
+            if let continueArea {
+                // A column, with its words, whichever way Home is held.
+                continueArea.environment(\.continueInline, false)
+            }
+        }
+    }
+}
+
+/// The Mac's player in a sheet, while this iPhone's session leads: the same
+/// panel Home shows when the Mac leads, its controls and all, over the
+/// Mac's artwork.
+struct MacSessionSheet: View {
+    @Environment(AppModel.self) private var model
+    let attributes: MacPlaybackAttributes?
+    let mode: NowPlayingMode
+    let songActions: SongActions
+    let liveWording: MacSessionWording
+    let attentionCard: AnyView?
+    /// Each tap on the transport (`NowPlayingPanel.onTransport`).
+    var onTransport: ((CommandKind) -> Void)? = nil
+    /// A hand-over is running: the sheet keeps its height.
+    var holdsHeight = false
+    /// Continue on iPhone for the Mac's song, under its player, as on Home
+    /// (14 December 2026, from review).
+    var continueArea: AnyView? = nil
+    @State private var showsUpNext = false
+
+    var body: some View {
+        SessionSheetFrame(artwork: model.artwork, songActions: songActions, feedbackInFront: !showsUpNext,
+                          holdsHeight: holdsHeight) {
+            SessionSheetColumn(continueArea: continueArea) {
+                NowPlayingPanel(attributes: attributes, mode: mode, songActions: songActions,
+                                showUpNext: mode == .live ? { showsUpNext = true } : nil,
+                                attentionCard: attentionCard, liveWording: liveWording, onTransport: onTransport)
+            }
+        }
         .sheet(isPresented: $showsUpNext) {
             UpNextSheet(songActions: songActions).preferredColorScheme(.dark)
         }
     }
+}
 
-    @Environment(\.colorScheme) private var colorScheme
+/// This iPhone's player in a sheet, while the Mac's session leads: the same
+/// panel Home shows when this iPhone leads (its transport, progress, the
+/// system's volume and Add to Library; iOS doesn't let an app read Music's
+/// Up Next), then Continue on Mac and Open Apple Music (14 December 2026,
+/// from review).
+struct PhoneSessionSheet: View {
+    let attributes: MacPlaybackAttributes?
+    let panel: PhonePanel?
+    let songActions: SongActions
+    /// Home's hand-over, for Continue on Mac's question about the library,
+    /// asked over this sheet while it's open.
+    @Bindable var runner: ContinueListeningRun
+    var holdsHeight = false
+    var continueArea: AnyView? = nil
+
+    var body: some View {
+        SessionSheetFrame(artwork: panel?.artwork, songActions: songActions, feedbackInFront: runner.libraryPrompt == nil,
+                          holdsHeight: holdsHeight) {
+            SessionSheetColumn(continueArea: continueArea) {
+                if let attributes, let panel {
+                    NowPlayingPanel(attributes: attributes, mode: .live, songActions: songActions, phone: panel)
+                }
+            }
+        }
+        .sheet(item: $runner.libraryPrompt, onDismiss: { runner.libraryPromptClosed() }) { LibraryChoiceSheet(prompt: $0) }
+    }
 }
