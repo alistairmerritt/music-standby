@@ -242,22 +242,23 @@ struct ContinueListeningArea: View {
     /// or iPhone, side by side (stacked at the largest text sizes), with
     /// one line of words (review §6). The one that moves the song leads.
     private func pair(_ options: ContinueOptions) -> some View {
-        VStack(spacing: inline ? 6 : 8) {
-            // On its side, a small label over the pills, not a heading
-            // (14 December 2026, from review).
-            Text("Continue on")
-                .font(inline ? .caption2.weight(.semibold) : .subheadline.weight(.medium))
-                .textCase(inline ? .uppercase : nil)
-                .tracking(inline ? 0.8 : 0)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+        VStack(spacing: 8) {
+            // On its side, no heading: each pill says Continue and its
+            // device's symbol says where (14 December 2026, from review).
+            // VoiceOver still hears "Continue on iPhone" or "on Mac".
+            if !inline {
+                Text("Continue on")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
             layout {
                 ForEach(options.actions, id: \.self) { action in
                     Button {
                         tap(action, options: options)
                     } label: {
-                        label(action, title: action.shortTitle)
+                        label(action, title: inline ? "Continue" : action.shortTitle)
                     }
                     .buttonStyle(ContinueButtonStyle(kind: options.prominent == action ? .prominent : .quiet, compact: inline))
                     .disabled(runner.working != nil)

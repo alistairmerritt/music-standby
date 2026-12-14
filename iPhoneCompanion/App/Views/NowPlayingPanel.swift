@@ -246,7 +246,11 @@ struct NowPlayingPanel: View {
             // The buttons are 36 points to the eye in 44 to the finger: up by
             // the difference, so what's seen starts level with the artwork.
             .padding(.top, wide.besideArtwork ? -4 : 0)
+            // The spare height goes twice as much around the song as below
+            // the controls: room to breathe around the title and artist
+            // (14 December 2026, from review).
             Spacer(minLength: 8)
+            Spacer(minLength: 0)
             VStack(spacing: 6) {
                 Text(track.title)
                     .font(.system(size: wide.besideArtwork ? besideTitle : standTitle, weight: .bold))
@@ -264,6 +268,7 @@ struct NowPlayingPanel: View {
             .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
+            Spacer(minLength: 0)
             switch mode {
             case .live:
                 controls(attributes: attributes, track: track, volume: false, upNext: false)
