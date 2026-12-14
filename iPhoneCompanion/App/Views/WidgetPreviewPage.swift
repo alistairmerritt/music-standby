@@ -235,6 +235,9 @@ struct WidgetPreviewPage: View {
         // This iPhone's song leading, the Mac's paused (14 December 2026).
         case "phonePlaying": Sample.phoneLeads(cover, playing: true, mac: "low-sun")
         case "phoneMacAsleep": Sample.phoneLeads(cover, playing: true, mac: "low-sun", macAway: .asleep)
+        // Both playing, the Mac's song newer: its Continue opens Home to ask
+        // before replacing this iPhone's (14 December 2026).
+        case "bothMacLeads": Sample.bothPlaying(cover, phone: "rooftop-season")
         default: Sample.playing(cover)
         }
         guard let snapshot = entry?.snapshot, let data = try? JSONEncoder().encode(snapshot) else { return }
@@ -304,6 +307,17 @@ private enum Sample {
         mac.activity = DeviceActivity(lastActiveAt: Date(), startedAt: Date().addingTimeInterval(-60), wasPlaying: true,
                                       trackKey: nil, position: 42, seenAt: Date())
         return with(phone: phoneSnapshot(phone, playing: false, seen: 1_800, active: 3_600), mac: mac)
+    }
+
+    /// Both playing, the Mac's started later, so it leads.
+    static func bothPlaying(_ cover: String, phone: String) -> MusicWidgetEntry {
+        var mac = snapshot(cover, playing: true)
+        mac.activity = DeviceActivity(lastActiveAt: Date(), startedAt: Date().addingTimeInterval(-60), wasPlaying: true,
+                                      trackKey: nil, position: 42, seenAt: Date())
+        // Seen just now, playing since before the Mac's song started.
+        var here = phoneSnapshot(phone, playing: true, seen: 5, active: 600)
+        here.activity?.startedAt = Date().addingTimeInterval(-600)
+        return with(phone: here, mac: mac)
     }
 
     /// This iPhone's song leading: playing, or paused after the Mac's.
