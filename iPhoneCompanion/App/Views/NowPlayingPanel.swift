@@ -32,6 +32,9 @@ struct WidePlayer: Equatable {
     var volume: Bool
     /// The Mac's Up Next line; on a short screen, a button in the label's row instead.
     var upNext: Bool
+    /// An iPhone on its side, with the artwork beside the song: the song a
+    /// little smaller to fit beside it.
+    var besideArtwork = false
 
     var titleFont: Font { scale == .landscape ? .title.weight(.semibold) : .largeTitle.weight(.semibold) }
     var artistFont: Font { scale == .landscape ? .title2 : .title }
@@ -97,6 +100,8 @@ struct NowPlayingPanel: View {
     /// An iPhone on its side: the song as large as StandBy's.
     @ScaledMetric(relativeTo: .largeTitle) private var standTitle: CGFloat = 44
     @ScaledMetric(relativeTo: .title2) private var standArtist: CGFloat = 26
+    @ScaledMetric(relativeTo: .largeTitle) private var besideTitle: CGFloat = 34
+    @ScaledMetric(relativeTo: .title2) private var besideArtist: CGFloat = 22
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
@@ -218,18 +223,19 @@ struct NowPlayingPanel: View {
     @ViewBuilder
     private func wideColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
         if wide.scale == .landscape {
-            centredColumn(attributes: attributes, track: track)
+            centredColumn(attributes: attributes, track: track, wide: wide)
         } else {
             sideColumn(attributes: attributes, track: track, wide: wide)
         }
     }
 
-    /// An iPhone on its side (14 December 2026, from review): no artwork,
-    /// which colours the background instead; the title and artist large and
-    /// centred, as StandBy shows a song, with room around them; then the
-    /// position and the transport. The spare height is shared out evenly,
-    /// so Home must give the panel a height.
-    private func centredColumn(attributes: MacPlaybackAttributes, track: SessionTrack) -> some View {
+    /// An iPhone on its side (14 December 2026, from review): the title and
+    /// artist large and centred, as StandBy shows a song, with room around
+    /// them; then the position and the transport. Beside the artwork, or
+    /// alone with the artwork colouring the background (a setting). The
+    /// spare height is shared out evenly, so Home must give the panel a
+    /// height.
+    private func centredColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
                 if let wideLabel { wideLabel.layoutPriority(-1) }
@@ -237,14 +243,17 @@ struct NowPlayingPanel: View {
                 if let labelAccessory { labelAccessory }
             }
             .frame(minHeight: 44)
+            // The buttons are 36 points to the eye in 44 to the finger: up by
+            // the difference, so what's seen starts level with the artwork.
+            .padding(.top, wide.besideArtwork ? -4 : 0)
             Spacer(minLength: 8)
             VStack(spacing: 6) {
                 Text(track.title)
-                    .font(.system(size: standTitle, weight: .bold))
+                    .font(.system(size: wide.besideArtwork ? besideTitle : standTitle, weight: .bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 Text(track.artist)
-                    .font(.system(size: standArtist))
+                    .font(.system(size: wide.besideArtwork ? besideArtist : standArtist))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)

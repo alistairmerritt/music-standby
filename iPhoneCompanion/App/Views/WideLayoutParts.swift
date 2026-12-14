@@ -18,6 +18,13 @@ enum WideDirection {
     }
 }
 
+/// Whether an iPhone on its side shows the artwork beside the song (on, by
+/// default) or only the song, centred (14 December 2026, from review).
+enum LandscapeArtwork {
+    static let key = "landscapeArtwork"
+    static let standard = true
+}
+
 /// The other device's session as a small button, in the label's row on an
 /// iPhone on its side and in Full Screen: its cover, dimmed while it's
 /// paused, and its device. It opens what the row would: the Mac's player,

@@ -23,6 +23,7 @@ struct SettingsView: View {
     private var display: PlayerDisplay { PlayerDisplay(rawValue: displayRaw) ?? LiveActivityController.display }
     /// Keep Screen Awake (14 December 2026), kept by `KeepsScreenAwake`.
     @AppStorage(KeepScreenAwake.key) private var keepAwakeRaw = KeepScreenAwake.standard.rawValue
+    @AppStorage(LandscapeArtwork.key) private var landscapeArtwork = LandscapeArtwork.standard
 
     var body: some View {
         Form {
@@ -189,6 +190,11 @@ struct SettingsView: View {
         Section {
             Picker("Keep Screen Awake", selection: $keepAwakeRaw) {
                 ForEach(KeepScreenAwake.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+            }
+            // Only an iPhone on its side has the choice: an iPad has room
+            // for both.
+            if ThisDevice.name == "iPhone" {
+                Toggle("Show Artwork in Landscape", isOn: $landscapeArtwork)
             }
         } header: {
             Text("Display")

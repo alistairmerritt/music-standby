@@ -73,6 +73,8 @@ struct HomeView: View {
     @State private var spacingIsSet = false
     /// Home's size inside the safe areas, which picks its layout.
     @State private var containerSize: CGSize = .zero
+    @State private var safeInsets = EdgeInsets()
+    @AppStorage(LandscapeArtwork.key) private var landscapeArtwork = LandscapeArtwork.standard
     /// Full Screen (14 December 2026; "Display Mode" in the brief): the
     /// wider layouts with Home's chrome put away, for a device left out
     /// beside the Mac. Never on its own: tapped in, tapped or turned out.
@@ -105,6 +107,7 @@ struct HomeView: View {
                 if usesWideLayout { wideHome } else { portraitHome }
             }
             .onChange(of: proxy.size, initial: true) { _, size in containerSize = size }
+            .onChange(of: proxy.safeAreaInsets, initial: true) { _, insets in safeInsets = insets }
         }
         .onChange(of: usesWideLayout) { _, wide in
             // Full Screen belongs to the wider layouts: upright, or with
@@ -369,8 +372,13 @@ struct HomeView: View {
         // Side by side, Settings goes in the player's top row, as Apple
         // Music's player has no title: the room goes to the song.
         let titleRoom: CGFloat = stacked && !displayMode ? 76 : 0
+        // Centred on the screen, not the safe area: on an iPhone on its side
+        // the home indicator's inset is at the bottom only, so the top takes
+        // the same again (14 December 2026, from review).
+        let evenTop = max(0, safeInsets.bottom - safeInsets.top)
+        let evenBottom = max(0, safeInsets.top - safeInsets.bottom)
         let width = max(0, containerSize.width - hPad * 2)
-        let height = max(0, containerSize.height - vPad * 2 - titleRoom)
+        let height = max(0, containerSize.height - vPad * 2 - titleRoom - evenTop - evenBottom)
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if titleRoom > 0 {
@@ -399,9 +407,24 @@ struct HomeView: View {
                 } else if isLandscape {
                     // An iPhone on its side: the song centred with room
                     // around it, the controls, then Continue in a quiet row
-                    // (14 December 2026, from review).
-                    widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false), footer: AnyView(landscapeFloor))
-                        .frame(height: height)
+                    // (14 December 2026, from review). The artwork beside
+                    // them, as tall as the space allows, with the song's top
+                    // row level with its top and Continue's row with its
+                    // bottom; or, in Settings, none.
+                    if landscapeArtwork {
+                        let gap: CGFloat = 28
+                        let art = max(120, min(height, width - gap - 360))
+                        HStack(alignment: .top, spacing: gap) {
+                            wideArtwork(size: art)
+                            widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false, besideArtwork: true),
+                                      footer: AnyView(landscapeFloor))
+                                .frame(height: art)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: height)
+                    } else {
+                        widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false), footer: AnyView(landscapeFloor))
+                            .frame(height: height)
+                    }
                 } else {
                     // The artwork is the tallest thing, as tall as the space
                     // allows, leaving the column room for its top row. The
@@ -419,7 +442,8 @@ struct HomeView: View {
                 }
             }
             .padding(.horizontal, hPad)
-            .padding(.vertical, vPad)
+            .padding(.top, vPad + evenTop)
+            .padding(.bottom, vPad + evenBottom)
             .frame(minHeight: containerSize.height)
         }
         .scrollBounceBehavior(.basedOnSize)
