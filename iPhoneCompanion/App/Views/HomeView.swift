@@ -30,6 +30,11 @@ struct HomeView: View {
     /// When Play was last tapped in the Mac's sheet: the one change that
     /// closes it (14 December 2026, review §5).
     @State private var macSheetPlayedAt: Date?
+    /// This iPhone's player, open over the Mac's session (14 December 2026,
+    /// from review: the two sessions open the same way).
+    @State private var showsPhoneSession = false
+    /// When Play was last tapped in this iPhone's sheet, as the Mac's.
+    @State private var phoneSheetPlayedAt: Date?
     /// Which session led last, for when the times can't tell.
     @State private var lastPrimary: ListeningDevice? = Self.savedPrimary
     /// For Continue Listening: Apple Music access and subscription here.
@@ -157,8 +162,25 @@ struct HomeView: View {
         .sheet(isPresented: $showsMacSession) {
             MacSessionSheet(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
                             liveWording: liveWording, attentionCard: showsCard && !isDemoLayout ? AnyView(connectionCard) : nil,
-                            onTransport: { if $0 == .play { macSheetPlayedAt = Date() } })
+                            onTransport: { if $0 == .play { macSheetPlayedAt = Date() } },
+                            holdsHeight: runner.working != nil,
+                            continueArea: isDemoLayout ? nil : AnyView(continueArea(for: .mac)))
         }
+        .sheet(isPresented: $showsPhoneSession) {
+            PhoneSessionSheet(attributes: phoneAttributes, panel: phoneSheetPanel, songActions: phoneSongActions, runner: runner,
+                              holdsHeight: runner.working != nil, continueArea: AnyView(continueArea(for: .iPhone)))
+        }
+        // Continue from either sheet: once its song plays on the other
+        // device, Home shows it there, so the sheet closes. Opening or
+        // closing a sheet never starts a hand-over (14 December 2026, from
+        // review).
+        .onChange(of: runner.working) { previous, working in
+            guard working == nil, runner.result?.isFailure != true else { return }
+            if previous == .macToPhone, showsMacSession { showsMacSession = false }
+            if previous == .phoneToMac, showsPhoneSession { showsPhoneSession = false }
+        }
+        // This iPhone's song gone from Apple Music: nothing left to show.
+        .onChange(of: listening.iPhone == nil) { _, gone in if gone { showsPhoneSession = false } }
         // A widget's tap (14 December 2026): the session it showed. The Mac's
         // opens its player in the sheet while this iPhone's leads; either
         // way Home is where it's shown, so Settings closes.
@@ -167,6 +189,7 @@ struct HomeView: View {
             showsSettings = false
             showsUpNext = false
             if device == .mac, phoneLeads { showsMacSession = true }
+            if device == .iPhone, !phoneLeads, listening.iPhone != nil { showsPhoneSession = true }
         }
         // A widget's Continue that would replace a song: Home asks, so
         // nothing covers it (14 December 2026).
@@ -175,9 +198,12 @@ struct HomeView: View {
             showsSettings = false
             showsUpNext = false
             showsMacSession = false
+            showsPhoneSession = false
         }
-        // Continue on Mac's question about the library.
-        .sheet(item: $runner.libraryPrompt, onDismiss: { runner.libraryPromptClosed() }) { LibraryChoiceSheet(prompt: $0) }
+        // Continue on Mac's question about the library: over this iPhone's
+        // sheet while it's open, which asks it itself.
+        .sheet(item: Binding(get: { showsPhoneSession ? nil : runner.libraryPrompt }, set: { runner.libraryPrompt = $0 }),
+               onDismiss: { runner.libraryPromptClosed() }) { LibraryChoiceSheet(prompt: $0) }
         .onChange(of: listening.primary) { _, primary in
             // The Mac's player in a sheet is for while the iPhone leads: it
             // closes once its own Play has put the Mac first, and for
@@ -187,6 +213,11 @@ struct HomeView: View {
                 showsMacSession = false
             }
             macSheetPlayedAt = nil
+            // This iPhone's, the same way, once its own Play puts it first.
+            if primary == .iPhone, let played = phoneSheetPlayedAt, Date().timeIntervalSince(played) < 15 {
+                showsPhoneSession = false
+            }
+            phoneSheetPlayedAt = nil
         }
         .onChange(of: decidedPrimary) { _, primary in
             guard let primary else { return }
@@ -199,8 +230,9 @@ struct HomeView: View {
         }
         // The capsule, the tap felt and spoken, or the alert, for Add to
         // Library: here, unless the Queue is in front and says it.
-        .modifier(LibraryFeedback(songActions: songActions, isInFront: !showsUpNext))
-        .modifier(LibraryFeedback(songActions: phoneSongActions, isInFront: phoneLeads && !showsMacSession))
+        // Each session's sheet says it itself while it's open.
+        .modifier(LibraryFeedback(songActions: songActions, isInFront: !showsUpNext && !showsMacSession && !showsPhoneSession))
+        .modifier(LibraryFeedback(songActions: phoneSongActions, isInFront: phoneLeads && !showsMacSession && !showsPhoneSession))
         // This iPhone's song, the same way, while it leads.
         .task(id: SongKey(phoneTrack, nil)) {
             guard !model.isDemo else { return }
@@ -241,6 +273,12 @@ struct HomeView: View {
             guard ProcessInfo.processInfo.arguments.contains("-screenshotMacSession") else { return }
             try? await Task.sleep(for: .seconds(3))
             showsMacSession = true
+        }
+        .task {
+            // -screenshotPhoneSession: this iPhone's player in its sheet, over the Mac's session.
+            guard ProcessInfo.processInfo.arguments.contains("-screenshotPhoneSession") else { return }
+            try? await Task.sleep(for: .seconds(3))
+            showsPhoneSession = true
         }
         .task {
             // -screenshotUpNext: the Up Next sheet, once the demo Mac has sent its queue.
@@ -366,8 +404,12 @@ struct HomeView: View {
     /// The song's artwork beside or above everything else, with the same
     /// hand-over motion as the column's.
     private var wideHome: some View {
-        let hPad: CGFloat = isLandscape ? 16 : 40
-        let vPad: CGFloat = isLandscape ? 12 : 28
+        // On its side, the safe area is the margin at the sides, and more
+        // above and below: everything about 12% under the most it could be
+        // (14 December 2026, from review on an iPhone 15 Pro: none was "a
+        // little too big", then 7% less was still too big).
+        let hPad: CGFloat = isLandscape ? 0 : 40
+        let vPad: CGFloat = isLandscape ? 20 : 28
         let stacked = layout == .expanded(stacked: true)
         // Side by side, Settings goes in the player's top row, as Apple
         // Music's player has no title: the room goes to the song.
@@ -416,17 +458,32 @@ struct HomeView: View {
                     // and the arrows seemed to do nothing (14 December 2026,
                     // from review).
                     if landscapeArtwork && !displayMode {
-                        let gap: CGFloat = 28
-                        let art = max(120, min(height, width - gap - 360))
+                        // Room between the artwork and the controls, as
+                        // StandBy leaves (14 December 2026, from review: the
+                        // progress bar all but touched it at 28). With
+                        // nothing in a row above the song, 320 holds the
+                        // controls, so the artwork can stay full height.
+                        let gap: CGFloat = 56
+                        let art = max(120, min(height, width - gap - 320))
                         HStack(alignment: .top, spacing: gap) {
-                            wideArtwork(size: art)
+                            // A tap puts the artwork away, as Full Screen's
+                            // arrows did; the arrows there bring it back.
+                            Button {
+                                lastTouch = Date()
+                                displayMode = true
+                            } label: {
+                                wideArtwork(size: art)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Full Screen")
+                            .accessibilityHint("Shows the song without its artwork.")
                             widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false, besideArtwork: true),
-                                      footer: AnyView(landscapeFloor(besideArtwork: true)))
+                                      footer: AnyView(landscapeFloor))
                                 .frame(height: art)
                         }
                         .frame(maxWidth: .infinity, minHeight: height)
                     } else {
-                        widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false), footer: AnyView(landscapeFloor(besideArtwork: false)))
+                        widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false), footer: AnyView(landscapeFloor))
                             .frame(height: height)
                     }
                 } else {
@@ -518,12 +575,12 @@ struct HomeView: View {
         Group {
             if phoneLeads, let panel = phonePanel, let phoneAttributes {
                 NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, phone: panel,
-                                wide: wide, labelAccessory: AnyView(wideAccessories), footer: footer)
+                                wide: wide, labelAccessory: wideLabelAccessory, footer: footer)
             } else {
                 NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
                                 showUpNext: { showsUpNext = true },
                                 attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
-                                liveWording: liveWording, wide: wide, labelAccessory: AnyView(wideAccessories),
+                                liveWording: liveWording, wide: wide, labelAccessory: wideLabelAccessory,
                                 footer: footer)
             }
         }
@@ -533,11 +590,10 @@ struct HomeView: View {
     /// An iPhone on its side: Add to Library, Continue, and Up Next or Open
     /// Apple Music, in one centred row of small glass buttons.
     /// The row's buttons are one height and sit on its floor: 36 points to
-    /// the eye, as the round buttons and Settings capsule at the top, in 44
-    /// to the finger. Beside the artwork the pills say only Continue; with
-    /// the song alone they say where. Up Next stays in Full Screen so the
-    /// row stays balanced (14 December 2026, from review on an iPhone).
-    private func landscapeFloor(besideArtwork: Bool) -> some View {
+    /// the eye, as Full Screen's arrows, in 44 to the finger. Up Next stays
+    /// in Full Screen so the row stays balanced (14 December 2026, from
+    /// review on an iPhone).
+    private var landscapeFloor: some View {
         let height: CGFloat = 36
         return HStack(alignment: .bottom, spacing: 10) {
             landscapeLibraryButton(diameter: height)
@@ -545,7 +601,6 @@ struct HomeView: View {
                 // Given the row's room, not its own: it picks words that fit.
                 continueArea
                     .environment(\.continueButtonHeight, height)
-                    .environment(\.continueSaysWhere, !besideArtwork)
             }
             if !phoneLeads, isLive {
                 RoundGlassButton(symbol: "list.bullet", label: "Up Next", diameter: height) { showsUpNext = true }
@@ -571,8 +626,8 @@ struct HomeView: View {
             MacSessionRow(session: mac, artwork: model.artwork, connection: connection,
                           sameSongPosition: macSameSongPosition) { showsMacSession = true }
                 .transition(.opacity)
-        } else if !phoneLeads, let iPhone = listening.iPhone, iPhone.isPlaying {
-            PhoneSessionRow(session: iPhone, artwork: phoneArtwork)
+        } else if !phoneLeads, let iPhone = listening.iPhone {
+            PhoneSessionRow(session: iPhone, artwork: phoneArtwork, sameSongPosition: phoneSameSongPosition) { showsPhoneSession = true }
                 .transition(.opacity)
         }
     }
@@ -587,22 +642,34 @@ struct HomeView: View {
             if tightWide || displayMode {
                 if phoneLeads, let mac = listening.mac {
                     SessionChip(session: mac, artwork: model.artwork, symbol: "laptopcomputer") { showsMacSession = true }
-                } else if !phoneLeads, let iPhone = listening.iPhone, iPhone.isPlaying {
-                    SessionChip(session: iPhone, artwork: phoneArtwork, symbol: ThisDevice.symbol) {
-                        openURL(SystemMusicPhonePlayer.appURL)
-                    }
-                    .accessibilityHint("Opens Apple Music.")
+                } else if !phoneLeads, let iPhone = listening.iPhone {
+                    SessionChip(session: iPhone, artwork: phoneArtwork, symbol: ThisDevice.symbol) { showsPhoneSession = true }
                 }
             }
-            RoundGlassButton(symbol: displayMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                             label: displayMode ? "Exit Full Screen" : "Full Screen") {
-                lastTouch = Date()
-                displayMode.toggle()
-            }
+            fullScreenButton
             if layout != .expanded(stacked: true), !displayMode {
                 StatusSettingsCapsule(connection: connection, isDemo: isDemoLayout) { showsSettings = true }
                     .fixedSize()
             }
+        }
+    }
+
+    /// What goes beside the song's label. On an iPhone on its side, only
+    /// Full Screen's arrows, and only to bring the artwork back, or where
+    /// there's no artwork to tap (it's off in Settings): Settings and the
+    /// other session are upright (14 December 2026, from review).
+    private var wideLabelAccessory: AnyView? {
+        guard isLandscape else { return AnyView(wideAccessories) }
+        guard displayMode || !landscapeArtwork else { return nil }
+        return AnyView(fullScreenButton)
+    }
+
+    private var fullScreenButton: some View {
+        // On its side, the height of the row below (14 December 2026).
+        RoundGlassButton(symbol: displayMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                         label: displayMode ? "Exit Full Screen" : "Full Screen") {
+            lastTouch = Date()
+            displayMode.toggle()
         }
     }
 
@@ -662,10 +729,13 @@ struct HomeView: View {
             } else {
                 // Asleep, the Mac's last song can still continue here (review §11).
                 if isLive || macAway == .asleep { continueArea }
-                // Both playing, the Mac's leading: this iPhone's below.
-                if let iPhone = listening.iPhone, iPhone.isPlaying {
-                    PhoneSessionRow(session: iPhone, artwork: phoneArtwork)
-                        .transition(.opacity)
+                // The Mac's leading: this iPhone's below, playing or paused,
+                // its player opening from here (14 December 2026, from review).
+                if let iPhone = listening.iPhone {
+                    PhoneSessionRow(session: iPhone, artwork: phoneArtwork, sameSongPosition: phoneSameSongPosition) {
+                        showsPhoneSession = true
+                    }
+                    .transition(.opacity)
                 }
                 // Only while the player is turned off (first run, or after
                 // Stop Showing): opening Second Chair already shows it again
@@ -680,6 +750,23 @@ struct HomeView: View {
         }
     }
 
+    /// Where this iPhone's song is, while the Mac has the same song (after a
+    /// hand-over): its row needn't name the song again.
+    private var phoneSameSongPosition: TimeInterval? {
+        guard let mac = listening.mac, let iPhone = listening.iPhone, iPhone.track.isSameSong(as: mac.track) else { return nil }
+        return phoneAttributes?.elapsedTime
+    }
+
+    /// This iPhone's player in its sheet: its Play noted, as the Mac's is.
+    private var phoneSheetPanel: PhonePanel? {
+        guard let panel = phonePanel else { return nil }
+        return PhonePanel(artwork: panel.artwork, label: panel.label, seek: panel.seek,
+                          transport: { kind in
+                              if kind == .play { phoneSheetPlayedAt = Date() }
+                              panel.transport(kind)
+                          })
+    }
+
     /// Where the Mac's song is, while this iPhone has the same song (after
     /// a hand-over): the Mac's row needn't name the song again.
     private var macSameSongPosition: TimeInterval? {
@@ -689,9 +776,13 @@ struct HomeView: View {
     }
 
     /// Continue Listening for the song that leads.
-    private var continueArea: some View {
-        ContinueListeningArea(runner: runner, listening: listening, macIsLive: isLive, macAwayReason: macAwayReason, macAway: macAway,
-                              status: continueListening, allowAppleMusic: allowAppleMusic,
+    private var continueArea: some View { continueArea(for: nil) }
+
+    /// Continue Listening for `device`'s song, or the one that leads: one
+    /// runner for both, so only one hand-over runs at a time.
+    private func continueArea(for device: ListeningDevice?) -> some View {
+        ContinueListeningArea(runner: runner, listening: listening, device: device, macIsLive: isLive, macAwayReason: macAwayReason,
+                              macAway: macAway, status: continueListening, allowAppleMusic: allowAppleMusic,
                               setUp: { onboarding.resume(.continueMusic) })
     }
 
@@ -758,7 +849,7 @@ struct HomeView: View {
         if !compact, !typeSize.isAccessibilitySize, showsControls, viewportHeight > 0, !HomeSpacingOption.isFixed {
             let plainBlock = playerBlockHeight - extraSpacing
             let spare = viewportHeight - spacing.topPadding - spacing.bottomPadding - plainBlock
-                - spacing.minAboveContinue - twoContinueActions - (phoneLeads && listening.mac != nil ? macRow : 0)
+                - spacing.minAboveContinue - twoContinueActions - (listening.secondarySession != nil ? macRow : 0)
             target = HomeSpacing.extra(spare: spare)
         }
         if target != extraSpacing {
@@ -827,7 +918,7 @@ struct HomeView: View {
     /// This iPhone's song for Add to Library: its Apple Music ID is the
     /// one Music plays.
     private var phoneTrack: TrackMetadata? {
-        guard phoneLeads, let track = listening.iPhone?.track else { return nil }
+        guard phoneLeads || showsPhoneSession, let track = listening.iPhone?.track else { return nil }
         return TrackMetadata(id: track.key, title: track.title, artist: track.artist, album: track.album,
                              duration: track.duration ?? 0, catalogID: track.catalogID)
     }

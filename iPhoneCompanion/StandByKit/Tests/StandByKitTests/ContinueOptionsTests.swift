@@ -18,10 +18,88 @@ import Testing
 
     private func options(mac: DeviceSession?, phone: DeviceSession?, primary: ListeningDevice, macIsLive: Bool = true,
                          macAwayReason: String? = nil, blocked: Bool = false, needsAppleMusic: Bool = false,
-                         queueHasIt: Bool = true, noCatalogID: Bool = false) -> ContinueOptions {
+                         queueHasIt: Bool = true, noCatalogID: Bool = false, for device: ListeningDevice? = nil) -> ContinueOptions {
         .make(.init(listening: ListeningState(mac: mac, iPhone: phone, primary: primary), macIsLive: macIsLive,
                     macAwayReason: macAwayReason, blocked: blocked, needsAppleMusic: needsAppleMusic,
-                    macSongHasNoCatalogID: noCatalogID, macQueueHasPhoneSong: queueHasIt))
+                    macSongHasNoCatalogID: noCatalogID, macQueueHasPhoneSong: queueHasIt), for: device)
+    }
+
+    // MARK: Play resumes, Continue transfers
+
+    /// One Continue for the song shown, always to the other device, playing
+    /// or paused, whichever moved last (14 December 2026, from review).
+    @Test func continueAlwaysGoesToTheOtherDevice() {
+        for macPlayback in [DevicePlayback.playing, .paused] {
+            let o = options(mac: mac(macPlayback), phone: phone(.paused), primary: .mac)
+            #expect(o.actions == [.macToPhone] && o.prominent == .macToPhone)
+            #expect(o.actions.map(\.title) == ["Continue on iPhone"])
+        }
+        let playing = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone)
+        #expect(playing.actions == [.phoneToMac, .openMusic], "Open Apple Music is a link, not a destination")
+        let paused = options(mac: mac(.paused), phone: phone(.paused), primary: .iPhone)
+        #expect(paused.actions == [.phoneToMac, .openMusic] && paused.prominent == .phoneToMac,
+                "Apple Music paused too, as playing (14 December 2026, from review)")
+        #expect(paused.actions.map(\.title) == ["Continue on Mac", "Open Apple Music"])
+    }
+
+    @Test func bothPausedOnDifferentSongsSaysWhatMoves() {
+        let iPhoneLast = options(mac: mac(.paused), phone: phone(.paused), primary: .iPhone)
+        #expect(iPhoneLast.captions[.phoneToMac] == "Plays this song on your Mac from the same point.")
+        let station = options(mac: mac(.paused), phone: phone(.paused), primary: .iPhone, queueHasIt: false)
+        #expect(station.captions[.phoneToMac] == "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station.")
+        let macLast = options(mac: mac(.paused), phone: phone(.paused), primary: .mac)
+        #expect(macLast.captions[.macToPhone] == "Plays this song here from the same point.")
+        let lookedUp = options(mac: mac(.paused), phone: nil, primary: .mac, noCatalogID: true)
+        #expect(lookedUp.captions[.macToPhone] == "Finds this song in Apple Music and plays it here from the same point.")
+    }
+
+    // MARK: The other device's song, in its own sheet
+
+    @Test func theMacsSheetContinuesTheMacsSongHere() {
+        // This iPhone leads, paused on its own song; the Mac's is opened.
+        let o = options(mac: mac(.paused), phone: phone(.paused), primary: .iPhone, for: .mac)
+        #expect(o.actions == [.macToPhone] && o.prominent == .macToPhone)
+        #expect(o.captions[.macToPhone] == "Plays this song here from the same point.")
+        // This iPhone plays a different song: it asks first, about the Mac's song.
+        let replacing = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone, for: .mac)
+        #expect(replacing.confirmations[.macToPhone]?.title == "Replace “Rooftop Season” on this iPhone with “Low Sun”?")
+        // The Mac's last-known song, out of reach: nothing may send a command.
+        let lost = options(mac: mac(.paused, freshness: .unavailable(.lost)), phone: phone(.paused), primary: .iPhone,
+                           macIsLive: false, for: .mac)
+        #expect(lost.actions.isEmpty)
+    }
+
+    /// Both paused on different songs, either one in front: the song shown
+    /// decides what moves, in its card as in front, never the one that leads
+    /// (14 December 2026, from review: "Song B replaces Song A on the iPhone").
+    @Test func bothPausedEachSessionContinuesItsOwnSong() {
+        for primary in [ListeningDevice.mac, .iPhone] {
+            let macCard = options(mac: mac(.paused), phone: phone(.paused), primary: primary, for: .mac)
+            #expect(macCard.actions == [.macToPhone] && macCard.prominent == .macToPhone)
+            #expect(macCard.confirmations.isEmpty, "a paused song here is replaced without asking")
+            let phoneCard = options(mac: mac(.paused), phone: phone(.paused), primary: primary, for: .iPhone)
+            #expect(phoneCard.actions == [.phoneToMac, .openMusic] && phoneCard.prominent == .phoneToMac)
+            #expect(phoneCard.captions[.phoneToMac] == "Plays this song on your Mac from the same point.")
+        }
+    }
+
+    @Test func theIPhonesPausedCardWhileTheMacPlays() {
+        let o = options(mac: mac(.playing), phone: phone(.paused), primary: .mac, for: .iPhone)
+        #expect(o.actions == [.phoneToMac, .openMusic])
+        #expect(o.captions[.phoneToMac] == "Replaces what’s playing on your Mac.")
+        #expect(o.confirmations[.phoneToMac]?.title == "Replace “Low Sun” on your Mac with “Rooftop Season”?")
+        // Out of reach: greyed, with why.
+        let away = options(mac: mac(.paused, freshness: .unavailable(.asleep)), phone: phone(.paused), primary: .mac,
+                           macIsLive: false, macAwayReason: "Your Mac is asleep.", for: .iPhone)
+        #expect(away.actions == [.phoneToMac, .openMusic] && !away.isEnabled(.phoneToMac) && away.prominent == .openMusic)
+    }
+
+    @Test func theIPhonesSongContinuesOnTheMacWhereverItsShown() {
+        // The Mac leads; this iPhone's song, opened on its own.
+        let o = options(mac: mac(.playing), phone: phone(.playing), primary: .mac, for: .iPhone)
+        #expect(o.actions == [.phoneToMac, .openMusic] && o.prominent == .phoneToMac)
+        #expect(o.confirmations[.phoneToMac]?.title == "Replace “Low Sun” on your Mac with “Rooftop Season”?")
+        #expect(options(mac: nil, phone: nil, primary: .mac, for: .iPhone).actions.isEmpty)
     }
 
     // MARK: The iPhone leads
@@ -29,7 +107,7 @@ import Testing
     @Test func iPhonePlayingContinueOnMacThenOpenAppleMusic() {
         let o = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone)
         #expect(o.actions == [.phoneToMac, .openMusic])
-        #expect(o.prominent == .phoneToMac && !o.isPair)
+        #expect(o.prominent == .phoneToMac)
         #expect(o.captions[.openMusic] == nil, "no “Pause, skip and more are in Apple Music.”")
         #expect(o.captions[.phoneToMac] == "Plays this song on your Mac from the same point. Your iPhone will pause.")
     }
@@ -41,9 +119,10 @@ import Testing
         #expect(!o.isEnabled(.phoneToMac))
         #expect(o.prominent == .openMusic)
         #expect(o.captions[.phoneToMac] == "Your Mac is asleep.")
-        // Paused here: Continue on iPhone is the one.
+        // Paused here, the same: Continue on Mac greyed with its reason; Play resumes here.
         let paused = options(mac: nil, phone: phone(.paused), primary: .iPhone, macIsLive: false, macAwayReason: "Not connected to your Mac.")
-        #expect(paused.actions == [.phoneToMac, .resumePhone] && paused.prominent == .resumePhone && !paused.isPair)
+        #expect(paused.actions == [.phoneToMac, .openMusic] && paused.prominent == .openMusic)
+        #expect(paused.captions[.phoneToMac] == "Not connected to your Mac.")
     }
 
     @Test func aSongOfTheIPhonesOwnOnlyOpensAppleMusic() {
@@ -92,30 +171,12 @@ import Testing
         }
     }
 
-    @Test func blockedOrWithoutAppleMusicTheMacsSongStaysThere() {
-        #expect(options(mac: mac(.paused), phone: nil, primary: .mac, blocked: true).actions == [.resumeMac])
-        #expect(options(mac: mac(.paused), phone: nil, primary: .mac, needsAppleMusic: true).actions == [.resumeMac])
-        #expect(options(mac: mac(.playing), phone: phone(.paused), primary: .iPhone, blocked: true).actions == [.resumePhone])
-    }
-
-    // MARK: Both paused
-
-    @Test func bothPausedIsOneChoiceWithTheCrossDeviceOneFirst() {
-        let iPhoneLast = options(mac: mac(.paused), phone: phone(.paused), primary: .iPhone)
-        #expect(iPhoneLast.actions == [.phoneToMac, .resumePhone] && iPhoneLast.isPair)
-        #expect(iPhoneLast.prominent == .phoneToMac)
-        #expect(iPhoneLast.actions.map(\.shortTitle) == ["Mac", "iPhone"])
-        #expect(iPhoneLast.pairCaption == "Picks up from where it paused.")
-        let macLast = options(mac: mac(.paused), phone: phone(.paused), primary: .mac)
-        #expect(macLast.actions == [.macToPhone, .resumeMac] && macLast.isPair && macLast.prominent == .macToPhone)
-        #expect(macLast.actions.map(\.shortTitle) == ["iPhone", "Mac"])
-    }
-
-    @Test func thePairSaysHowTheCrossDeviceOneWorks() {
-        let lookedUp = options(mac: mac(.paused), phone: nil, primary: .mac, noCatalogID: true)
-        #expect(lookedUp.pairCaption == "Picks up from where it paused. This iPhone finds the song in Apple Music first.")
-        let station = options(mac: mac(.paused), phone: phone(.paused), primary: .iPhone, queueHasIt: false)
-        #expect(station.pairCaption?.hasSuffix("it plays the song’s station.") == true)
+    /// Blocked, or without Apple Music here, no Continue: Play still resumes the song where it is.
+    @Test func blockedOrWithoutAppleMusicNoContinue() {
+        #expect(options(mac: mac(.paused), phone: nil, primary: .mac, blocked: true).actions.isEmpty)
+        #expect(options(mac: mac(.paused), phone: nil, primary: .mac, needsAppleMusic: true).actions.isEmpty)
+        #expect(options(mac: mac(.playing), phone: phone(.paused), primary: .iPhone, blocked: true).actions == [.openMusic],
+                "Apple Music still opens")
     }
 
     // MARK: Asking first

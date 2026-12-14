@@ -101,11 +101,13 @@ struct NowPlayingPanel: View {
     /// tenths down from 44, from review on an iPhone, 14 December 2026).
     @ScaledMetric(relativeTo: .largeTitle) private var standTitle: CGFloat = 36
     @ScaledMetric(relativeTo: .title2) private var standArtist: CGFloat = 26
-    @ScaledMetric(relativeTo: .largeTitle) private var besideTitle: CGFloat = 34
-    @ScaledMetric(relativeTo: .title2) private var besideArtist: CGFloat = 22
+    @ScaledMetric(relativeTo: .largeTitle) private var besideTitle: CGFloat = 33
+    @ScaledMetric(relativeTo: .title2) private var besideArtist: CGFloat = 21
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
+    /// On its side, how far below the screen's top the column starts.
+    @State private var columnTop: CGFloat = 0
 
     var body: some View {
         if let wide, let attributes, let track = attributes.track {
@@ -175,17 +177,10 @@ struct NowPlayingPanel: View {
                           upNext showsUpNextLine: Bool = true) -> some View {
         let transportGap = spacing.transportGap
         return VStack(spacing: 0) {
-            SeekBar(attributes: attributes, duration: track.duration) { seconds in
-                if let phone { return phone.seek(seconds) }
-                Task { await model.seek(to: seconds) }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seekBarHeight = $0 }
-            TransportControls(isPlaying: attributes.isPlaying, compact: compact) { kind in
-                if let phone { return phone.transport(kind) }
-                onTransport?(kind)
-                Task { await model.send(kind) }
-            }
-            .padding(.top, transportGap)
+            seekBar(attributes: attributes, track: track)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seekBarHeight = $0 }
+            transport(attributes: attributes)
+                .padding(.top, transportGap)
             if !showsVolume {
                 // An iPhone on its side: the side buttons are the volume, and
                 // the room goes to the song.
@@ -230,6 +225,21 @@ struct NowPlayingPanel: View {
         }
     }
 
+    private func seekBar(attributes: MacPlaybackAttributes, track: SessionTrack) -> some View {
+        SeekBar(attributes: attributes, duration: track.duration) { seconds in
+            if let phone { return phone.seek(seconds) }
+            Task { await model.seek(to: seconds) }
+        }
+    }
+
+    private func transport(attributes: MacPlaybackAttributes, sideways: Bool = false) -> some View {
+        TransportControls(isPlaying: attributes.isPlaying, compact: compact, sideways: sideways) { kind in
+            if let phone { return phone.transport(kind) }
+            onTransport?(kind)
+            Task { await model.send(kind) }
+        }
+    }
+
     /// More shares of a column's spare height: SwiftUI shares it equally
     /// between its spacers.
     @ViewBuilder private static func shares(_ count: Int) -> some View {
@@ -243,22 +253,15 @@ struct NowPlayingPanel: View {
     /// spare height is shared out evenly, so Home must give the panel a
     /// height.
     private func centredColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
+        // Evenly spaced (14 December 2026, from review): the scrubber, the
+        // transport and Continue's row as far apart as the song is from the
+        // top and from the scrubber, and the song centred between the
+        // screen's top and the scrubber, a little above the column's
+        // middle. As little as possible on its side: no "Playing on" words,
+        // Settings or the other session, which are all upright; Full
+        // Screen's arrows, when Home gives them, float in the corner.
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                if let wideLabel { wideLabel.layoutPriority(-1) }
-                Spacer(minLength: 0)
-                if let labelAccessory { labelAccessory }
-            }
-            .frame(minHeight: 44)
-            // The buttons are 36 points to the eye in 44 to the finger: up by
-            // the difference, so what's seen starts level with the artwork.
-            .padding(.top, wide.besideArtwork ? -4 : 0)
-            // The spare height goes 3 : 3 : 2, around the song and then
-            // below the controls: room around the title and artist without
-            // crowding the controls onto Continue's row (14 December 2026,
-            // from review on an iPhone).
-            Spacer(minLength: 8)
-            Self.shares(2)
+            Spacer(minLength: 4)
             VStack(spacing: 6) {
                 Text(track.title)
                     .font(.system(size: wide.besideArtwork ? besideTitle : standTitle, weight: .bold))
@@ -272,15 +275,28 @@ struct NowPlayingPanel: View {
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 24)
+            // Clear of the arrows in the corner.
+            .padding(.horizontal, labelAccessory == nil ? 24 : 56)
             .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             .accessibilityElement(children: .combine)
-            Spacer(minLength: 8)
-            Self.shares(2)
+            // Centred between the screen's top and the scrubber, then a
+            // touch lower (14 December 2026, from review).
+            .offset(y: 8 - columnTop / 2)
+            Spacer(minLength: 4)
             switch mode {
             case .live:
-                controls(attributes: attributes, track: track, volume: false, upNext: false)
+                seekBar(attributes: attributes, track: track)
                     .frame(maxWidth: 560)
+                    .transition(.blurReplace)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seekBarHeight = $0 }
+                Spacer(minLength: 4)
+                // Midway between the bar itself and the row's buttons, as
+                // seen: up by half of what's below the bar (its times; the
+                // line ends 15.5 points down), less the row's 4 points of
+                // touch area above its buttons (14 December 2026, from review).
+                transport(attributes: attributes, sideways: true)
+                    .frame(maxWidth: 560)
+                    .offset(y: -max(0, seekBarHeight - 15.5 - 4) / 2)
                     .transition(.blurReplace)
             case .lastKnown:
                 if let attentionCard {
@@ -288,15 +304,18 @@ struct NowPlayingPanel: View {
                 }
             }
             if let footer {
-                Spacer(minLength: 14)
-                Self.shares(1)
-                // Beside the artwork the row's buttons are 36 to the eye in
-                // 44 to the finger: down by the difference, so what's seen
-                // ends level with the artwork's bottom.
+                Spacer(minLength: 4)
+                // The row's buttons are 36 to the eye in 44 to the finger:
+                // down by the difference, so what's seen ends level with
+                // the artwork's bottom.
                 footer
                     .padding(.bottom, wide.besideArtwork ? -4 : 0)
             }
         }
+        .overlay(alignment: .topTrailing) {
+            if let labelAccessory { labelAccessory.padding(.top, -4) }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { columnTop = max(0, $0) }
     }
 
     private func sideColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
@@ -833,15 +852,18 @@ struct TransportControls: View {
     let isPlaying: Bool
     /// Home on a short screen: a little less height for each.
     var compact = false
+    /// An iPhone on its side, sized with the rest of it (14 December 2026,
+    /// from review).
+    var sideways = false
     let action: (CommandKind) -> Void
     /// Each control's column: previous and next sit about where Apple Music's do.
     static let column: CGFloat = 107
 
     var body: some View {
         HStack(spacing: 0) {
-            button("backward.fill", "Previous", .previous, size: 30)
-            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: 43)
-            button("forward.fill", "Next", .next, size: 30)
+            button("backward.fill", "Previous", .previous, size: sideways ? 29 : 30)
+            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: sideways ? 42 : 43)
+            button("forward.fill", "Next", .next, size: sideways ? 29 : 30)
         }
         .frame(maxWidth: .infinity)
         .foregroundStyle(.primary)
@@ -854,7 +876,7 @@ struct TransportControls: View {
             Image(systemName: symbol)
                 .font(.system(size: size))
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: Self.column, height: compact ? 48 : 56)
+                .frame(width: Self.column, height: compact || sideways ? 48 : 56)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

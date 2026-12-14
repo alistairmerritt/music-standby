@@ -54,8 +54,9 @@ enum ScreenshotMode {
     /// Mac's song too. Home's own rules take it from there.
     static func stagedPhone(mac: TrackMetadata?) -> PhoneNowPlaying? {
         let handover = DemoHandover.shared
+        if let held = handover.phoneHeld { return held }
         if handover.phonePlaying || handover.phoneHasMacSong, let mac {
-            return song(mac, position: mac.duration > 0 ? 72 : 0, playing: handover.phonePlaying)
+            return song(mac, position: mac.duration > 0 ? handover.macSongPosition : 0, playing: handover.phonePlaying)
         }
         // Not before the demo Mac's song is in: the song staged depends on
         // it, and one changing while paused reads as activity here.
@@ -207,6 +208,10 @@ final class DemoHandover {
     /// The demo's song went to the iPhone and back: Apple Music here is
     /// paused on it, as a real hand-over leaves it.
     private(set) var phoneHasMacSong = false
+    /// Where Apple Music here is on the Mac's song, after a hand-over.
+    private(set) var macSongPosition: TimeInterval = 72
+    /// Apple Music here while the demo Mac skips to its song.
+    private(set) var phoneHeld: PhoneNowPlaying?
     /// Goes up for each automatic hand-over; `autoDirection` says which way.
     private(set) var autoRuns = 0
     private(set) var autoDirection: HandoffDirection = .toPhone
@@ -223,9 +228,29 @@ final class DemoHandover {
             phonePlaying = true
             await model.send(.pause)
         case .toMac:
+            // The iPhone's song, when it's another: the demo Mac can only
+            // skip, so it skips to it, then picks up where the iPhone was
+            // (14 December 2026, for the iPhone's own card).
+            // Apple Music here stays on it meanwhile, paused.
+            let here = ScreenshotMode.stagedPhone(mac: model.macTrack)
+            if let here, let mac = model.macTrack, here.title != mac.title {
+                var paused = here
+                paused.isPlaying = false
+                phoneHeld = paused
+                for _ in MockLibrary.standard.tracks.indices {
+                    guard model.macTrack?.title != here.title else { break }
+                    let before = model.macTrack?.id
+                    await model.send(.next)
+                    // Its next song arrives a moment later.
+                    for _ in 0..<40 where model.macTrack?.id == before { try? await Task.sleep(for: .milliseconds(50)) }
+                }
+                await model.seek(to: here.position)
+            }
             await model.send(.play)
             phonePlaying = false
             phoneHasMacSong = true
+            phoneHeld = nil
+            if let here { macSongPosition = here.position }
         }
         try? await Task.sleep(for: .seconds(0.8))
         return nil
