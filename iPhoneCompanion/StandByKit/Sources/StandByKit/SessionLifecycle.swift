@@ -74,3 +74,25 @@ public struct SessionLifecyclePolicy: Equatable, Sendable {
         }
     }
 }
+
+/// Whether Second Chair asks iOS to make the Mac's player the system's own
+/// (14 December 2026, from review: the iPhone's volume buttons).
+///
+/// The system's player owns the iPhone's volume buttons. While it's the
+/// Mac's, they set Music's volume on the Mac through the session's volume
+/// capability; while it's Apple Music here, they set this iPhone's own. iOS
+/// lets an app ask for the slot only while it's in front, and offers no way
+/// to give it back, so Second Chair asks only while the Mac's session is the
+/// one Home shows first. Opening the other device's card changes nothing.
+public enum SystemPlayerClaim {
+    /// - Parameters:
+    ///   - lead: The session Home shows first; nil when Home hasn't said.
+    ///   - phonePlays: Apple Music here is playing, read now.
+    ///   - macPlays: The Mac's Music is playing.
+    public static func asksForTheMac(lead: ListeningDevice?, phonePlays: Bool, macPlays: Bool) -> Bool {
+        // Apple Music here playing over a paused Mac leads whatever Home last
+        // said: its reading may be a moment old on coming to the front.
+        if phonePlays && !macPlays { return false }
+        return lead != .iPhone
+    }
+}

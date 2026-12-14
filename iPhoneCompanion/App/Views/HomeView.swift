@@ -219,6 +219,12 @@ struct HomeView: View {
             }
             phoneSheetPlayedAt = nil
         }
+        // The system's player, and with it the volume buttons, follows the
+        // session shown first; a card opened over it changes nothing
+        // (14 December 2026, `SystemPlayerClaim`).
+        .onChange(of: listening.primary, initial: true) { _, primary in
+            Task { await model.listeningLeadChanged(to: primary) }
+        }
         .onChange(of: decidedPrimary) { _, primary in
             guard let primary else { return }
             lastPrimary = primary

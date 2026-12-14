@@ -159,7 +159,8 @@ public final class AppModel {
         /// Asked iOS to make the Mac's player the main one; `refused` is iOS's
         /// reason when it said no.
         case requested(refused: String?)
-        /// Apple Music on this iPhone was playing and the Mac wasn't: nothing asked.
+        /// This iPhone's session leads, or Apple Music here plays and the Mac
+        /// doesn't: nothing asked, so the volume buttons stay with this iPhone.
         case deferredToPhone
         /// The player is turned off (first run, or Stop Showing): nothing asked.
         case notShowing
@@ -171,6 +172,7 @@ public final class AppModel {
 
     @discardableResult
     public func sceneDidBecomeActive() async -> ForegroundOutcome {
+        isInFront = true
         if pairedMac != nil { await transport.connect() }
         pushTokens = registrar.current()
         await uploadTokens()
@@ -182,7 +184,10 @@ public final class AppModel {
         // iPhone, the phone's music keeps the system player: asking here put
         // the Mac's paused song in Control Centre whenever Second Chair was
         // open (17 November 2026). StandBy already preferred the phone's.
-        let deferToPhone = phonePlaysMusic() && attributes?.isPlaying != true
+        // The same while this iPhone's session leads, paused or playing: the
+        // system's player owns the volume buttons, and asking for the Mac's
+        // sent them to the Mac (14 December 2026).
+        let deferToPhone = !asksForTheMac
         guard isNowPlayingEnabled else { return .notShowing }
         guard usesNowPlaying() else { return .liveActivity }
         if shouldShowSession, let attributes {
@@ -200,6 +205,36 @@ public final class AppModel {
     /// while the Mac is paused (17 November 2026).
     @ObservationIgnored public var phonePlaysMusic: @MainActor () -> Bool = { false }
 
+    /// The session Home shows first, as Home last said (`listeningLeadChanged`).
+    /// Nil until Home has said, as before Home shows.
+    @ObservationIgnored public private(set) var listeningLead: ListeningDevice?
+    /// Between the scene's becoming active and its going to the background:
+    /// the only time iOS honours a request for the system's player.
+    @ObservationIgnored private var isInFront = false
+
+    /// Whether to ask for the system's player for the Mac now
+    /// (`SystemPlayerClaim`): only while the Mac's session leads.
+    private var asksForTheMac: Bool {
+        SystemPlayerClaim.asksForTheMac(lead: listeningLead, phonePlays: phonePlaysMusic(),
+                                        macPlays: attributes?.isPlaying == true)
+    }
+
+    /// Home's first session changed (14 December 2026, from review). When
+    /// the Mac's takes the lead from this iPhone's while Second Chair is in
+    /// front, as after Continue on Mac, Second Chair asks for the system's
+    /// player again, so the volume buttons go back to the Mac. When this
+    /// iPhone's takes it, nothing is asked: iOS gives the player to Apple
+    /// Music when its music starts, and has no way to hand it back.
+    /// Nothing plays, pauses or moves here.
+    public func listeningLeadChanged(to lead: ListeningDevice?) async {
+        let previous = listeningLead
+        listeningLead = lead
+        guard lead == .mac, previous == .iPhone, isInFront, asksForTheMac,
+              isNowPlayingEnabled, usesNowPlaying(), sessionController.isActive else { return }
+        await sessionController.requestPrimary()
+        record("The Mac's session leads again; asked iOS for its player")
+    }
+
     /// Whether Player Display uses Now Playing. The app sets it; with Live
     /// Activity chosen, nothing here starts the Mac's player or asks iOS to
     /// show it (24 November 2026).
@@ -215,6 +250,7 @@ public final class AppModel {
     /// Time in the background is not a lost connection. Stop reading the Mac
     /// and drop any countdown; the next foreground reads afresh and reconciles.
     public func sceneDidEnterBackground() async {
+        isInFront = false
         cancelGrace()
         await transport.suspend()
     }
@@ -627,7 +663,9 @@ public final class AppModel {
         }
         if isNowPlayingEnabled, usesNowPlaying(), !sessionController.isActive, updated.track != nil {
             // Includes a previous activation that failed: every update retries it.
-            await activate(with: updated)
+            // The system's player only while the Mac's session leads, as on
+            // coming to the front (14 December 2026).
+            await activate(with: updated, requestingPrimary: asksForTheMac)
         } else {
             await sessionController.publish(updated)
         }
