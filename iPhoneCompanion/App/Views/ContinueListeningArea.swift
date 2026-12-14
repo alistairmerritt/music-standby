@@ -324,7 +324,7 @@ struct ContinueListeningArea: View {
             landed = true
             // Chosen just now, so the iPhone's session leads from here.
             if direction == .toPhone { PhoneListening.shared.chose() }
-            HandoffMoment.shared.land(direction)
+            HandoffMoment.shared.land(direction, track: expected, macRevision: model.attributes?.revision)
         }
         let outcome: ContinueListeningRun.Outcome?
         #if DEBUG

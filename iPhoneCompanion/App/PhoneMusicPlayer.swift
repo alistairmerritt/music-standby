@@ -72,7 +72,8 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
         return PhoneNowPlaying(catalogID: id.isEmpty || id == "0" ? nil : id, position: player.currentPlaybackTime,
                                isPlaying: player.playbackState == .playing, title: item.title, artist: item.artist,
                                album: item.albumTitle, duration: item.playbackDuration,
-                               isStopped: player.playbackState == .stopped, lastPlayedDate: item.lastPlayedDate)
+                               isStopped: player.playbackState == .stopped, lastPlayedDate: item.lastPlayedDate,
+                               isInterrupted: player.playbackState == .interrupted)
     }
 
     /// The playing song's cover, from the library item, when it has one: a

@@ -1,5 +1,6 @@
 import CoreHaptics
 import Observation
+import StandByKit
 import SwiftUI
 
 /// Which way the music moves in a hand-over started on Home.
@@ -48,30 +49,31 @@ final class HandoffMoment {
     /// pause comes through the relay, so Home went through three sets of
     /// buttons in 1¼ s after the ripple (Alistair's recording, 23 November
     /// 2026). Now it shows where the music went with the ripple, once.
-    private(set) var assumed: HandoffDirection?
-
-    /// While a hand-over has just landed: true if the iPhone plays the Mac's
-    /// song now, false if the Mac does; nil otherwise.
-    var assumesPhonePlays: Bool? { assumed.map { $0 == .toPhone } }
+    /// It gives way to what's seen since (`HandoverAssumption`, 15 December
+    /// 2026).
+    private(set) var assumption: HandoverAssumption?
 
     @ObservationIgnored private let haptics = HandoffHaptics()
 
     func begin(_ direction: HandoffDirection) {
-        assumed = nil
+        assumption = nil
         phase = .moving(direction)
         haptics.build()
     }
 
-    func land(_ direction: HandoffDirection) {
+    /// The music was seen playing at the destination: `track` moved, with
+    /// the Mac at `macRevision`.
+    func land(_ direction: HandoffDirection, track: ListeningTrack? = nil, macRevision: UInt64? = nil) {
         phase = .landed(direction)
-        assumed = direction
+        assumption = HandoverAssumption(destination: direction == .toPhone ? .iPhone : .mac, track: track,
+                                        landedAt: Date(), macRevision: macRevision)
         landings += 1
         let landing = landings
         haptics.land()
         Task {
-            // Long enough for the Mac's state to come through the relay.
-            try? await Task.sleep(for: .seconds(5))
-            if landings == landing { assumed = nil }
+            // The most it lasts: long enough for the Mac's state to come through the relay.
+            try? await Task.sleep(for: .seconds(HandoverAssumption.window))
+            if landings == landing { assumption = nil }
         }
         Task {
             try? await Task.sleep(for: .seconds(1.2))
@@ -81,13 +83,13 @@ final class HandoffMoment {
 
     func fail() {
         phase = nil
-        assumed = nil
+        assumption = nil
         haptics.stop()
     }
 
     /// The hand-over said it didn't work after all: show what's real.
     func forgetAssumption() {
-        assumed = nil
+        assumption = nil
     }
 }
 

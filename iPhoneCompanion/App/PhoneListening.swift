@@ -29,10 +29,11 @@ final class PhoneListening {
     private(set) var artwork: CGImage?
     /// The song `artwork` is for (`ListeningTrack.key`).
     private(set) var artworkKey: String?
+    /// When a reading last held steady (three alike, a second apart): what
+    /// may overrule a hand-over's assumption (`HandoverAssumption`).
+    private(set) var steadyAt: Date?
 
-    @ObservationIgnored private var lastRead: PhoneNowPlaying?
-    @ObservationIgnored private var steadyReads = 0
-    @ObservationIgnored private var hasRead = false
+    @ObservationIgnored private var readings = SteadyReadings()
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
     /// The song whose cover is in the App Group for the widgets.
     @ObservationIgnored private var savedArtworkKey: String?
@@ -57,17 +58,14 @@ final class PhoneListening {
     /// seconds, so Apple Music settling during a hand-over doesn't flicker
     /// Home (23 November 2026); the first read counts at once.
     func observe(_ fresh: PhoneNowPlaying?, at now: Date = Date()) {
-        steadyReads = Self.sameMusic(fresh, lastRead) ? steadyReads + 1 : 0
-        lastRead = fresh
-        if !hasRead || steadyReads >= 2 || Self.sameMusic(fresh, nowPlaying) { accept(fresh, at: now) }
-        hasRead = true
+        let accepted = readings.observe(fresh, at: now)
+        if readings.steadyAt != steadyAt { steadyAt = readings.steadyAt }
+        if accepted { accept(fresh, at: now) }
     }
 
     /// What a hand-over or a button left, at once.
     func set(_ fresh: PhoneNowPlaying?, at now: Date = Date()) {
-        lastRead = fresh
-        steadyReads = 0
-        hasRead = true
+        readings.set(fresh)
         accept(fresh, at: now)
     }
 
@@ -98,7 +96,8 @@ final class PhoneListening {
         nowPlaying = fresh
         if let fresh, let track = fresh.track {
             activity = DeviceActivity.phone(after: activity, playing: fresh.isPlaying, trackKey: track.key,
-                                            position: fresh.position, now: now, lastPlayedDate: fresh.lastPlayedDate)
+                                            position: fresh.position, now: now, lastPlayedDate: fresh.lastPlayedDate,
+                                            interrupted: fresh.isInterrupted)
             #if DEBUG
             if let staged = ScreenshotMode.stagedPhoneActivity(playing: fresh.isPlaying, at: now) { activity = staged }
             #endif
@@ -107,10 +106,7 @@ final class PhoneListening {
         if changed { publish(at: now) }
     }
 
-    /// Same song, same playing or paused: only the position differs.
-    static func sameMusic(_ a: PhoneNowPlaying?, _ b: PhoneNowPlaying?) -> Bool {
-        a?.isPlaying == b?.isPlaying && a?.isStopped == b?.isStopped && a?.catalogID == b?.catalogID && a?.title == b?.title
-    }
+    static func sameMusic(_ a: PhoneNowPlaying?, _ b: PhoneNowPlaying?) -> Bool { SteadyReadings.sameMusic(a, b) }
 
     // MARK: The widgets
 

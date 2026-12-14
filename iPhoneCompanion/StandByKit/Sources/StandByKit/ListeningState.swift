@@ -198,11 +198,25 @@ public struct ListeningState: Equatable, Sendable {
             case (true, false): return .mac
             case (false, true): return .iPhone
             case (true, true):
-                return later(mac.activity?.startedAt, phone.activity?.startedAt) ?? previous ?? .mac
+                return startedLater(mac.activity, phone.activity) ?? previous ?? .mac
             case (false, false):
                 return later(mac.activity?.lastActiveAt, phone.activity?.lastActiveAt) ?? previous ?? .mac
             }
         }
+    }
+
+    /// The device that started playing last, when that's known (15 December
+    /// 2026). Each start is a range: exact when it was seen, otherwise no
+    /// later than the first time it was seen playing (`playingBy`), and
+    /// unknown before that. Only a start known to come after the other's
+    /// latest possible start wins; anything else is a tie, so an unknown
+    /// start never takes the lead from the previous primary.
+    private static func startedLater(_ mac: DeviceActivity?, _ phone: DeviceActivity?) -> ListeningDevice? {
+        if let macStart = mac?.startedAt, let phoneLatest = phone?.latestStart,
+           macStart.timeIntervalSince(phoneLatest) >= tie { return .mac }
+        if let phoneStart = phone?.startedAt, let macLatest = mac?.latestStart,
+           phoneStart.timeIntervalSince(macLatest) >= tie { return .iPhone }
+        return nil
     }
 
     /// The device whose time is later, or nil when that can't be told.
@@ -239,15 +253,24 @@ public struct DeviceActivity: Codable, Equatable, Sendable {
     public var position: TimeInterval?
     /// When it was last seen: the Mac's capture time, or the phone's read.
     public var seenAt: Date
+    /// While playing from before Second Chair saw it start: when it was
+    /// first seen playing, so the latest it can have started (15 December
+    /// 2026). Nil once `startedAt` is known, and while not playing.
+    public var playingBy: Date?
 
-    public init(lastActiveAt: Date?, startedAt: Date?, wasPlaying: Bool, trackKey: String?, position: TimeInterval?, seenAt: Date) {
+    public init(lastActiveAt: Date?, startedAt: Date?, wasPlaying: Bool, trackKey: String?, position: TimeInterval?, seenAt: Date,
+                playingBy: Date? = nil) {
         self.lastActiveAt = lastActiveAt
         self.startedAt = startedAt
         self.wasPlaying = wasPlaying
         self.trackKey = trackKey
         self.position = position
         self.seenAt = seenAt
+        self.playingBy = playingBy
     }
+
+    /// The latest the current run of playing can have started.
+    var latestStart: Date? { startedAt ?? playingBy }
 
     /// A position this far from the last one counts as moved: more than the
     /// drift of a paused song's estimate.
@@ -260,9 +283,15 @@ public struct DeviceActivity: Codable, Equatable, Sendable {
     public static func mac(after previous: DeviceActivity?, playing: Bool, trackKey: String?, position: TimeInterval,
                            capturedAt: Date) -> DeviceActivity {
         guard let previous else {
-            // First sight: when the state was read is the best there is.
-            return DeviceActivity(lastActiveAt: trackKey == nil ? nil : capturedAt, startedAt: nil, wasPlaying: playing,
-                                  trackKey: trackKey, position: position, seenAt: capturedAt)
+            // First sight. Playing is activity at the time it was read. A
+            // paused song may have been paused for days: the Mac sends a
+            // paused state again when it reconnects or restarts, with a
+            // fresh capture time, so that time says nothing about when it
+            // last played (15 December 2026, review §7). Unknown, as the
+            // iPhone's paused song is without its library date.
+            return DeviceActivity(lastActiveAt: playing && trackKey != nil ? capturedAt : nil, startedAt: nil, wasPlaying: playing,
+                                  trackKey: trackKey, position: position, seenAt: capturedAt,
+                                  playingBy: playing ? capturedAt : nil)
         }
         // An older state arriving after a newer one changes nothing.
         guard capturedAt >= previous.seenAt else { return previous }
@@ -273,16 +302,23 @@ public struct DeviceActivity: Codable, Equatable, Sendable {
         next.wasPlaying = playing
         if playing {
             next.lastActiveAt = latest(previous.lastActiveAt, capturedAt)
-            if !previous.wasPlaying { next.startedAt = capturedAt }
+            if !previous.wasPlaying {
+                next.startedAt = capturedAt
+                next.playingBy = nil
+            }
             return next
         }
         next.startedAt = nil
+        next.playingBy = nil
         if previous.wasPlaying {
             // Paused (or stopped) by the time of this read.
             next.lastActiveAt = latest(previous.lastActiveAt, capturedAt)
-        } else if let trackKey, trackKey != previous.trackKey || abs(position - (previous.position ?? position)) > moved {
+        } else if let trackKey, let before = previous.trackKey,
+                  trackKey != before || abs(position - (previous.position ?? position)) > moved {
             // Paused both times, but somewhere else: it moved in between
             // (a skip or seek while paused, or a play the phone didn't see).
+            // Not a song appearing after none: that's Music opening with its
+            // last song, as after a restart (15 December 2026).
             next.lastActiveAt = latest(previous.lastActiveAt, capturedAt)
         }
         return next
@@ -291,13 +327,19 @@ public struct DeviceActivity: Codable, Equatable, Sendable {
     /// Apple Music on this iPhone, read at `now`.
     /// - Parameter lastPlayedDate: the song's last played date in the
     ///   library, when it has one: evidence of a play between reads.
+    /// - Parameter interrupted: stopped for a moment by the system (a call,
+    ///   an alarm, Siri), and resuming by itself: still the same run of
+    ///   playing, so the resume isn't taken for a new start (15 December
+    ///   2026, review §7).
     public static func phone(after previous: DeviceActivity?, playing: Bool, trackKey: String?, position: TimeInterval,
-                             now: Date, lastPlayedDate: Date? = nil) -> DeviceActivity {
+                             now: Date, lastPlayedDate: Date? = nil, interrupted: Bool = false) -> DeviceActivity {
+        let playing = playing || interrupted
         guard let previous else {
             // First sight. Playing is activity now; a paused song may have
             // been paused for weeks, so only its library date says when.
             return DeviceActivity(lastActiveAt: playing ? now : lastPlayedDate.map { min($0, now) }, startedAt: nil,
-                                  wasPlaying: playing, trackKey: trackKey, position: position, seenAt: now)
+                                  wasPlaying: playing, trackKey: trackKey, position: position, seenAt: now,
+                                  playingBy: playing ? now : nil)
         }
         guard now >= previous.seenAt else { return previous }
         let gap = now.timeIntervalSince(previous.seenAt)
@@ -319,12 +361,17 @@ public struct DeviceActivity: Codable, Equatable, Sendable {
             if !previous.wasPlaying {
                 // Seen starting, or known only to have started since the last read.
                 next.startedAt = watched ? now : earliest
-            } else if !watched, moved, !sameSong, previous.startedAt == nil {
-                next.startedAt = earliest
+                next.playingBy = nil
             }
+            // Playing at both reads, even on another song: the same run, as
+            // far as can be told. Apple Music moving on to its next song
+            // isn't a start (15 December 2026, review §7: before, a new song
+            // after a gap counted as one, so an album playing on could take
+            // the lead from the Mac).
             return next
         }
         next.startedAt = nil
+        next.playingBy = nil
         var evidence: Date?
         if previous.wasPlaying {
             evidence = watched ? now : earliest
@@ -344,6 +391,7 @@ public struct DeviceActivity: Codable, Equatable, Sendable {
         var next = self
         next.lastActiveAt = Self.latest(lastActiveAt, date)
         next.startedAt = date
+        next.playingBy = nil
         next.wasPlaying = true
         return next
     }
@@ -360,6 +408,6 @@ public struct DeviceActivity: Codable, Equatable, Sendable {
     /// The parts that matter to which session leads: not when it was seen.
     func settled() -> DeviceActivity {
         DeviceActivity(lastActiveAt: wasPlaying ? nil : lastActiveAt, startedAt: startedAt, wasPlaying: wasPlaying,
-                       trackKey: trackKey, position: nil, seenAt: .distantPast)
+                       trackKey: trackKey, position: nil, seenAt: .distantPast, playingBy: playingBy)
     }
 }

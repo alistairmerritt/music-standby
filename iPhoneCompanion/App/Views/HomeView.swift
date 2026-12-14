@@ -487,17 +487,14 @@ struct HomeView: View {
 
     /// Both sessions, and which leads.
     private var listening: ListeningState {
-        ListeningState.resolve(mac: macSession, iPhone: phoneSession, previous: lastPrimary)
+        composition.state(previous: lastPrimary)
     }
 
     private var phoneLeads: Bool { listening.primary == .iPhone }
 
     /// Which leads, once both sessions are known: the one kept for a tie.
-    /// Not from a moment with one side missing, such as the launch before
-    /// the Mac's state comes in, when the other leads by default.
     private var decidedPrimary: ListeningDevice? {
-        let state = listening
-        return state.mac != nil && state.iPhone != nil ? state.primary : nil
+        SessionComposition.decided(listening)
     }
 
     /// Apple Music here can be read, so its song would show on Home.
@@ -509,11 +506,17 @@ struct HomeView: View {
         return appleMusicAccess == .allowed
     }
 
+    /// Home's sessions from the Mac's state, Apple Music here and a
+    /// hand-over that has just landed (`SessionComposition`, 15 December 2026).
+    private var composition: SessionComposition {
+        SessionComposition(mac: macReading, phone: isDemoLayout ? nil : phone.session, phoneSteadyAt: phone.steadyAt,
+                           phoneActivity: phone.activity, assumption: HandoffMoment.shared.assumption,
+                           waitingForMac: launching && model.pairedMac != nil && model.attributes == nil, now: Date())
+    }
+
     /// The Mac's song as the listening state sees it.
-    private var macSession: DeviceSession? {
+    private var macReading: SessionComposition.Mac? {
         guard let attributes, let track = attributes.track else { return nil }
-        // Just after a hand-over lands, where the music went (HandoffMoment).
-        let playing = HandoffMoment.shared.assumesPhonePlays.map { !$0 } ?? attributes.isPlaying
         let freshness: DeviceFreshness = if isLive {
             .live
         } else if case .macOffline(_, let away) = connection {
@@ -521,33 +524,15 @@ struct HomeView: View {
         } else {
             .stale
         }
-        return DeviceSession(device: .mac,
-                             track: ListeningTrack(title: track.title, artist: track.artist, album: track.album,
-                                                   catalogID: model.macTrack?.catalogID,
-                                                   duration: track.duration > 0 ? track.duration : nil),
-                             playback: playing ? .playing : .paused, freshness: freshness, activity: model.macActivity)
+        return SessionComposition.Mac(track: ListeningTrack(title: track.title, artist: track.artist, album: track.album,
+                                                            catalogID: model.macTrack?.catalogID,
+                                                            duration: track.duration > 0 ? track.duration : nil),
+                                      isPlaying: attributes.isPlaying, revision: attributes.revision, freshness: freshness,
+                                      activity: model.macActivity)
     }
 
-    /// Apple Music on this iPhone. Not in the demo, which is the Mac's.
-    private var phoneSession: DeviceSession? {
-        guard !isDemoLayout else { return nil }
-        switch HandoffMoment.shared.assumesPhonePlays {
-        case true?:
-            // The Mac's song plays here now, whatever Apple Music has said so far.
-            guard let mac = macSession else { return phone.session }
-            return DeviceSession(device: .iPhone, track: mac.track, playback: .playing, freshness: .live, activity: phone.activity)
-        case false?:
-            guard var session = phone.session else { return nil }
-            if session.playback == .playing { session.playback = .paused }
-            return session
-        case nil:
-            guard let session = phone.session else { return nil }
-            // Just launched, before the Mac's state is in: a paused song here
-            // waits for it, so Home doesn't show it and then the Mac's.
-            if launching, model.pairedMac != nil, model.attributes == nil, !session.isPlaying { return nil }
-            return session
-        }
-    }
+    private var macSession: DeviceSession? { composition.macSession }
+    private var phoneSession: DeviceSession? { composition.phoneSession }
 
     /// Whether there's a session, or in a development build's screenshots
     /// what `-screenshotNowPlaying` asks for (the simulator has none).
