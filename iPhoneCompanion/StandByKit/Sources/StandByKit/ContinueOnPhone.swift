@@ -312,7 +312,7 @@ public enum ContinueOutcome: Equatable, Sendable {
 extension SendBackOutcome {
     /// The Mac plays the music, and Apple Music here plays on with the
     /// person's own song (14 December 2026).
-    public static let keptHereMessage = "Playing on your Mac. Your iPhone moved on to another song, so it kept playing."
+    public static var keptHereMessage: String { "Playing on your Mac. Your \(ThisDevice.name) moved on to another song, so it kept playing." }
     /// The Mac plays something that isn't this song or its station.
     public static let macPlaysOtherMessage = "Your Mac is playing something else, not this song."
 }
@@ -320,7 +320,7 @@ extension SendBackOutcome {
 extension ContinueOutcome {
     /// The song plays here, and the Mac plays on with the person's own
     /// song (14 December 2026).
-    public static let macMovedOnMessage = "Playing on your iPhone. Your Mac moved on to another song, so it kept playing."
+    public static var macMovedOnMessage: String { "Playing on your \(ThisDevice.name). Your Mac moved on to another song, so it kept playing." }
 
     /// What to say when the song plays here without the Mac (25 November 2026).
     public static func withoutMacMessage(_ away: MacAway, title: String?) -> String {
@@ -340,9 +340,9 @@ extension ContinueOutcome {
     /// here, so it's as it was either way.
     public static func didNotStartMessage(here: PhoneNowPlaying?) -> String {
         guard let here, here.isPlaying else {
-            return "Apple Music on your iPhone didn’t start this song. Nothing changed on your Mac."
+            return "Apple Music on your \(ThisDevice.name) didn’t start this song. Nothing changed on your Mac."
         }
         let playing = here.title.map { "“\($0)”" } ?? "its own music"
-        return "Apple Music on your iPhone didn’t switch to this song, so it’s still playing \(playing). Nothing changed on your Mac."
+        return "Apple Music on your \(ThisDevice.name) didn’t switch to this song, so it’s still playing \(playing). Nothing changed on your Mac."
     }
 }

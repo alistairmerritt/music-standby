@@ -35,7 +35,7 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
 
     public var title: String {
         switch self {
-        case .macToPhone, .resumePhone: "Continue on iPhone"
+        case .macToPhone, .resumePhone: "Continue on \(ThisDevice.name)"
         case .phoneToMac, .resumeMac: "Continue on Mac"
         case .openMusic: "Open Apple Music"
         }
@@ -44,7 +44,7 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
     /// The device alone, under the both-paused heading "Continue on".
     public var shortTitle: String {
         switch playsOn {
-        case .iPhone?: "iPhone"
+        case .iPhone?: ThisDevice.name
         case .mac?: "Mac"
         case nil: title
         }
@@ -52,7 +52,7 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
 
     public var workingTitle: String {
         switch self {
-        case .macToPhone, .resumePhone: "Continuing on iPhone…"
+        case .macToPhone, .resumePhone: "Continuing on \(ThisDevice.name)…"
         case .phoneToMac, .resumeMac: "Continuing on Mac…"
         case .openMusic: title
         }
@@ -60,7 +60,7 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
 
     public var symbol: String {
         switch self {
-        case .macToPhone, .resumePhone: "iphone"
+        case .macToPhone, .resumePhone: ThisDevice.symbol
         case .phoneToMac, .resumeMac: "laptopcomputer"
         case .openMusic: "arrow.up.forward"
         }
@@ -206,22 +206,22 @@ public struct ContinueOptions: Equatable, Sendable {
         case .macToPhone:
             if !context.macIsLive {
                 return "Your Mac is asleep. This song plays here from where it stopped."
-                    + (phonePlaying ? " It replaces what’s playing on this iPhone." : "")
+                    + (phonePlaying ? " It replaces what’s playing on this \(ThisDevice.name)." : "")
             }
-            if phonePlaying { return "Replaces what’s playing on this iPhone." + (macPlaying ? " Your Mac will pause." : "") }
+            if phonePlaying { return "Replaces what’s playing on this \(ThisDevice.name)." + (macPlaying ? " Your Mac will pause." : "") }
             return (context.macSongHasNoCatalogID
                 ? "Finds this song in Apple Music and plays it here from the same point."
                 : "Plays this song here from the same point.")
                 + (macPlaying ? " Your Mac will pause." : "")
         case .phoneToMac:
             if !context.macIsLive { return context.macAwayReason ?? "Your Mac isn’t available right now." }
-            let iPhoneWillPause = phonePlaying ? " Your iPhone will pause." : ""
+            let iPhoneWillPause = phonePlaying ? " Your \(ThisDevice.name) will pause." : ""
             if macPlaying { return "Replaces what’s playing on your Mac." + iPhoneWillPause }
             return context.macQueueHasPhoneSong
                 ? "Plays this song on your Mac from the same point." + iPhoneWillPause
                 : "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station." + iPhoneWillPause
         case .resumeMac: return "Plays on your Mac from where it paused."
-        case .resumePhone: return "Plays on this iPhone from where it paused."
+        case .resumePhone: return "Plays on this \(ThisDevice.name) from where it paused."
         // Leaves for Apple Music: the button says so (review §4).
         case .openMusic: return nil
         }
@@ -232,7 +232,7 @@ public struct ContinueOptions: Equatable, Sendable {
         switch shown.device {
         case .mac:
             return context.macSongHasNoCatalogID
-                ? "Picks up from where it paused. This iPhone finds the song in Apple Music first."
+                ? "Picks up from where it paused. This \(ThisDevice.name) finds the song in Apple Music first."
                 : "Picks up from where it paused."
         case .iPhone:
             return context.macQueueHasPhoneSong
@@ -253,7 +253,7 @@ public struct ContinueOptions: Equatable, Sendable {
     static func confirmation(for action: ContinueAction, listening: ListeningState) -> Confirmation? {
         guard let destination = action.destination, let moving = listening.session(destination.other),
               let there = listening.session(destination), there.isPlaying, !there.track.isSameSong(as: moving.track) else { return nil }
-        let place = destination == .iPhone ? "this iPhone" : "your Mac"
+        let place = destination == .iPhone ? "this \(ThisDevice.name)" : "your Mac"
         return Confirmation(title: "Replace “\(there.track.title)” on \(place) with “\(moving.track.title)”?", button: action.title)
     }
 }
