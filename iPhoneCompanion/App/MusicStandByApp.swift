@@ -31,7 +31,7 @@ struct MusicStandByApp: App {
                         let what = switch outcome {
                         case .requested(refused: nil): "asked iOS for the Mac’s player; iOS didn’t refuse"
                         case .requested(refused: let reason?): "asked iOS for the Mac’s player; iOS refused (\(reason))"
-                        case .deferredToPhone: "Apple Music here was playing, so nothing was asked"
+                        case .deferredToPhone: "this iPhone’s music leads, so nothing was asked"
                         case .notShowing: "showing is off, so nothing was asked"
                         case .nothingToShow: "no song from the Mac yet, so nothing was asked"
                         case .liveActivity: "Player Display is Live Activity, so Now Playing wasn’t asked for"
