@@ -16,8 +16,25 @@ enum NowPlayingMode: Equatable {
     case lastKnown
 }
 
-/// The Mac's song and the remote, on Home. No card: the artwork gives it a
-/// shape (21 November 2026 redesign).
+/// This iPhone's Apple Music, when the panel stands for it (14 December
+/// 2026): its cover and where it plays, and Apple Music's own player behind
+/// the controls.
+struct PhonePanel {
+    let artwork: CGImage?
+    /// Above the title, as the Mac's: "Playing on iPhone" or "Paused on iPhone".
+    let label: String
+    let seek: (TimeInterval) -> Void
+    let transport: (CommandKind) -> Void
+}
+
+/// The song and the remote, on Home. No card: the artwork gives it a shape
+/// (21 November 2026 redesign).
+///
+/// 14 December 2026: one player for both devices. It's the Mac's unless
+/// `phone` is given; then the same panel, controls and all, plays Apple
+/// Music on this iPhone. What the iPhone can't do is left out: Up Next
+/// (iOS doesn't let an app read Music's queue), and the volume is the
+/// system's own slider.
 struct NowPlayingPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -42,6 +59,8 @@ struct NowPlayingPanel: View {
     /// Told of each tap on the transport, before it's sent: the Mac's sheet
     /// closes after its own Play, and only then (14 December 2026).
     var onTransport: ((CommandKind) -> Void)? = nil
+    /// This iPhone's player, in place of the Mac's.
+    var phone: PhonePanel? = nil
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
@@ -112,15 +131,21 @@ struct NowPlayingPanel: View {
         let transportGap = spacing.transportGap
         return VStack(spacing: 0) {
             SeekBar(attributes: attributes, duration: track.duration) { seconds in
+                if let phone { return phone.seek(seconds) }
                 Task { await model.seek(to: seconds) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seekBarHeight = $0 }
             TransportControls(isPlaying: attributes.isPlaying, compact: compact) { kind in
+                if let phone { return phone.transport(kind) }
                 onTransport?(kind)
                 Task { await model.send(kind) }
             }
             .padding(.top, transportGap)
-            if let volume = attributes.volume {
+            if phone != nil {
+                // The system's own volume, which an app may only offer, never set.
+                SystemVolumeRow()
+                    .padding(.top, max(0, seekBarHeight - 12 + transportGap - 16))
+            } else if let volume = attributes.volume {
                 VolumeRow(level: volume) { level in
                     Task { await model.setVolume(level) }
                 }
@@ -134,14 +159,21 @@ struct NowPlayingPanel: View {
                 // Clear of the volume's touch, which ends 6 points past its 32.
                 // Without a volume, its share of the extra goes here.
                 UpNextLine(action: showUpNext)
-                    .padding(.top, spacing.volumeToUpNext + (attributes.volume == nil ? spacing.extra * 0.15 : 0))
+                    .padding(.top, spacing.volumeToUpNext + (attributes.volume == nil && phone == nil ? spacing.extra * 0.15 : 0))
             }
         }
     }
 
     private func song(track: SessionTrack) -> some View {
-        SongBlock(artwork: model.artwork, artworkSize: spacing.artwork, title: track.title, artist: track.artist,
+        SongBlock(artwork: cover, artworkSize: spacing.artwork, title: track.title, artist: track.artist,
                   album: track.album, label: label, labelOverhang: labelOverhang, quiet: mode == .lastKnown)
+    }
+
+    /// The cover of the device the panel stands for: never the Mac's for
+    /// this iPhone's song, even while its own is still being found.
+    private var cover: CGImage? {
+        if let phone { return phone.artwork }
+        return model.artwork
     }
 
     /// How far the label above the title may run past the text column: over
@@ -159,7 +191,10 @@ struct NowPlayingPanel: View {
     /// song of a Mac that can't be reached. The same height as every other
     /// session's words, so nothing moves (`SongBlock.sessionWords`).
     private var label: StatusCapsule? {
-        switch mode {
+        if let phone {
+            return StatusCapsule(symbol: "iphone", text: phone.label, style: .plain, heightOf: SongBlock.sessionWords)
+        }
+        return switch mode {
         case .live:
             StatusCapsule(symbol: "laptopcomputer", text: liveWording.text, style: .plain, heightOf: SongBlock.sessionWords)
         case .lastKnown: StatusCapsule(symbol: "clock", text: "Last played on Mac")

@@ -2,22 +2,9 @@ import StandByKit
 import SwiftUI
 
 // Home's two sessions (14 December 2026, adaptive listening). The one that
-// leads takes the player's place; the other is a compact row below it, the
-// way Apple Music's mini player stands for what's playing.
-
-/// This iPhone's song, leading: in the Mac's song's place, the same size,
-/// with where it's playing above the title.
-struct PhoneSessionHeader: View {
-    let session: DeviceSession
-    let artwork: CGImage?
-    @Environment(\.homeSpacing) private var spacing
-
-    var body: some View {
-        SongBlock(artwork: artwork, artworkSize: spacing.artwork, title: session.track.title, artist: session.track.artist,
-                  album: session.track.album,
-                  label: StatusCapsule(symbol: "iphone", text: session.label, style: .plain, heightOf: SongBlock.sessionWords))
-    }
-}
+// leads takes the player (`NowPlayingPanel`, for either device); the other
+// is a compact row below it, the way Apple Music's mini player stands for
+// what's playing.
 
 /// The session that doesn't lead, as one row: its cover, where and how it
 /// is, its song. Looking at it never touches the music.

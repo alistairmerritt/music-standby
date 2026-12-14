@@ -43,6 +43,8 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Add to Library, beside the song (7 December 2026).
     @State private var songActions = SongActions()
+    /// Add to Library for this iPhone's song, while its session leads.
+    @State private var phoneSongActions = SongActions()
     @State private var showsUpNext = false
     /// A short screen, such as an iPhone SE's: Home's spacing tightens so
     /// Continue Listening stays in view (7 December 2026).
@@ -56,6 +58,8 @@ struct HomeView: View {
     /// Room kept for two Continue Listening actions, each a button and its
     /// line, so the player never gives away height a second one needs.
     @ScaledMetric(relativeTo: .footnote) private var twoContinueActions: CGFloat = 196
+    /// Room kept below them for the Mac's row, while this iPhone leads.
+    @ScaledMetric(relativeTo: .subheadline) private var macRow: CGFloat = 90
     /// Home's first moments, before the app has asked the relay to connect:
     /// the model starts out disconnected, which showed "Not Connected" and
     /// Reconnect for a moment at every launch (8 December 2026).
@@ -191,6 +195,15 @@ struct HomeView: View {
         // The capsule, the tap felt and spoken, or the alert, for Add to
         // Library: here, unless the Queue is in front and says it.
         .modifier(LibraryFeedback(songActions: songActions, isInFront: !showsUpNext))
+        .modifier(LibraryFeedback(songActions: phoneSongActions, isInFront: phoneLeads && !showsMacSession))
+        // This iPhone's song, the same way, while it leads.
+        .task(id: SongKey(phoneTrack, nil)) {
+            guard !model.isDemo else { return }
+            phoneSongActions.songChanged(to: phoneTrack)
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, scenePhase == .active else { return }
+            await phoneSongActions.follow(phoneTrack, source: nil)
+        }
         // Once per song, and again on coming back, so an add made in Apple
         // Music shows. Not for the demo's invented songs, not while songs are
         // skipped past (only once one has played a moment), and only while
@@ -214,6 +227,7 @@ struct HomeView: View {
             if phase != .active { phone.publishLatest() }
             guard phase == .active, !model.isDemo else { return }
             Task { await songActions.follow(model.macTrack, source: model.macUpNext?.source) }
+            if phoneTrack != nil { Task { await phoneSongActions.follow(phoneTrack, source: nil) } }
         }
         #if DEBUG
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-screenshotSettings") { showsSettings = true } }
@@ -299,14 +313,12 @@ struct HomeView: View {
                     .padding(.bottom, spacing.cardToPanel)
                     .transition(.opacity)
             }
-            if phoneLeads, let session = listening.iPhone {
-                // This iPhone's song in the Mac's song's place, with its
-                // actions beneath it; the Mac's session is on the floor.
-                VStack(alignment: .leading, spacing: spacing.plain.songToControls) {
-                    PhoneSessionHeader(session: session, artwork: phoneArtwork)
-                    continueArea
-                }
-                .transition(.opacity)
+            if phoneLeads, let panel = phonePanel, let phoneAttributes {
+                // This iPhone's song in the Mac's song's place, in the same
+                // player (14 December 2026, unified Now Playing); Continue and
+                // the Mac's session are on the floor.
+                NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, phone: panel)
+                    .transition(.opacity)
             } else {
                 NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
                                 showUpNext: { showsUpNext = true },
@@ -329,6 +341,7 @@ struct HomeView: View {
                        text: "With Second Chair on your Mac, move what’s playing to Apple Music on this iPhone, and back again.",
                        button: nil, action: nil)
             } else if phoneLeads {
+                continueArea
                 // The Mac's session, below this iPhone's: its player opens
                 // from here. Without a song, the Mac's card if it has one.
                 if let mac = listening.mac {
@@ -417,7 +430,7 @@ struct HomeView: View {
     private var cardAtTop: Bool { showsCard && !cardInPanel && !phoneLeads }
 
     /// The player shows its controls, which take the extra spacing.
-    private var showsControls: Bool { attributes?.track != nil && isLive && !phoneLeads }
+    private var showsControls: Bool { phoneLeads ? phoneAttributes != nil : attributes?.track != nil && isLive }
 
     private struct SpacingInputs: Equatable {
         var viewport, block: CGFloat
@@ -437,7 +450,7 @@ struct HomeView: View {
         if !compact, !typeSize.isAccessibilitySize, showsControls, viewportHeight > 0, !HomeSpacingOption.isFixed {
             let plainBlock = playerBlockHeight - extraSpacing
             let spare = viewportHeight - spacing.topPadding - spacing.bottomPadding - plainBlock
-                - spacing.minAboveContinue - twoContinueActions
+                - spacing.minAboveContinue - twoContinueActions - (phoneLeads && listening.mac != nil ? macRow : 0)
             target = HomeSpacing.extra(spare: spare)
         }
         if target != extraSpacing {
@@ -489,6 +502,26 @@ struct HomeView: View {
         if let artwork = phone.artwork, phone.artworkKey == iPhone.track.key { return artwork }
         if let mac = listening.mac, iPhone.track.isSameSong(as: mac.track) { return model.artwork }
         return nil
+    }
+
+    /// This iPhone's song for the player, as the Mac's state is.
+    private var phoneAttributes: MacPlaybackAttributes? {
+        guard let session = listening.iPhone else { return nil }
+        return PhonePlayback.attributes(for: session, read: phone.nowPlaying, readAt: phone.readAt)
+    }
+
+    private var phonePanel: PhonePanel? {
+        guard let session = listening.iPhone else { return nil }
+        return PhonePanel(artwork: phoneArtwork, label: session.label,
+                          seek: { phone.seek(to: $0) }, transport: { phone.control($0) })
+    }
+
+    /// This iPhone's song for Add to Library: its Apple Music ID is the
+    /// one Music plays.
+    private var phoneTrack: TrackMetadata? {
+        guard phoneLeads, let track = listening.iPhone?.track else { return nil }
+        return TrackMetadata(id: track.key, title: track.title, artist: track.artist, album: track.album,
+                             duration: track.duration ?? 0, catalogID: track.catalogID)
     }
 
     private var connection: ConnectionState {

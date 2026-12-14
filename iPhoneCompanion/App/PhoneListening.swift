@@ -29,6 +29,8 @@ final class PhoneListening {
     private(set) var artwork: CGImage?
     /// The song `artwork` is for (`ListeningTrack.key`).
     private(set) var artworkKey: String?
+    /// When `nowPlaying` was read: its position is from then.
+    private(set) var readAt: Date?
     /// When a reading last held steady (three alike, a second apart): what
     /// may overrule a hand-over's assumption (`HandoverAssumption`).
     private(set) var steadyAt: Date?
@@ -69,6 +71,39 @@ final class PhoneListening {
         accept(fresh, at: now)
     }
 
+    /// Home's iPhone player (14 December 2026): Apple Music's own buttons,
+    /// then its new state as soon as it has settled.
+    func control(_ kind: CommandKind) {
+        player.control(kind)
+        confirmSoon()
+    }
+
+    func seek(to seconds: TimeInterval) {
+        player.seek(to: seconds)
+        confirmSoon()
+    }
+
+    @ObservationIgnored private var confirmTask: Task<Void, Never>?
+
+    /// After a button, a few quick reads over two seconds, rather than
+    /// Home's two-second wait for each change. A reading counts once two in a row
+    /// agree, so Music's moment between songs (no song, or paused) never
+    /// shows, and never moves the lead to the Mac.
+    private func confirmSoon() {
+        #if DEBUG
+        if ScreenshotMode.stagesPhone { return }
+        #endif
+        confirmTask?.cancel()
+        confirmTask = Task { [weak self] in
+            var readings = PhoneControlReadings()
+            for _ in 0..<7 {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard let self, !Task.isCancelled else { return }
+                if let settled = readings.observe(player.nowPlaying()) { set(settled) }
+            }
+        }
+    }
+
     /// Continue on iPhone moved the music here: it was chosen, so it leads
     /// from now, whatever the reads say about when it started.
     func chose(at date: Date = Date()) {
@@ -94,6 +129,7 @@ final class PhoneListening {
     private func accept(_ fresh: PhoneNowPlaying?, at now: Date) {
         let changed = !Self.sameMusic(fresh, nowPlaying)
         nowPlaying = fresh
+        readAt = now
         if let fresh, let track = fresh.track {
             activity = DeviceActivity.phone(after: activity, playing: fresh.isPlaying, trackKey: track.key,
                                             position: fresh.position, now: now, lastPlayedDate: fresh.lastPlayedDate,

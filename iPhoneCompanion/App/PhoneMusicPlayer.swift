@@ -88,6 +88,31 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
 
     func resume() { player.play() }
 
+    // MARK: Home's iPhone player (14 December 2026)
+
+    /// Apple Music's own buttons, for Home's player while this iPhone's
+    /// session leads: the system player's queue, as Music has it, untouched.
+    func control(_ kind: CommandKind) {
+        guard access == .allowed else { return }
+        switch kind {
+        case .play: player.play()
+        case .pause: player.pause()
+        case .next: player.skipToNextItem()
+        case .previous:
+            switch PhonePlayback.previous(at: player.currentPlaybackTime) {
+            case .restart: player.skipToBeginning()
+            case .songBefore: player.skipToPreviousItem()
+            }
+        default: break
+        }
+    }
+
+    /// Moves Apple Music here to this point in its song.
+    func seek(to seconds: TimeInterval) {
+        guard access == .allowed else { return }
+        player.currentPlaybackTime = max(0, seconds)
+    }
+
     /// Apple Music's own catalogue search (MusicKit), for a song the Mac has
     /// no catalogue ID for: Apple's public search, which the Mac uses,
     /// doesn't have every song (16 November 2026).
