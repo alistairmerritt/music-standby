@@ -35,6 +35,12 @@ final class ContinueListeningRun {
     }
 }
 
+private extension ContinueAction {
+    /// The button's place: one for Continue, either way, and one for Open
+    /// Apple Music. Never two of a kind at once (`ContinueOptions`).
+    var slot: String { self == .openMusic ? "openMusic" : "continue" }
+}
+
 /// Home's Continue Listening: the one prominent button, and a quieter second
 /// (21 November 2026 redesign; 14 December 2026, adaptive listening; 15
 /// December 2026, review). Which buttons, their order and their words are
@@ -119,12 +125,12 @@ struct ContinueListeningArea: View {
                 inlineRow(options)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
             } else {
-                // The buttons are slots, not actions: through a hand-over the
-                // first button stays the same button and morphs, its words,
+                // Continue is one slot, whichever way it goes: through a
+                // hand-over it stays the same button and morphs, its words,
                 // symbol and colour changing in place, rather than one button
-                // fading out for another to fade in (Alistair, 23 November 2026:
-                // "much more fluid").
-                ForEach(Array(options.actions.enumerated()), id: \.offset) { _, action in
+                // fading out for another to fade in (23 November 2026: "much
+                // more fluid"). Open Apple Music, above it, is its own.
+                ForEach(options.actions, id: \.slot) { action in
                     button(action, options: options)
                         .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                 }
@@ -262,9 +268,11 @@ struct ContinueListeningArea: View {
         }
     }
 
+    /// Continue first and Apple Music's symbol after it, as before: "above"
+    /// is for the column (15 December 2026).
     private func inlineButtons(_ options: ContinueOptions, short: Bool) -> some View {
         HStack(spacing: 10) {
-            ForEach(Array(options.actions.enumerated()), id: \.offset) { _, action in
+            ForEach(options.actions.filter { $0 != .openMusic } + options.actions.filter { $0 == .openMusic }, id: \.slot) { action in
                 button(action, options: options, short: short)
             }
         }

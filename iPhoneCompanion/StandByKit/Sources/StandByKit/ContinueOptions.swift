@@ -57,7 +57,8 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
 ///
 /// - The Mac's song, playing or paused: Continue on iPhone moves it here.
 /// - This iPhone's song, playing or paused: Continue on Mac moves it to the
-///   Mac. While it plays, Open Apple Music follows, as a link.
+///   Mac. Open Apple Music comes first, above it, as a link (15 December
+///   2026, from review: it was under Continue).
 ///
 /// Continue on Mac waits, quiet and greyed with its reason, while the Mac
 /// can't be asked; then Open Apple Music, if it's there, is the prominent
@@ -105,7 +106,8 @@ public struct ContinueOptions: Equatable, Sendable {
     public var actions: [ContinueAction]
     /// Shown greyed: Continue on Mac while the Mac can't be asked.
     public var unavailable: Set<ContinueAction>
-    /// The one drawn prominent: the first that can be used.
+    /// The one drawn prominent: Continue, if it can be used; otherwise Open
+    /// Apple Music.
     public var prominent: ContinueAction?
     /// The words under each button; none for Open Apple Music.
     public var captions: [ContinueAction: String]
@@ -142,10 +144,13 @@ public struct ContinueOptions: Equatable, Sendable {
                 if !context.macIsLive { unavailable.insert(.phoneToMac) }
             }
             // Apple Music, wherever this iPhone's song is shown, playing or
-            // paused (14 December 2026, from review: it was only while it played).
-            actions.append(.openMusic)
+            // paused (14 December 2026, from review: it was only while it
+            // played), and always above Continue (15 December 2026, from
+            // review).
+            actions.insert(.openMusic, at: 0)
         }
-        let prominent = actions.first { !unavailable.contains($0) }
+        let prominent = actions.first { $0 != .openMusic && !unavailable.contains($0) }
+            ?? actions.first { !unavailable.contains($0) }
 
         var captions: [ContinueAction: String] = [:]
         for action in actions {

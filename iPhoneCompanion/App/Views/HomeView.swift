@@ -163,12 +163,11 @@ struct HomeView: View {
             MacSessionSheet(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
                             liveWording: liveWording, attentionCard: showsCard && !isDemoLayout ? AnyView(connectionCard) : nil,
                             onTransport: { if $0 == .play { macSheetPlayedAt = Date() } },
-                            holdsHeight: runner.working != nil,
                             continueArea: isDemoLayout ? nil : AnyView(continueArea(for: .mac)))
         }
         .sheet(isPresented: $showsPhoneSession) {
             PhoneSessionSheet(attributes: phoneAttributes, panel: phoneSheetPanel, songActions: phoneSongActions, runner: runner,
-                              holdsHeight: runner.working != nil, continueArea: AnyView(continueArea(for: .iPhone)))
+                              continueArea: AnyView(continueArea(for: .iPhone)))
         }
         // Continue from either sheet: once its song plays on the other
         // device, Home shows it there, so the sheet closes. Opening or
