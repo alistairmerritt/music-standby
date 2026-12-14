@@ -73,6 +73,8 @@ struct HomeView: View {
     #endif
 
     private var spacing: HomeSpacing { HomeSpacing(compact: compact, extra: extraSpacing) }
+    /// Home's widest column: about an iPhone Pro Max's, held upright.
+    static let widestColumn: CGFloat = 520
 
     var body: some View {
         ScrollView {
@@ -83,6 +85,11 @@ struct HomeView: View {
                 playerBlock
                 continueZone
             }
+            // On a wide screen (iPhone Duo open, landscape) one centred
+            // column, not a button a screen wide (15 December 2026, review
+            // §12). An iPhone held upright is narrower than this.
+            .frame(maxWidth: Self.widestColumn)
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, 20)
             .padding(.top, spacing.topPadding)
             .padding(.bottom, spacing.bottomPadding)

@@ -45,9 +45,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     #if DEBUG
-    /// Screenshots are portrait, whichever way the phone lies.
+    /// Screenshots are portrait, whichever way the phone lies, unless
+    /// `-screenshotAnyOrientation` asks to see landscape (15 December 2026).
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        ScreenshotMode.isOn ? .portrait : .allButUpsideDown
+        ScreenshotMode.isOn && !ProcessInfo.processInfo.arguments.contains("-screenshotAnyOrientation") ? .portrait : .allButUpsideDown
     }
     #endif
 
