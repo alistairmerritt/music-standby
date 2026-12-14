@@ -162,16 +162,25 @@ struct MacSessionSheet: View {
     let attentionCard: AnyView?
     /// Each tap on the transport (`NowPlayingPanel.onTransport`).
     var onTransport: ((CommandKind) -> Void)? = nil
+    /// Continue on iPhone for the Mac's song, under its player, as on Home
+    /// (14 December 2026, from review).
+    var continueArea: AnyView? = nil
     @State private var showsUpNext = false
     @State private var contentHeight: CGFloat = 480
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                NowPlayingPanel(attributes: attributes, mode: mode, songActions: songActions,
-                                showUpNext: mode == .live ? { showsUpNext = true } : nil,
-                                attentionCard: attentionCard, liveWording: liveWording, onTransport: onTransport)
-                    .environment(\.homeSpacing, HomeSpacing(compact: false, extra: 0))
+                VStack(spacing: HomeSpacing(compact: false, extra: 0).minAboveContinue) {
+                    NowPlayingPanel(attributes: attributes, mode: mode, songActions: songActions,
+                                    showUpNext: mode == .live ? { showsUpNext = true } : nil,
+                                    attentionCard: attentionCard, liveWording: liveWording, onTransport: onTransport)
+                        .environment(\.homeSpacing, HomeSpacing(compact: false, extra: 0))
+                    if let continueArea {
+                        // A column, with its words, whichever way Home is held.
+                        continueArea.environment(\.continueInline, false)
+                    }
+                }
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
                     .padding(.bottom, 24)

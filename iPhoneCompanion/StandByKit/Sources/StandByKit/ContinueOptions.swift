@@ -2,16 +2,14 @@ import Foundation
 
 /// One of Home's Continue Listening buttons (14 December 2026, adaptive
 /// listening; moved here to be tested, 14 December 2026). Each acts on the
-/// song Home shows above it, the session that leads.
+/// song shown above it: the session that leads, or the other device's in
+/// its own sheet. Play resumes; Continue moves the song to the other
+/// device (14 December 2026, from review).
 public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
     /// Continue on iPhone under the Mac's song: that song moves here.
     case macToPhone
     /// Continue on Mac under this iPhone's song: that song moves to the Mac.
     case phoneToMac
-    /// Continue on Mac under the Mac's own paused song: it plays on there.
-    case resumeMac
-    /// Continue on iPhone under this iPhone's paused song: it plays on here.
-    case resumePhone
     /// Open Apple Music, where the iPhone's song has its controls.
     case openMusic
 
@@ -20,48 +18,30 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
         switch self {
         case .macToPhone: .iPhone
         case .phoneToMac: .mac
-        case .resumeMac, .resumePhone, .openMusic: nil
-        }
-    }
-
-    /// The device the song plays on afterwards; nil for Open Apple Music.
-    public var playsOn: ListeningDevice? {
-        switch self {
-        case .macToPhone, .resumePhone: .iPhone
-        case .phoneToMac, .resumeMac: .mac
         case .openMusic: nil
         }
     }
 
     public var title: String {
         switch self {
-        case .macToPhone, .resumePhone: "Continue on \(ThisDevice.name)"
-        case .phoneToMac, .resumeMac: "Continue on Mac"
+        case .macToPhone: "Continue on \(ThisDevice.name)"
+        case .phoneToMac: "Continue on Mac"
         case .openMusic: "Open Apple Music"
-        }
-    }
-
-    /// The device alone, under the both-paused heading "Continue on".
-    public var shortTitle: String {
-        switch playsOn {
-        case .iPhone?: ThisDevice.name
-        case .mac?: "Mac"
-        case nil: title
         }
     }
 
     public var workingTitle: String {
         switch self {
-        case .macToPhone, .resumePhone: "Continuing on \(ThisDevice.name)…"
-        case .phoneToMac, .resumeMac: "Continuing on Mac…"
+        case .macToPhone: "Continuing on \(ThisDevice.name)…"
+        case .phoneToMac: "Continuing on Mac…"
         case .openMusic: title
         }
     }
 
     public var symbol: String {
         switch self {
-        case .macToPhone, .resumePhone: ThisDevice.symbol
-        case .phoneToMac, .resumeMac: "laptopcomputer"
+        case .macToPhone: ThisDevice.symbol
+        case .phoneToMac: "laptopcomputer"
         case .openMusic: "arrow.up.forward"
         }
     }
@@ -71,16 +51,18 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
 /// one is prominent, and the words under them (14 December 2026, adaptive
 /// listening review §4, §6, §8–9).
 ///
-/// - Under the Mac's song: Continue on iPhone moves it here; while the Mac
-///   is paused, Continue on Mac plays it on there.
-/// - Under this iPhone's song: Continue on Mac moves it to the Mac; Open
-///   Apple Music while it plays, or Continue on iPhone while it's paused.
+/// One Continue for the song shown, always to the other device: Play
+/// resumes a song where it is, so Continue never names the device it's on
+/// (14 December 2026, from review).
 ///
-/// Moving the song comes first and is prominent. Continue on Mac under the
-/// iPhone's song waits, quiet and greyed with its reason, while the Mac
-/// can't be asked; then the next button is the prominent one. With both
-/// devices paused, the two are one choice ("Continue on" Mac or iPhone)
-/// with one line of words.
+/// - The Mac's song, playing or paused: Continue on iPhone moves it here.
+/// - This iPhone's song, playing or paused: Continue on Mac moves it to the
+///   Mac. While it plays, Open Apple Music follows, as a link.
+///
+/// Continue on Mac waits, quiet and greyed with its reason, while the Mac
+/// can't be asked; then Open Apple Music, if it's there, is the prominent
+/// one. The song shown is the one that leads Home, or the other device's in
+/// its own sheet (`make(_:for:)`).
 public struct ContinueOptions: Equatable, Sendable {
     /// What the choice is made from.
     public struct Context: Sendable {
@@ -125,12 +107,8 @@ public struct ContinueOptions: Equatable, Sendable {
     public var unavailable: Set<ContinueAction>
     /// The one drawn prominent: the first that can be used.
     public var prominent: ContinueAction?
-    /// Both devices paused on the song shown: the two are one choice.
-    public var isPair: Bool
     /// The words under each button; none for Open Apple Music.
     public var captions: [ContinueAction: String]
-    /// For the pair, one line under both.
-    public var pairCaption: String?
     /// The question before a hand-over that would stop a different song
     /// playing at its destination; nil for every other.
     public var confirmations: [ContinueAction: Confirmation]
@@ -142,11 +120,11 @@ public struct ContinueOptions: Equatable, Sendable {
 
     public func isEnabled(_ action: ContinueAction) -> Bool { !unavailable.contains(action) }
 
-    public static func make(_ context: Context) -> ContinueOptions {
+    /// The buttons for `device`'s song, or with none, the song that leads.
+    public static func make(_ context: Context, for device: ListeningDevice? = nil) -> ContinueOptions {
         let listening = context.listening
-        guard let shown = listening.primarySession else {
-            return ContinueOptions(actions: [], unavailable: [], prominent: nil, isPair: false, captions: [:], pairCaption: nil,
-                                   confirmations: [:])
+        guard let shown = device.map(listening.session) ?? listening.primarySession else {
+            return ContinueOptions(actions: [], unavailable: [], prominent: nil, captions: [:], confirmations: [:])
         }
         let macPlaying = listening.mac?.isPlaying == true
         let phonePlaying = listening.iPhone?.isPlaying == true
@@ -156,7 +134,6 @@ public struct ContinueOptions: Equatable, Sendable {
         switch shown.device {
         case .mac:
             if offersMacToPhone(context, phonePlaying: phonePlaying) { actions.append(.macToPhone) }
-            if context.macIsLive, !shown.isPlaying { actions.append(.resumeMac) }
         case .iPhone:
             // Any Apple Music song can go to the Mac: one its queue doesn't
             // have goes as its station. Not a song of this iPhone's own.
@@ -164,12 +141,9 @@ public struct ContinueOptions: Equatable, Sendable {
                 actions.append(.phoneToMac)
                 if !context.macIsLive { unavailable.insert(.phoneToMac) }
             }
-            actions.append(shown.isPlaying ? .openMusic : .resumePhone)
+            if shown.isPlaying { actions.append(.openMusic) }
         }
         let prominent = actions.first { !unavailable.contains($0) }
-        // Both paused, and both buttons usable: one choice.
-        let isPair = actions.count == 2 && unavailable.isEmpty && !macPlaying && !phonePlaying
-            && Set(actions.compactMap(\.playsOn)).count == 2
 
         var captions: [ContinueAction: String] = [:]
         for action in actions {
@@ -181,8 +155,7 @@ public struct ContinueOptions: Equatable, Sendable {
         for action in actions {
             if let confirmation = confirmation(for: action, listening: listening) { confirmations[action] = confirmation }
         }
-        return ContinueOptions(actions: actions, unavailable: unavailable, prominent: prominent, isPair: isPair,
-                               captions: captions, pairCaption: isPair ? pairCaption(shown: shown, context: context) : nil,
+        return ContinueOptions(actions: actions, unavailable: unavailable, prominent: prominent, captions: captions,
                                confirmations: confirmations)
     }
 
@@ -220,24 +193,8 @@ public struct ContinueOptions: Equatable, Sendable {
             return context.macQueueHasPhoneSong
                 ? "Plays this song on your Mac from the same point." + iPhoneWillPause
                 : "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station." + iPhoneWillPause
-        case .resumeMac: return "Plays on your Mac from where it paused."
-        case .resumePhone: return "Plays on this \(ThisDevice.name) from where it paused."
         // Leaves for Apple Music: the button says so (review §4).
         case .openMusic: return nil
-        }
-    }
-
-    /// One line for both destinations, by how the cross-device one works.
-    static func pairCaption(shown: DeviceSession, context: Context) -> String {
-        switch shown.device {
-        case .mac:
-            return context.macSongHasNoCatalogID
-                ? "Picks up from where it paused. This \(ThisDevice.name) finds the song in Apple Music first."
-                : "Picks up from where it paused."
-        case .iPhone:
-            return context.macQueueHasPhoneSong
-                ? "Picks up from where it paused."
-                : "Picks up from where it paused. If your Mac can’t play this playlist or album, it plays the song’s station."
         }
     }
 

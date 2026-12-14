@@ -157,7 +157,15 @@ struct HomeView: View {
         .sheet(isPresented: $showsMacSession) {
             MacSessionSheet(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
                             liveWording: liveWording, attentionCard: showsCard && !isDemoLayout ? AnyView(connectionCard) : nil,
-                            onTransport: { if $0 == .play { macSheetPlayedAt = Date() } })
+                            onTransport: { if $0 == .play { macSheetPlayedAt = Date() } },
+                            continueArea: isDemoLayout ? nil : AnyView(continueArea(for: .mac)))
+        }
+        // Continue on iPhone from the Mac's sheet: once the Mac's song plays
+        // here, Home shows it, so the sheet closes. Opening or closing the
+        // sheet never starts a hand-over (14 December 2026, from review).
+        .onChange(of: runner.working) { previous, working in
+            guard previous == .macToPhone, working == nil, showsMacSession, runner.result?.isFailure != true else { return }
+            showsMacSession = false
         }
         // A widget's tap (14 December 2026): the session it showed. The Mac's
         // opens its player in the sheet while this iPhone's leads; either
@@ -421,12 +429,12 @@ struct HomeView: View {
                         HStack(alignment: .top, spacing: gap) {
                             wideArtwork(size: art)
                             widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false, besideArtwork: true),
-                                      footer: AnyView(landscapeFloor(besideArtwork: true)))
+                                      footer: AnyView(landscapeFloor))
                                 .frame(height: art)
                         }
                         .frame(maxWidth: .infinity, minHeight: height)
                     } else {
-                        widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false), footer: AnyView(landscapeFloor(besideArtwork: false)))
+                        widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false), footer: AnyView(landscapeFloor))
                             .frame(height: height)
                     }
                 } else {
@@ -534,10 +542,9 @@ struct HomeView: View {
     /// Apple Music, in one centred row of small glass buttons.
     /// The row's buttons are one height and sit on its floor: 36 points to
     /// the eye, as the round buttons and Settings capsule at the top, in 44
-    /// to the finger. Beside the artwork the pills say only Continue; with
-    /// the song alone they say where. Up Next stays in Full Screen so the
-    /// row stays balanced (14 December 2026, from review on an iPhone).
-    private func landscapeFloor(besideArtwork: Bool) -> some View {
+    /// to the finger. Up Next stays in Full Screen so the row stays
+    /// balanced (14 December 2026, from review on an iPhone).
+    private var landscapeFloor: some View {
         let height: CGFloat = 36
         return HStack(alignment: .bottom, spacing: 10) {
             landscapeLibraryButton(diameter: height)
@@ -545,7 +552,6 @@ struct HomeView: View {
                 // Given the row's room, not its own: it picks words that fit.
                 continueArea
                     .environment(\.continueButtonHeight, height)
-                    .environment(\.continueSaysWhere, !besideArtwork)
             }
             if !phoneLeads, isLive {
                 RoundGlassButton(symbol: "list.bullet", label: "Up Next", diameter: height) { showsUpNext = true }
@@ -689,9 +695,13 @@ struct HomeView: View {
     }
 
     /// Continue Listening for the song that leads.
-    private var continueArea: some View {
-        ContinueListeningArea(runner: runner, listening: listening, macIsLive: isLive, macAwayReason: macAwayReason, macAway: macAway,
-                              status: continueListening, allowAppleMusic: allowAppleMusic,
+    private var continueArea: some View { continueArea(for: nil) }
+
+    /// Continue Listening for `device`'s song, or the one that leads: one
+    /// runner for both, so only one hand-over runs at a time.
+    private func continueArea(for device: ListeningDevice?) -> some View {
+        ContinueListeningArea(runner: runner, listening: listening, device: device, macIsLive: isLive, macAwayReason: macAwayReason,
+                              macAway: macAway, status: continueListening, allowAppleMusic: allowAppleMusic,
                               setUp: { onboarding.resume(.continueMusic) })
     }
 

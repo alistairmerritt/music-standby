@@ -51,10 +51,12 @@ struct ContinueListeningArea: View {
     /// captions, which VoiceOver still reads as each button's hint.
     @Environment(\.continueInline) private var inline
     @Environment(\.continueButtonHeight) private var buttonHeight
-    @Environment(\.continueSaysWhere) private var saysWhere
     let runner: ContinueListeningRun
     /// The sessions, and which leads: the buttons are for its song.
     let listening: ListeningState
+    /// The session the buttons are for: nil for the one that leads, or the
+    /// other device's, in its own sheet (14 December 2026, from review).
+    var device: ListeningDevice? = nil
     /// The Mac's state is current, so it can be asked to play.
     let macIsLive: Bool
     /// Why the Mac can't be asked now, in a few words; nil while it can.
@@ -73,7 +75,7 @@ struct ContinueListeningArea: View {
 
     private var phone: PhoneListening { .shared }
     private var player: SystemMusicPhonePlayer { phone.player }
-    private var shown: DeviceSession? { listening.primarySession }
+    private var shown: DeviceSession? { device.flatMap(listening.session) ?? listening.primarySession }
     private var macPlaying: Bool { listening.mac?.isPlaying == true }
     private var phonePlaying: Bool { listening.iPhone?.isPlaying == true }
 
@@ -95,19 +97,17 @@ struct ContinueListeningArea: View {
         return .make(.init(listening: listening, macIsLive: macIsLive, macAwayReason: macAwayReason, macAway: macAway, blocked: blocked,
                            needsAppleMusic: status == .needsAppleMusic, canContinueOnPhone: canContinueOnPhone,
                            macSongHasNoCatalogID: model.macSongHasNoCatalogID,
-                           macQueueHasPhoneSong: model.macQueuePosition(of: listening.iPhone?.track.catalogID) != nil))
+                           macQueueHasPhoneSong: model.macQueuePosition(of: listening.iPhone?.track.catalogID) != nil),
+                     for: device)
     }
 
     var body: some View {
         let options = options
         VStack(spacing: 14) {
             // A problem shows only when there is something to continue.
-            if listening.primary != nil, let note { note }
+            if shown != nil, let note { note }
             if inline {
                 inlineRow(options)
-                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
-            } else if options.isPair {
-                pair(options)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
             } else {
                 // The buttons are slots, not actions: through a hand-over the
@@ -132,7 +132,6 @@ struct ContinueListeningArea: View {
         }
         // One spring for all of it, the same as the panel's, with no delays.
         .animation(.smooth(duration: 0.45), value: options.actions)
-        .animation(.smooth(duration: 0.45), value: options.isPair)
         .animation(.smooth(duration: 0.45), value: macIsLive)
         .animation(.smooth(duration: 0.45), value: runner.working)
         .animation(.smooth(duration: 0.45), value: runner.result)
@@ -144,7 +143,8 @@ struct ContinueListeningArea: View {
             Button(options.confirmations[action]?.button ?? action.title) { Task { await run(action) } }
             Button("Cancel", role: .cancel) {}
         }
-        // A widget's Continue that would replace a song asks here (14 December 2026).
+        // A widget's Continue that would replace a song asks here, under
+        // the song that leads (14 December 2026).
         .onAppear { askForWidget(options) }
         .onChange(of: HandoverReview.shared.pending) { askForWidget(options) }
         .onChange(of: options.actions) { askForWidget(options) }
@@ -159,7 +159,7 @@ struct ContinueListeningArea: View {
     /// The same question as a tap's, for a widget's Continue that would
     /// replace a different song, once Home shows that hand-over.
     private func askForWidget(_ options: ContinueOptions) {
-        guard confirming == nil, runner.working == nil,
+        guard device == nil, confirming == nil, runner.working == nil,
               let action = HandoverReview.shared.take(shown: shown?.track, options: options) else { return }
         confirming = action
     }
@@ -241,16 +241,12 @@ struct ContinueListeningArea: View {
     }
 
     /// On its side, one line of buttons that never runs past the room it's
-    /// given. Two Continue pills say only "Continue" beside the artwork,
-    /// their symbols saying where; and any pill does, rather than push the
-    /// song off the screen. Found on an iPhone with the Mac out of reach:
-    /// "Continue on Mac" and "Continue on iPhone" side by side, wider than
-    /// the room beside the artwork (14 December 2026). VoiceOver always
-    /// hears the whole title.
-    @ViewBuilder private func inlineRow(_ options: ContinueOptions) -> some View {
-        let pills = options.actions.filter { $0 != .openMusic }.count
+    /// given: "Continue on Mac" in full, or only "Continue", its symbol
+    /// saying where, rather than push the song off the screen (found on an
+    /// iPhone, 14 December 2026). VoiceOver always hears the whole title.
+    private func inlineRow(_ options: ContinueOptions) -> some View {
         ViewThatFits(in: .horizontal) {
-            if saysWhere || pills < 2 { inlineButtons(options, short: false) }
+            inlineButtons(options, short: false)
             inlineButtons(options, short: true)
         }
     }
@@ -258,59 +254,7 @@ struct ContinueListeningArea: View {
     private func inlineButtons(_ options: ContinueOptions, short: Bool) -> some View {
         HStack(spacing: 10) {
             ForEach(Array(options.actions.enumerated()), id: \.offset) { _, action in
-                if options.isPair {
-                    // Both paused, both usable: one choice, so neither is
-                    // greyed while the other runs.
-                    Button {
-                        tap(action, options: options)
-                    } label: {
-                        label(action, title: short ? "Continue" : action.title, short: short)
-                    }
-                    .buttonStyle(ContinueButtonStyle(kind: options.prominent == action ? .prominent : .quiet, compact: true, height: buttonHeight))
-                    .disabled(runner.working != nil)
-                    .accessibilityLabel(action.title)
-                    .accessibilityHint(options.pairCaption ?? "")
-                } else {
-                    button(action, options: options, short: short)
-                }
-            }
-        }
-    }
-
-    /// Both devices paused on the song shown: one choice, "Continue on" Mac
-    /// or iPhone, side by side (stacked at the largest text sizes), with
-    /// one line of words (review §6). The one that moves the song leads.
-    private func pair(_ options: ContinueOptions) -> some View {
-        VStack(spacing: 8) {
-            Text("Continue on")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-            layout {
-                ForEach(options.actions, id: \.self) { action in
-                    Button {
-                        tap(action, options: options)
-                    } label: {
-                        label(action, title: action.shortTitle)
-                    }
-                    .buttonStyle(ContinueButtonStyle(kind: options.prominent == action ? .prominent : .quiet))
-                    .disabled(runner.working != nil)
-                    .accessibilityLabel(action.title)
-                    .accessibilityHint(options.pairCaption ?? "")
-                }
-            }
-            if runner.result == nil, let caption = options.pairCaption {
-                ZStack(alignment: .top) {
-                    Text(verbatim: "\n").font(.footnote).hidden()
-                    Text(caption)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .contentTransition(.interpolate)
-                }
-                .accessibilityHidden(true)
+                button(action, options: options, short: short)
             }
         }
     }
@@ -321,43 +265,9 @@ struct ContinueListeningArea: View {
         switch action {
         case .openMusic:
             openURL(SystemMusicPhonePlayer.appURL)
-        case .resumeMac:
-            await resumeMac()
-        case .resumePhone:
-            resumePhone()
         case .macToPhone, .phoneToMac:
             await handOver(action)
         }
-    }
-
-    /// The song shown, still the Mac's: then it plays on.
-    private func resumeMac() async {
-        guard let shown, shown.device == .mac else { return }
-        runner.result = nil
-        guard model.macTrack.map({ $0.title == shown.track.title && $0.artist == shown.track.artist }) == true else {
-            runner.result = .init(text: "The song on your Mac changed. Try again.", isFailure: true)
-            return
-        }
-        runner.working = .resumeMac
-        await model.send(.play)
-        runner.working = nil
-    }
-
-    /// The song shown, still this iPhone's: then Apple Music plays on.
-    private func resumePhone() {
-        guard let shown, shown.device == .iPhone else { return }
-        runner.result = nil
-        let here = phone.readNow(macTrack: model.macTrack)
-        guard here?.isSong(shown.track) == true else {
-            phone.set(here)
-            runner.result = .init(text: "The song on this \(ThisDevice.name) changed. Try again.", isFailure: true)
-            return
-        }
-        #if DEBUG
-        if ScreenshotMode.stagesPhone { return }
-        #endif
-        player.resume()
-        phone.set(player.nowPlaying())
     }
 
     private func handOver(_ action: ContinueAction) async {
@@ -483,7 +393,7 @@ struct ContinueListeningArea: View {
         case .needsAppleMusic?:
             // Only under the Mac's song, where Continue on iPhone would be:
             // a quiet line, not a box.
-            listening.primary == .mac
+            shown?.device == .mac
                 ? Notice(symbol: nil, title: nil, text: "Continue on \(ThisDevice.name) needs an Apple Music subscription.", button: nil, action: nil)
                 : nil
         case .ready?, nil:
@@ -604,8 +514,4 @@ extension EnvironmentValues {
     /// as the Settings capsule; 44 with the song alone. Always 44 to the
     /// finger (14 December 2026, from review).
     @Entry var continueButtonHeight: CGFloat = 44
-    /// In a row, whether two Continue pills say where ("Continue on Mac")
-    /// or only "Continue", leaving it to their symbols, beside the artwork.
-    /// Either way, a row that wouldn't fit says only "Continue".
-    @Entry var continueSaysWhere = true
 }
