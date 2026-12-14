@@ -101,8 +101,8 @@ struct NowPlayingPanel: View {
     /// tenths down from 44, from review on an iPhone, 14 December 2026).
     @ScaledMetric(relativeTo: .largeTitle) private var standTitle: CGFloat = 36
     @ScaledMetric(relativeTo: .title2) private var standArtist: CGFloat = 26
-    @ScaledMetric(relativeTo: .largeTitle) private var besideTitle: CGFloat = 38
-    @ScaledMetric(relativeTo: .title2) private var besideArtist: CGFloat = 24
+    @ScaledMetric(relativeTo: .largeTitle) private var besideTitle: CGFloat = 35
+    @ScaledMetric(relativeTo: .title2) private var besideArtist: CGFloat = 22
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
@@ -297,15 +297,15 @@ struct NowPlayingPanel: View {
             }
             if let footer {
                 Spacer(minLength: 4)
-                // The row's buttons are 40 to the eye in 44 to the finger:
+                // The row's buttons are 38 to the eye in 44 to the finger:
                 // down by the difference, so what's seen ends level with
                 // the artwork's bottom.
                 footer
-                    .padding(.bottom, wide.besideArtwork ? -2 : 0)
+                    .padding(.bottom, wide.besideArtwork ? -3 : 0)
             }
         }
         .overlay(alignment: .topTrailing) {
-            if let labelAccessory { labelAccessory.padding(.top, -2) }
+            if let labelAccessory { labelAccessory.padding(.top, -3) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { columnTop = max(0, $0) }
     }
@@ -853,9 +853,9 @@ struct TransportControls: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            button("backward.fill", "Previous", .previous, size: large ? 33 : 30)
-            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: large ? 47 : 43)
-            button("forward.fill", "Next", .next, size: large ? 33 : 30)
+            button("backward.fill", "Previous", .previous, size: large ? 31 : 30)
+            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: large ? 44 : 43)
+            button("forward.fill", "Next", .next, size: large ? 31 : 30)
         }
         .frame(maxWidth: .infinity)
         .foregroundStyle(.primary)
@@ -868,7 +868,7 @@ struct TransportControls: View {
             Image(systemName: symbol)
                 .font(.system(size: size))
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: Self.column, height: large ? 52 : compact ? 48 : 56)
+                .frame(width: Self.column, height: large ? 50 : compact ? 48 : 56)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
