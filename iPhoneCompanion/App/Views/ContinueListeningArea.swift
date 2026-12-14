@@ -242,9 +242,13 @@ struct ContinueListeningArea: View {
     /// or iPhone, side by side (stacked at the largest text sizes), with
     /// one line of words (review §6). The one that moves the song leads.
     private func pair(_ options: ContinueOptions) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: inline ? 6 : 8) {
+            // On its side, a small label over the pills, not a heading
+            // (14 December 2026, from review).
             Text("Continue on")
-                .font(.subheadline.weight(.medium))
+                .font(inline ? .caption2.weight(.semibold) : .subheadline.weight(.medium))
+                .textCase(inline ? .uppercase : nil)
+                .tracking(inline ? 0.8 : 0)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))

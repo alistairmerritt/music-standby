@@ -410,8 +410,12 @@ struct HomeView: View {
                     // (14 December 2026, from review). The artwork beside
                     // them, as tall as the space allows, with the song's top
                     // row level with its top and Continue's row with its
-                    // bottom; or, in Settings, none.
-                    if landscapeArtwork {
+                    // bottom; or, in Settings, none. Full Screen is the song
+                    // alone, so its arrows put the artwork away and bring it
+                    // back: on its side the status bar is hidden anyway,
+                    // and the arrows seemed to do nothing (14 December 2026,
+                    // from review).
+                    if landscapeArtwork && !displayMode {
                         let gap: CGFloat = 28
                         let art = max(120, min(height, width - gap - 360))
                         HStack(alignment: .top, spacing: gap) {
