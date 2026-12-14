@@ -39,6 +39,9 @@ struct NowPlayingPanel: View {
     /// With nothing anywhere, whether to say a song on this iPhone would show
     /// too: only once Apple Music here can be read.
     var emptyMentionsPhone = false
+    /// Told of each tap on the transport, before it's sent: the Mac's sheet
+    /// closes after its own Play, and only then (15 December 2026).
+    var onTransport: ((CommandKind) -> Void)? = nil
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
@@ -113,6 +116,7 @@ struct NowPlayingPanel: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seekBarHeight = $0 }
             TransportControls(isPlaying: attributes.isPlaying, compact: compact) { kind in
+                onTransport?(kind)
                 Task { await model.send(kind) }
             }
             .padding(.top, transportGap)

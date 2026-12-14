@@ -171,8 +171,7 @@ struct ContinueListeningArea: View {
                     Text(verbatim: "\n").font(.footnote).hidden()
                     Text(caption)
                         .font(.footnote)
-                        // The reason a button can't be used, with little weight (review §4).
-                        .foregroundStyle(enabled ? .secondary : .tertiary)
+                        .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .contentTransition(.interpolate)

@@ -31,7 +31,7 @@ import Testing
         #expect(o.actions == [.phoneToMac, .openMusic])
         #expect(o.prominent == .phoneToMac && !o.isPair)
         #expect(o.captions[.openMusic] == nil, "no “Pause, skip and more are in Apple Music.”")
-        #expect(o.captions[.phoneToMac] == "Picks up on your Mac from the same point. Your iPhone will pause.")
+        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac from the same point. Your iPhone will pause.")
     }
 
     @Test func withTheMacAwayOpenAppleMusicIsTheOneToTap() {
@@ -54,7 +54,7 @@ import Testing
 
     @Test func aStationFallbackIsSaid() {
         let o = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone, queueHasIt: false)
-        #expect(o.captions[.phoneToMac] == "Picks up on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station. Your iPhone will pause.")
+        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station. Your iPhone will pause.")
     }
 
     // MARK: The Mac leads
@@ -62,7 +62,7 @@ import Testing
     @Test func macPlayingOnlyContinueOnIPhone() {
         let o = options(mac: mac(.playing), phone: phone(.paused), primary: .mac)
         #expect(o.actions == [.macToPhone] && o.prominent == .macToPhone)
-        #expect(o.captions[.macToPhone] == "Picks up here from the same point. Your Mac will pause.")
+        #expect(o.captions[.macToPhone] == "Plays this song here from the same point. Your Mac will pause.")
     }
 
     @Test func nothingToMoveWhenTheIPhoneAlreadyPlaysTheMacsSong() {

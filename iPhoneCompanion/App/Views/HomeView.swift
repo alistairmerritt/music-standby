@@ -27,6 +27,9 @@ struct HomeView: View {
     @State private var runner = ContinueListeningRun()
     /// The Mac's player, open over this iPhone's session.
     @State private var showsMacSession = false
+    /// When Play was last tapped in the Mac's sheet: the one change that
+    /// closes it (15 December 2026, review §5).
+    @State private var macSheetPlayedAt: Date?
     /// Which session led last, for when the times can't tell.
     @State private var lastPrimary: ListeningDevice? = Self.savedPrimary
     /// For Continue Listening: Apple Music access and subscription here.
@@ -137,7 +140,8 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showsMacSession) {
             MacSessionSheet(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
-                            liveWording: liveWording, attentionCard: showsCard && !isDemoLayout ? AnyView(connectionCard) : nil)
+                            liveWording: liveWording, attentionCard: showsCard && !isDemoLayout ? AnyView(connectionCard) : nil,
+                            onTransport: { if $0 == .play { macSheetPlayedAt = Date() } })
         }
         // A widget's tap (14 December 2026): the session it showed. The Mac's
         // opens its player in the sheet while this iPhone's leads; either
@@ -151,8 +155,14 @@ struct HomeView: View {
         // Continue on Mac's question about the library.
         .sheet(item: $runner.libraryPrompt, onDismiss: { runner.libraryPromptClosed() }) { LibraryChoiceSheet(prompt: $0) }
         .onChange(of: listening.primary) { _, primary in
-            // The Mac's player in a sheet is for while the iPhone leads.
-            if primary == .mac { showsMacSession = false }
+            // The Mac's player in a sheet is for while the iPhone leads: it
+            // closes once its own Play has put the Mac first, and for
+            // nothing else. Up Next, Add to Library, the volume, or the
+            // iPhone pausing by itself leave it open (review §5).
+            if primary == .mac, let played = macSheetPlayedAt, Date().timeIntervalSince(played) < 15 {
+                showsMacSession = false
+            }
+            macSheetPlayedAt = nil
         }
         .onChange(of: decidedPrimary) { _, primary in
             guard let primary else { return }
@@ -307,7 +317,8 @@ struct HomeView: View {
                 // The Mac's session, below this iPhone's: its player opens
                 // from here. Without a song, the Mac's card if it has one.
                 if let mac = listening.mac {
-                    MacSessionRow(session: mac, artwork: model.artwork, connection: connection) { showsMacSession = true }
+                    MacSessionRow(session: mac, artwork: model.artwork, connection: connection,
+                                  sameSongPosition: macSameSongPosition) { showsMacSession = true }
                         .transition(.opacity)
                 } else if showsCard {
                     connectionCard.transition(.opacity)
@@ -330,6 +341,14 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    /// Where the Mac's song is, while this iPhone has the same song (after
+    /// a hand-over): the Mac's row needn't name the song again.
+    private var macSameSongPosition: TimeInterval? {
+        guard let mac = listening.mac, let iPhone = listening.iPhone, mac.track.isSameSong(as: iPhone.track),
+              let attributes else { return nil }
+        return attributes.elapsedTime
     }
 
     /// Continue Listening for the song that leads.

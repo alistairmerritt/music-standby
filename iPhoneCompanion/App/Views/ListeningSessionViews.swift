@@ -63,19 +63,70 @@ struct MacSessionRow: View {
     let artwork: CGImage?
     /// The connection, for the row's words while the Mac is away.
     let connection: ConnectionState
+    /// Where the Mac's song is, for the compact row: shown when this iPhone
+    /// has the same song, after a hand-over (15 December 2026, review §5).
+    var sameSongPosition: TimeInterval? = nil
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
-            SessionRow(session: session, artwork: artwork, status: status, symbol: "laptopcomputer") {
-                Image(systemName: "chevron.up")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+            if let sameSongPosition {
+                compact(at: sameSongPosition)
+            } else {
+                SessionRow(session: session, artwork: artwork, status: status, symbol: "laptopcomputer") {
+                    chevron
+                }
             }
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Shows your Mac’s player.")
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.up")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tertiary)
+    }
+
+    /// The same song as above, so no song again: the Mac's session, and
+    /// where it stands there. "Mac session", "Paused at 1:12".
+    private func compact(at position: TimeInterval) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "laptopcomputer")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Mac session")
+                    .font(.subheadline.weight(.semibold))
+                Text(compactStatus(at: position))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            chevron
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .padding(.trailing, 2)
+        .background(.fill.tertiary, in: .rect(cornerRadius: 18))
+        .contentShape(.rect(cornerRadius: 18))
+    }
+
+    private func compactStatus(at position: TimeInterval) -> String {
+        let time = Duration.seconds(max(0, position)).formatted(.time(pattern: .minuteSecond))
+        switch connection {
+        case .macOffline(_, away: .asleep): return "Asleep, paused at \(time)"
+        case .macOffline: return "Last at \(time)"
+        default:
+            switch session.freshness {
+            case .live: return session.playback == .playing ? "Playing" : "Paused at \(time)"
+            case .unconfirmed: return "At \(time)"
+            case .stale, .unavailable: return "Last at \(time)"
+            }
+        }
     }
 
     /// The label's words, or why the Mac can't be reached.
@@ -122,6 +173,8 @@ struct MacSessionSheet: View {
     let songActions: SongActions
     let liveWording: MacSessionWording
     let attentionCard: AnyView?
+    /// Each tap on the transport (`NowPlayingPanel.onTransport`).
+    var onTransport: ((CommandKind) -> Void)? = nil
     @State private var showsUpNext = false
     @State private var contentHeight: CGFloat = 480
 
@@ -130,7 +183,7 @@ struct MacSessionSheet: View {
             ScrollView {
                 NowPlayingPanel(attributes: attributes, mode: mode, songActions: songActions,
                                 showUpNext: mode == .live ? { showsUpNext = true } : nil,
-                                attentionCard: attentionCard, liveWording: liveWording)
+                                attentionCard: attentionCard, liveWording: liveWording, onTransport: onTransport)
                     .environment(\.homeSpacing, HomeSpacing(compact: false, extra: 0))
                     .padding(.horizontal, 20)
                     .padding(.top, 4)

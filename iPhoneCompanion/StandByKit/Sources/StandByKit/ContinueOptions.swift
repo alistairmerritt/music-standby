@@ -191,22 +191,24 @@ public struct ContinueOptions: Equatable, Sendable {
 
     /// What will happen, as the hand-over will do it: what moves, from
     /// where, and what pauses or is replaced. "Will pause" only when the
-    /// other side plays (23 November 2026).
+    /// other side plays (23 November 2026). "This song", the one above, so
+    /// Continue on Mac under the iPhone's song can't be read as playing the
+    /// Mac's own paused song (review §4).
     static func caption(for action: ContinueAction, context: Context, macPlaying: Bool, phonePlaying: Bool) -> String? {
         switch action {
         case .macToPhone:
             if phonePlaying { return "Replaces what’s playing on this iPhone." + (macPlaying ? " Your Mac will pause." : "") }
             return (context.macSongHasNoCatalogID
-                ? "Finds this song in Apple Music and picks up from the same point."
-                : "Picks up here from the same point.")
+                ? "Finds this song in Apple Music and plays it here from the same point."
+                : "Plays this song here from the same point.")
                 + (macPlaying ? " Your Mac will pause." : "")
         case .phoneToMac:
             if !context.macIsLive { return context.macAwayReason ?? "Your Mac isn’t available right now." }
             let iPhoneWillPause = phonePlaying ? " Your iPhone will pause." : ""
             if macPlaying { return "Replaces what’s playing on your Mac." + iPhoneWillPause }
             return context.macQueueHasPhoneSong
-                ? "Picks up on your Mac from the same point." + iPhoneWillPause
-                : "Picks up on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station." + iPhoneWillPause
+                ? "Plays this song on your Mac from the same point." + iPhoneWillPause
+                : "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station." + iPhoneWillPause
         case .resumeMac: return "Plays on your Mac from where it paused."
         case .resumePhone: return "Plays on this iPhone from where it paused."
         // Leaves for Apple Music: the button says so (review §4).
