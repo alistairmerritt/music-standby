@@ -12,12 +12,26 @@ import UIKit
 /// floor, the spare height between them. The Mac's card shows only when the
 /// connection needs explaining, below the last song where the remote was,
 /// so the song doesn't move.
+///
+/// 14 December 2026 (adaptive listening): Home follows the listening, the
+/// Mac's or this iPhone's (`ListeningState`). The session that leads takes
+/// the player's place, with Continue Listening for its song; the other is a
+/// row below it. The Mac's player is as it was when the Mac leads; when
+/// the iPhone does, its row opens that player in a sheet.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(OnboardingCoordinator.self) private var onboarding
-    @State private var phoneMusic = SystemMusicPhonePlayer()
     /// Apple Music on this phone, read once a second while Home shows.
-    @State private var phoneNowPlaying: PhoneNowPlaying?
+    @State private var phone = PhoneListening.shared
+    /// A hand-over's progress, kept while its buttons move.
+    @State private var runner = ContinueListeningRun()
+    /// The Mac's player, open over this iPhone's session.
+    @State private var showsMacSession = false
+    /// When Play was last tapped in the Mac's sheet: the one change that
+    /// closes it (14 December 2026, review §5).
+    @State private var macSheetPlayedAt: Date?
+    /// Which session led last, for when the times can't tell.
+    @State private var lastPrimary: ListeningDevice? = Self.savedPrimary
     /// For Continue Listening: Apple Music access and subscription here.
     @State private var appleMusicAccess: AppleMusicAccess = .allowed
     @State private var canPlayCatalog: Bool?
@@ -29,6 +43,8 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Add to Library, beside the song (7 December 2026).
     @State private var songActions = SongActions()
+    /// Add to Library for this iPhone's song, while its session leads.
+    @State private var phoneSongActions = SongActions()
     @State private var showsUpNext = false
     /// A short screen, such as an iPhone SE's: Home's spacing tightens so
     /// Continue Listening stays in view (7 December 2026).
@@ -42,6 +58,8 @@ struct HomeView: View {
     /// Room kept for two Continue Listening actions, each a button and its
     /// line, so the player never gives away height a second one needs.
     @ScaledMetric(relativeTo: .footnote) private var twoContinueActions: CGFloat = 196
+    /// Room kept below them for the Mac's row, while this iPhone leads.
+    @ScaledMetric(relativeTo: .subheadline) private var macRow: CGFloat = 90
     /// Home's first moments, before the app has asked the relay to connect:
     /// the model starts out disconnected, which showed "Not Connected" and
     /// Reconnect for a moment at every launch (8 December 2026).
@@ -59,6 +77,8 @@ struct HomeView: View {
     #endif
 
     private var spacing: HomeSpacing { HomeSpacing(compact: compact, extra: extraSpacing) }
+    /// Home's widest column: about an iPhone Pro Max's, held upright.
+    static let widestColumn: CGFloat = 520
 
     var body: some View {
         ScrollView {
@@ -69,12 +89,18 @@ struct HomeView: View {
                 playerBlock
                 continueZone
             }
+            // On a wide screen (iPhone Duo open, landscape) one centred
+            // column, not a button a screen wide (14 December 2026, review
+            // §12). An iPhone held upright is narrower than this.
+            .frame(maxWidth: Self.widestColumn)
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, 20)
             .padding(.top, spacing.topPadding)
             .padding(.bottom, spacing.bottomPadding)
             // The panel and the card change with one spring; with Reduce
             // Motion, a short fade.
-            .animation(homeAnimation, value: nowPlayingMode)
+            .animation(homeAnimation, value: listening.primary)
+            .animation(homeAnimation, value: isLive)
             .animation(homeAnimation, value: showsCard)
             // Show on Lock Screen leaving lets Continue Listening settle to
             // the floor, the same way.
@@ -106,9 +132,9 @@ struct HomeView: View {
         // The song’s artwork, blurred, behind
         // Home, as Apple Music's player does, with a dark band at the top
         // behind the title and the Mac's card.
+        // The leading session's: the Mac's, or this iPhone's (14 December 2026).
         .background {
-            HomeBackground(artwork: showsArtworkBackground ? model.artwork : nil, style: HomeBackground.style, muted: backgroundMuted)
-                .animation(.easeInOut(duration: 0.8), value: backgroundMuted)
+            HomeBackground(artwork: backgroundArtwork, style: HomeBackground.style)
                 .modifier(HandoffBackgroundRipple())
         }
         .environment(\.colorScheme, homeScheme)
@@ -123,9 +149,61 @@ struct HomeView: View {
             // The sheet's own presentation, bars included; nil follows the system.
             UpNextSheet(songActions: songActions).preferredColorScheme(homeScheme == .dark ? .dark : nil)
         }
+        .sheet(isPresented: $showsMacSession) {
+            MacSessionSheet(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
+                            liveWording: liveWording, attentionCard: showsCard && !isDemoLayout ? AnyView(connectionCard) : nil,
+                            onTransport: { if $0 == .play { macSheetPlayedAt = Date() } })
+        }
+        // A widget's tap (14 December 2026): the session it showed. The Mac's
+        // opens its player in the sheet while this iPhone's leads; either
+        // way Home is where it's shown, so Settings closes.
+        .onOpenURL { url in
+            guard let device = SessionLink.device(for: url) else { return }
+            showsSettings = false
+            showsUpNext = false
+            if device == .mac, phoneLeads { showsMacSession = true }
+        }
+        // A widget's Continue that would replace a song: Home asks, so
+        // nothing covers it (14 December 2026).
+        .onChange(of: HandoverReview.shared.pending) { _, request in
+            guard request != nil else { return }
+            showsSettings = false
+            showsUpNext = false
+            showsMacSession = false
+        }
+        // Continue on Mac's question about the library.
+        .sheet(item: $runner.libraryPrompt, onDismiss: { runner.libraryPromptClosed() }) { LibraryChoiceSheet(prompt: $0) }
+        .onChange(of: listening.primary) { _, primary in
+            // The Mac's player in a sheet is for while the iPhone leads: it
+            // closes once its own Play has put the Mac first, and for
+            // nothing else. Up Next, Add to Library, the volume, or the
+            // iPhone pausing by itself leave it open (review §5).
+            if primary == .mac, let played = macSheetPlayedAt, Date().timeIntervalSince(played) < 15 {
+                showsMacSession = false
+            }
+            macSheetPlayedAt = nil
+        }
+        .onChange(of: decidedPrimary) { _, primary in
+            guard let primary else { return }
+            lastPrimary = primary
+            #if DEBUG
+            if ScreenshotMode.stagesPhone { return }
+            #endif
+            // For the widgets, when their own times can't tell.
+            if !model.isDemo { ListeningPrimary.save(primary) }
+        }
         // The capsule, the tap felt and spoken, or the alert, for Add to
         // Library: here, unless the Queue is in front and says it.
         .modifier(LibraryFeedback(songActions: songActions, isInFront: !showsUpNext))
+        .modifier(LibraryFeedback(songActions: phoneSongActions, isInFront: phoneLeads && !showsMacSession))
+        // This iPhone's song, the same way, while it leads.
+        .task(id: SongKey(phoneTrack, nil)) {
+            guard !model.isDemo else { return }
+            phoneSongActions.songChanged(to: phoneTrack)
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, scenePhase == .active else { return }
+            await phoneSongActions.follow(phoneTrack, source: nil)
+        }
         // Once per song, and again on coming back, so an add made in Apple
         // Music shows. Not for the demo's invented songs, not while songs are
         // skipped past (only once one has played a moment), and only while
@@ -145,11 +223,20 @@ struct HomeView: View {
             await songActions.follow(model.macTrack, source: model.macUpNext?.source)
         }
         .onChange(of: scenePhase) { _, phase in
+            // The widgets get the latest look at Apple Music here.
+            if phase != .active { phone.publishLatest() }
             guard phase == .active, !model.isDemo else { return }
             Task { await songActions.follow(model.macTrack, source: model.macUpNext?.source) }
+            if phoneTrack != nil { Task { await phoneSongActions.follow(phoneTrack, source: nil) } }
         }
         #if DEBUG
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-screenshotSettings") { showsSettings = true } }
+        .task {
+            // -screenshotMacSession: the Mac's player in its sheet, over this iPhone's session.
+            guard ProcessInfo.processInfo.arguments.contains("-screenshotMacSession") else { return }
+            try? await Task.sleep(for: .seconds(3))
+            showsMacSession = true
+        }
         .task {
             // -screenshotUpNext: the Up Next sheet, once the demo Mac has sent its queue.
             guard ProcessInfo.processInfo.arguments.contains("-screenshotUpNext") else { return }
@@ -197,23 +284,13 @@ struct HomeView: View {
             // Apple Music here has no change notice worth the wiring; once a
             // second is plenty for which handoff to offer.
             var tick = 0
-            // A change counts once it has held for two seconds, so Apple
-            // Music settling during a hand-over doesn't flicker the buttons
-            // (23 November 2026). A hand-over on Home sets it straight away.
-            var lastRead: PhoneNowPlaying?
-            var steadyReads = 0
+            // A change counts once it has held for two seconds
+            // (`PhoneListening.observe`); a hand-over sets it straight away.
             while !Task.isCancelled {
-                #if DEBUG
-                let fresh = ScreenshotMode.stagedPhone(macCatalogID: model.macTrack?.catalogID) ?? phoneMusic.nowPlaying()
-                #else
-                let fresh = phoneMusic.nowPlaying()
-                #endif
-                steadyReads = Self.sameMusic(fresh, lastRead) ? steadyReads + 1 : 0
-                lastRead = fresh
-                if tick == 0 || steadyReads >= 2 || Self.sameMusic(fresh, phoneNowPlaying) { phoneNowPlaying = fresh }
-                let access = phoneMusic.access
+                phone.observe(phone.readNow(macTrack: model.macTrack))
+                let access = phone.player.access
                 // The subscription once access is allowed, then every five minutes.
-                if access != appleMusicAccess || tick % 300 == 0 { canPlayCatalog = await phoneMusic.canPlayCatalog() }
+                if access != appleMusicAccess || tick % 300 == 0 { canPlayCatalog = await phone.player.canPlayCatalog() }
                 appleMusicAccess = access
                 tick += 1
                 try? await Task.sleep(for: .seconds(1))
@@ -236,12 +313,19 @@ struct HomeView: View {
                     .padding(.bottom, spacing.cardToPanel)
                     .transition(.opacity)
             }
-            NowPlayingPanel(attributes: attributes, mode: nowPlayingMode, songActions: songActions,
-                            // The Mac's queue isn't what plays while the iPhone has its song.
-                            showUpNext: nowPlayingMode == .onIPhone ? nil : { showsUpNext = true },
-                            attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
-                            liveWording: MacSessionWording.assess(connection: connection, macReportsSong: model.macTrack != nil,
-                                                                  isPlaying: attributes?.isPlaying == true))
+            if phoneLeads, let panel = phonePanel, let phoneAttributes {
+                // This iPhone's song in the Mac's song's place, in the same
+                // player (14 December 2026, unified Now Playing); Continue and
+                // the Mac's session are on the floor.
+                NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, phone: panel)
+                    .transition(.opacity)
+            } else {
+                NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
+                                showUpNext: { showsUpNext = true },
+                                attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
+                                liveWording: liveWording, emptyMentionsPhone: phoneIsReadable && !isDemoLayout)
+                    .transition(.opacity)
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { playerBlockHeight = $0 }
     }
@@ -256,21 +340,73 @@ struct HomeView: View {
                 Notice(symbol: nil, title: nil,
                        text: "With Second Chair on your Mac, move what’s playing to Apple Music on this iPhone, and back again.",
                        button: nil, action: nil)
-            } else if isLive {
-                ContinueListeningArea(player: phoneMusic, here: $phoneNowPlaying, status: continueListening,
-                                      allowAppleMusic: allowAppleMusic,
-                                      setUp: { onboarding.resume(.continueMusic) },
-                                      quiet: nowPlayingMode == .onIPhone)
+            } else if phoneLeads {
+                continueArea
+                // The Mac's session, below this iPhone's: its player opens
+                // from here. Without a song, the Mac's card if it has one.
+                if let mac = listening.mac {
+                    MacSessionRow(session: mac, artwork: model.artwork, connection: connection,
+                                  sameSongPosition: macSameSongPosition) { showsMacSession = true }
+                        .transition(.opacity)
+                } else if showsCard {
+                    connectionCard.transition(.opacity)
+                }
+            } else {
+                // Asleep, the Mac's last song can still continue here (review §11).
+                if isLive || macAway == .asleep { continueArea }
+                // Both playing, the Mac's leading: this iPhone's below.
+                if let iPhone = listening.iPhone, iPhone.isPlaying {
+                    PhoneSessionRow(session: iPhone, artwork: phoneArtwork)
+                        .transition(.opacity)
+                }
+                // Only while the player is turned off (first run, or after
+                // Stop Showing): opening Second Chair already shows it again
+                // and asks iOS to put it first, so a Refresh here repeated
+                // that. Refresh and Stop Showing stay in Settings
+                // (Alistair, 23 November 2026).
+                if !model.isNowPlayingEnabled {
+                    ShowOnLockScreenButton(enabled: attributes != nil && isLive, sessionIsActive: sessionIsActive)
+                        .transition(.opacity)
+                }
             }
-            // Only while the player is turned off (first run, or after
-            // Stop Showing): opening Second Chair already shows it again
-            // and asks iOS to put it first, so a Refresh here repeated
-            // that. Refresh and Stop Showing stay in Settings
-            // (Alistair, 23 November 2026).
-            if !model.isNowPlayingEnabled, nowPlayingMode != .onIPhone {
-                ShowOnLockScreenButton(enabled: attributes != nil && isLive, sessionIsActive: sessionIsActive)
-                    .transition(.opacity)
-            }
+        }
+    }
+
+    /// Where the Mac's song is, while this iPhone has the same song (after
+    /// a hand-over): the Mac's row needn't name the song again.
+    private var macSameSongPosition: TimeInterval? {
+        guard let mac = listening.mac, let iPhone = listening.iPhone, mac.track.isSameSong(as: iPhone.track),
+              let attributes else { return nil }
+        return attributes.elapsedTime
+    }
+
+    /// Continue Listening for the song that leads.
+    private var continueArea: some View {
+        ContinueListeningArea(runner: runner, listening: listening, macIsLive: isLive, macAwayReason: macAwayReason, macAway: macAway,
+                              status: continueListening, allowAppleMusic: allowAppleMusic,
+                              setUp: { onboarding.resume(.continueMusic) })
+    }
+
+    /// Why the Mac said it went, while it's away.
+    private var macAway: MacAway? {
+        if case .macOffline(_, let away) = connection { return away ?? .lost }
+        return nil
+    }
+
+    private var liveWording: MacSessionWording {
+        MacSessionWording.assess(connection: connection, macReportsSong: model.macTrack != nil,
+                                 isPlaying: attributes?.isPlaying == true)
+    }
+
+    /// Why Continue on Mac waits, under this iPhone's song.
+    private var macAwayReason: String? {
+        switch connection {
+        case .connected: nil
+        case .macOffline(_, away: .asleep): "Your Mac is asleep."
+        case .macOffline(_, away: .quit): "Second Chair isn’t open on your Mac."
+        case .macOffline: "Your Mac isn’t available right now."
+        case .connecting, .reconnecting: "Connecting to your Mac…"
+        case .disconnected, .failed: "Not connected to your Mac."
         }
     }
 
@@ -289,16 +425,12 @@ struct HomeView: View {
     /// Below the Mac's last song, where the remote was, so the song stays
     /// where it is; at the top when there's no song.
     private var cardInPanel: Bool { showsCard && !isDemoLayout && attributes?.track != nil }
-    private var cardAtTop: Bool { showsCard && !cardInPanel }
+    /// While this iPhone leads, the card goes with the Mac's player, in its
+    /// sheet, or on the floor when the Mac has no song.
+    private var cardAtTop: Bool { showsCard && !cardInPanel && !phoneLeads }
 
     /// The player shows its controls, which take the extra spacing.
-    private var showsControls: Bool {
-        guard attributes?.track != nil else { return false }
-        return switch nowPlayingMode {
-        case .live, .iPhonePlaysOther: true
-        case .onIPhone, .lastKnown: false
-        }
-    }
+    private var showsControls: Bool { phoneLeads ? phoneAttributes != nil : attributes?.track != nil && isLive }
 
     private struct SpacingInputs: Equatable {
         var viewport, block: CGFloat
@@ -318,7 +450,7 @@ struct HomeView: View {
         if !compact, !typeSize.isAccessibilitySize, showsControls, viewportHeight > 0, !HomeSpacingOption.isFixed {
             let plainBlock = playerBlockHeight - extraSpacing
             let spare = viewportHeight - spacing.topPadding - spacing.bottomPadding - plainBlock
-                - spacing.minAboveContinue - twoContinueActions
+                - spacing.minAboveContinue - twoContinueActions - (phoneLeads && listening.mac != nil ? macRow : 0)
             target = HomeSpacing.extra(spare: spare)
         }
         if target != extraSpacing {
@@ -346,34 +478,50 @@ struct HomeView: View {
         }
     }
 
-    /// Same song, same playing or paused: only the position differs.
-    private static func sameMusic(_ a: PhoneNowPlaying?, _ b: PhoneNowPlaying?) -> Bool {
-        a?.isPlaying == b?.isPlaying && a?.catalogID == b?.catalogID && a?.title == b?.title
-    }
-
     /// Dark over the song's artwork, as Apple Music's player is; otherwise
     /// the system's. The Up Next sheet takes it too.
     private var homeScheme: ColorScheme {
-        showsArtworkBackground && model.artwork != nil && HomeBackground.style != .none ? .dark : colorScheme
+        backgroundArtwork != nil && HomeBackground.style != .none ? .dark : colorScheme
     }
 
-    /// The artwork goes behind Home whenever there's a song, greyed (below)
-    /// when it isn't what's playing.
-    private var showsArtworkBackground: Bool {
-        guard attributes?.track != nil else { return false }
-        switch nowPlayingMode {
-        case .live: return true
-        case .onIPhone, .iPhonePlaysOther, .lastKnown: return HomeBackground.mutedStyle != .hide
+    /// The leading session's cover, in full colour: never greyed, whichever
+    /// device has it (14 December 2026; until then the Mac's cover went grey
+    /// while the iPhone played).
+    private var backgroundArtwork: CGImage? {
+        switch listening.primary {
+        case .mac?: attributes?.track != nil ? model.artwork : nil
+        case .iPhone?: phoneArtwork
+        case nil: nil
         }
     }
 
-    /// While the phone has the music, or the Mac can't be reached, the Mac's
-    /// song is greyed out, and so is its background.
-    private var backgroundMuted: Bool {
-        switch nowPlayingMode {
-        case .onIPhone, .iPhonePlaysOther, .lastKnown: true
-        case .live: false
-        }
+    /// This iPhone's cover. The Mac's song, as just after Continue on
+    /// iPhone, has its cover here already.
+    private var phoneArtwork: CGImage? {
+        guard let iPhone = listening.iPhone else { return nil }
+        if let artwork = phone.artwork, phone.artworkKey == iPhone.track.key { return artwork }
+        if let mac = listening.mac, iPhone.track.isSameSong(as: mac.track) { return model.artwork }
+        return nil
+    }
+
+    /// This iPhone's song for the player, as the Mac's state is.
+    private var phoneAttributes: MacPlaybackAttributes? {
+        guard let session = listening.iPhone else { return nil }
+        return PhonePlayback.attributes(for: session, read: phone.nowPlaying, readAt: phone.readAt)
+    }
+
+    private var phonePanel: PhonePanel? {
+        guard let session = listening.iPhone else { return nil }
+        return PhonePanel(artwork: phoneArtwork, label: session.label,
+                          seek: { phone.seek(to: $0) }, transport: { phone.control($0) })
+    }
+
+    /// This iPhone's song for Add to Library: its Apple Music ID is the
+    /// one Music plays.
+    private var phoneTrack: TrackMetadata? {
+        guard phoneLeads, let track = listening.iPhone?.track else { return nil }
+        return TrackMetadata(id: track.key, title: track.title, artist: track.artist, album: track.album,
+                             duration: track.duration ?? 0, catalogID: track.catalogID)
     }
 
     private var connection: ConnectionState {
@@ -409,32 +557,65 @@ struct HomeView: View {
         reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.45)
     }
 
-    private var nowPlayingMode: NowPlayingMode {
-        if !isLive { return .lastKnown }
-        guard iPhoneIsPlaying else { return .live }
-        return iPhoneHasMacSong ? .onIPhone : .iPhonePlaysOther(phoneNowPlaying?.title)
+    // MARK: Listening (14 December 2026)
+
+    /// The primary kept for a tie. Staged screenshots start without one,
+    /// whatever the simulator's real widgets last saved.
+    private static var savedPrimary: ListeningDevice? {
+        #if DEBUG
+        if ScreenshotMode.stagesPhone { return nil }
+        #endif
+        return ListeningPrimary.load()
     }
 
-    /// Apple Music on this iPhone plays while the Mac doesn't (17 November
-    /// 2026). Read once a second, like the rest of Home's view of it.
-    private var iPhoneIsPlaying: Bool {
-        // Just after a hand-over lands, where the music went (HandoffMoment).
-        if let assumed = HandoffMoment.shared.assumesPhonePlays { return assumed }
-        guard attributes?.isPlaying != true else { return false }
-        #if DEBUG
-        if ScreenshotMode.iPhonePlaying { return true }
-        #endif
-        return phoneNowPlaying?.isPlaying == true
+    /// Both sessions, and which leads.
+    private var listening: ListeningState {
+        composition.state(previous: lastPrimary)
     }
 
-    /// The iPhone plays the Mac's current song, as Continue on iPhone leaves it.
-    private var iPhoneHasMacSong: Bool {
-        if HandoffMoment.shared.assumesPhonePlays == true { return true }
-        #if DEBUG
-        if ScreenshotMode.iPhonePlaying { return true }
-        #endif
-        return model.macQueuePosition(of: phoneNowPlaying?.catalogID) == 0
+    private var phoneLeads: Bool { listening.primary == .iPhone }
+
+    /// Which leads, once both sessions are known: the one kept for a tie.
+    private var decidedPrimary: ListeningDevice? {
+        SessionComposition.decided(listening)
     }
+
+    /// Apple Music here can be read, so its song would show on Home.
+    private var phoneIsReadable: Bool {
+        #if DEBUG
+        // The simulator can't grant Apple Music: screenshots show it allowed.
+        if ScreenshotMode.isOn { return true }
+        #endif
+        return appleMusicAccess == .allowed
+    }
+
+    /// Home's sessions from the Mac's state, Apple Music here and a
+    /// hand-over that has just landed (`SessionComposition`, 14 December 2026).
+    private var composition: SessionComposition {
+        SessionComposition(mac: macReading, phone: isDemoLayout ? nil : phone.session, phoneSteadyAt: phone.steadyAt,
+                           phoneActivity: phone.activity, assumption: HandoffMoment.shared.assumption,
+                           waitingForMac: launching && model.pairedMac != nil && model.attributes == nil, now: Date())
+    }
+
+    /// The Mac's song as the listening state sees it.
+    private var macReading: SessionComposition.Mac? {
+        guard let attributes, let track = attributes.track else { return nil }
+        let freshness: DeviceFreshness = if isLive {
+            .live
+        } else if case .macOffline(_, let away) = connection {
+            .unavailable(away)
+        } else {
+            .stale
+        }
+        return SessionComposition.Mac(track: ListeningTrack(title: track.title, artist: track.artist, album: track.album,
+                                                            catalogID: model.macTrack?.catalogID,
+                                                            duration: track.duration > 0 ? track.duration : nil),
+                                      isPlaying: attributes.isPlaying, revision: attributes.revision, freshness: freshness,
+                                      activity: model.macActivity)
+    }
+
+    private var macSession: DeviceSession? { composition.macSession }
+    private var phoneSession: DeviceSession? { composition.phoneSession }
 
     /// Whether there's a session, or in a development build's screenshots
     /// what `-screenshotNowPlaying` asks for (the simulator has none).
@@ -455,9 +636,9 @@ struct HomeView: View {
     /// Asks for Apple Music access, or, once refused, opens Settings.
     private func allowAppleMusic(canAsk: Bool) async {
         if canAsk {
-            _ = await phoneMusic.requestAccess()
-            appleMusicAccess = phoneMusic.access
-            canPlayCatalog = await phoneMusic.canPlayCatalog()
+            _ = await phone.player.requestAccess()
+            appleMusicAccess = phone.player.access
+            canPlayCatalog = await phone.player.canPlayCatalog()
         } else if let url = URL(string: UIApplication.openSettingsURLString) {
             openURL(url)
         }
@@ -607,19 +788,9 @@ struct HomeBackground: View {
 
     let artwork: CGImage?
     let style: Style
-    /// Greyed and darker, as the artwork is while the iPhone has the music.
+    /// Greyed and darker. Unused since 14 December 2026 (adaptive
+    /// listening): the background is always the leading session's own.
     var muted = false
-
-    enum MutedStyle: String { case grey, hide }
-    /// `-homeBackgroundMuted grey|hide` in development builds; grey by default.
-    static var mutedStyle: MutedStyle {
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if let at = arguments.firstIndex(of: "-homeBackgroundMuted"), arguments.count > at + 1,
-           let style = MutedStyle(rawValue: arguments[at + 1]) { return style }
-        #endif
-        return .grey
-    }
 
     /// `-homeBackground artwork|colour|none` in development builds; artwork by default.
     static var style: Style {

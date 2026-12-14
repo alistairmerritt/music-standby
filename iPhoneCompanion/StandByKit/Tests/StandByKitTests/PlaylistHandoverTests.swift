@@ -380,7 +380,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let clock = MutableClock()
         let memory = HandoverMemory(load: { nil }, save: { _ in }, loadPlaylist: { remembering }, savePlaylist: { _ in },
                                     loadAlbum: { rememberingAlbum })
-        let remote = MacRemote(client: relay, now: { clock.now }, sleep: { clock.advance($0) }, memory: memory)
+        let remote = MacRemote(client: relay, gate: HandoverGate(), now: { clock.now }, sleep: { clock.advance($0) }, memory: memory)
         try await remote.read()
         return await remote.handover().sendBackToMac(with: phone)
     }
@@ -524,7 +524,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let setting = setting ?? Setting(preference)
         let memory = HandoverMemory(load: { nil }, save: { _ in }, libraryPreference: { setting.preference },
                                     saveLibraryPreference: { setting.preference = $0; setting.saved.append($0) })
-        let remote = MacRemote(client: relay, now: { clock.now }, sleep: { clock.advance($0) }, memory: memory)
+        let remote = MacRemote(client: relay, gate: HandoverGate(), now: { clock.now }, sleep: { clock.advance($0) }, memory: memory)
         try await remote.read()
         var handover = remote.handover()
         if let record { handover.widgetDefaults = record }
@@ -955,7 +955,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         phone.shufflingLibrary = true
         let clock = MutableClock()
         let memory = HandoverMemory(load: { nil }, save: { _ in }, loadQueued: { ["1000000418", "555"] })
-        let remote = MacRemote(client: relay, now: { clock.now }, sleep: { clock.advance($0) }, memory: memory)
+        let remote = MacRemote(client: relay, gate: HandoverGate(), now: { clock.now }, sleep: { clock.advance($0) }, memory: memory)
         try await remote.read()
         #expect(await remote.handover().sendBackToMac(with: phone) == .sentBack)
         let sent = await relay.sent.map(\.command)

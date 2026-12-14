@@ -192,6 +192,8 @@ struct Harness {
             now: { clock.now },
             sleep: { try await sleeper.sleep($0) }
         )
+        // Its own, so tests running side by side never turn each other away.
+        model.handoverGate = HandoverGate()
     }
 
     /// Runs the event loop and waits until the transport has been subscribed.

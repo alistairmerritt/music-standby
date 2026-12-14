@@ -57,9 +57,22 @@ import Testing
         snapshot.macConnected = false
         snapshot.macAway = .asleep
         #expect(snapshot.phase(at: t0) == .macAway(.asleep))
-        #expect(snapshot.changeDates(after: t0).isEmpty)
+        #expect(snapshot.phase(at: t0.addingTimeInterval(86_400)) == .macAway(.asleep), "the words stay what was last heard")
         snapshot.macAway = nil
         #expect(snapshot.phase(at: t0) == .macAway(.lost))
+    }
+
+    /// Review §10: known away, or away long ago and maybe back.
+    @Test func aMacAwayLongAgoMayBeBack() {
+        var snapshot = paused()
+        #expect(snapshot.macAvailability(at: t0) == .available)
+        snapshot.macConnected = false
+        snapshot.macAway = .asleep
+        let known = snapshot.updatedAt.addingTimeInterval(WidgetSnapshot.awayKnownFor)
+        #expect(snapshot.macAvailability(at: known.addingTimeInterval(-1)) == .away(.asleep))
+        #expect(snapshot.macAvailability(at: known) == .mayBeBack(.asleep))
+        #expect(snapshot.changeDates(after: snapshot.updatedAt) == [known], "the widget redraws when it may be back")
+        #expect(snapshot.changeDates(after: known).isEmpty)
     }
 
     @Test func onIPhoneAndNothingPlayingDoNotAge() {

@@ -53,6 +53,10 @@ public final class AppModel {
     /// This Mac has sent its Up Next at least once. Macs from before Up Next
     /// never do, so Home's row stops waiting for theirs.
     public private(set) var macSendsUpNext = false
+    /// When the Mac's music last moved, from the Mac's own times (14
+    /// December 2026, adaptive listening): for which session Home leads
+    /// with, the Mac's or this iPhone's. See `DeviceActivity.mac`.
+    public private(set) var macActivity: DeviceActivity?
     /// The queue's controls sent but not yet seen in the Mac's state
     /// (7 December 2026). The queue shows them done at once.
     private var pendingQueue: [PendingQueueAction] = []
@@ -114,6 +118,9 @@ public final class AppModel {
         commandsFromSystem = existingCommands
         handledCommandIDs = Set(existingCommands.map(\.id))
         pushTokens = registrar.current()
+        // What the app and the Now Playing extension last worked out, so a
+        // relaunch keeps it. The demo's invented Mac starts afresh.
+        if !isDemo { macActivity = WidgetSnapshot.load()?.activity }
     }
 
     /// Drains the transport until cancelled. Safe to call again afterwards: each
@@ -374,8 +381,10 @@ public final class AppModel {
     public func continueOnPhone(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                                 within: TimeInterval? = nil,
                                 from source: HandoverSource = .app,
+                                expecting expected: ListeningTrack? = nil,
                                 arrived: (@MainActor () -> Void)? = nil) async -> ContinueOutcome {
-        await handover.continueOnPhone(with: player, timeout: timeout, within: within, from: source, arrived: arrived)
+        await handover.continueOnPhone(with: player, timeout: timeout, within: within, from: source,
+                                       expecting: expected, arrived: arrived)
     }
 
     /// How many songs ahead in the Mac's queue this catalogue ID is: 0 for
@@ -392,10 +401,15 @@ public final class AppModel {
     /// the library (`LibraryChoice.swift`).
     public func sendBackToMac(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                               from source: HandoverSource = .app,
+                              expecting expected: ListeningTrack? = nil,
                               askLibrary: LibraryAsker? = nil,
                               arrived: (@MainActor () -> Void)? = nil) async -> SendBackOutcome {
-        await handover.sendBackToMac(with: player, timeout: timeout, from: source, askLibrary: askLibrary, arrived: arrived)
+        await handover.sendBackToMac(with: player, timeout: timeout, from: source, expecting: expected,
+                                     askLibrary: askLibrary, arrived: arrived)
     }
+
+    /// One hand-over at a time: the app's, unless a test gives its own.
+    @ObservationIgnored public var handoverGate: HandoverGate = .shared
 
     /// The handover steps, reading the Mac through this model's transport.
     private var handover: Handover {
@@ -408,6 +422,7 @@ public final class AppModel {
             sleep: sleep,
             memory: .defaults(defaults)
         )
+        handover.gate = handoverGate
         handover.macAway = { [weak self] in
             guard case .macOffline(_, let away) = self?.connection else { return nil }
             return away ?? .lost
@@ -579,6 +594,9 @@ public final class AppModel {
         latestMessage = message
         macTrack = message.track
         macIsPlaying = message.state == .playing
+        macActivity = DeviceActivity.mac(after: macActivity, playing: macIsPlaying,
+                                         trackKey: WidgetSnapshot.activityKey(title: message.track?.title, artist: message.track?.artist),
+                                         position: message.elapsedTime, capturedAt: message.capturedAt)
         updateUpNext(from: message)
         macMusicConnection = message.musicConnection
         outputs = message.outputs ?? []

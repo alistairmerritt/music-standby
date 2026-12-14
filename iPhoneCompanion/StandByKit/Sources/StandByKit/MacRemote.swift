@@ -13,16 +13,20 @@ public final class MacRemote {
     private let now: @Sendable () -> Date
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     private let memory: HandoverMemory
+    /// One hand-over at a time: the app's, unless a test gives its own.
+    private let gate: HandoverGate
     /// The relay's state as last read. Nil until the first read.
     public private(set) var state: SessionState?
 
     public init(
         client: any Client,
+        gate: HandoverGate = .shared,
         now: @escaping @Sendable () -> Date = { Date() },
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         memory: HandoverMemory = .none
     ) {
         self.client = client
+        self.gate = gate
         self.now = now
         self.sleep = sleep
         self.memory = memory
@@ -106,6 +110,7 @@ public final class MacRemote {
             sleep: sleep,
             memory: memory
         )
+        handover.gate = gate
         // Without the Mac (asleep, closed or gone): from the relay's last state.
         handover.macAway = { [self] in
             guard let state, !state.macConnected else { return nil }

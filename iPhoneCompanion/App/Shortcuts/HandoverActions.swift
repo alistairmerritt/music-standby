@@ -63,6 +63,8 @@ struct ContinueOnIPhoneIntent: AppIntent {
         switch outcome {
         case .continued: (value, dialog) = (.continued, "Continuing on your iPhone.")
         case .macStillPlaying: (value, dialog) = (.continuedMacStillPlaying, "Playing on your iPhone, but your Mac didn’t pause.")
+        // Only the song that moved pauses (14 December 2026).
+        case .continuedMacMovedOn: (value, dialog) = (.continuedMacStillPlaying, IntentDialog(stringLiteral: ContinueOutcome.macMovedOnMessage))
         // Nothing new on the Mac since the last time, as on the next drive
         // with a CarPlay automation: carry on with what the phone has.
         case .resumedHere: (value, dialog) = (.resumedOnIPhone, "Continuing where your iPhone left off.")
@@ -73,6 +75,11 @@ struct ContinueOnIPhoneIntent: AppIntent {
         case .unavailable: throw ShortcutError("Nothing on your Mac can be continued here. The song has to be in Apple Music.")
         case .notAllowed: throw ShortcutError("Allow access to Apple Music in Settings to continue listening on your iPhone.")
         case .didNotStart: throw ShortcutError(ContinueOutcome.didNotStartMessage(here: player.nowPlaying()))
+        case .busy: throw ShortcutError(HandoverGate.busyMessage)
+        // Only with a song to expect, which an action doesn't give.
+        case .songChanged: throw ShortcutError("Your Mac is playing another song now. Try again.")
+        // Only for widgets: an action replaces, as its description says.
+        case .wouldReplace: throw ShortcutError("Nothing was moved.")
         }
         guard opensMusic else { return .result(value: value, dialog: dialog) }
         return .result(value: value, opensIntent: OpenURLIntent(SystemMusicPhonePlayer.appURL), dialog: dialog)
@@ -105,11 +112,18 @@ struct ContinueOnMacIntent: AppIntent {
         switch outcome.outcome {
         case .sentBack: return .result(value: .continuedOnMac, dialog: "Continuing on your Mac.")
         case .sentAsStation: return .result(value: .continuedAsStation, dialog: "Continuing on your Mac with a station from this song.")
+        // Only the song that moved pauses (14 December 2026).
+        case .sentKeptHere(let asStation):
+            return .result(value: asStation ? .continuedAsStation : .continuedOnMac, dialog: IntentDialog(stringLiteral: SendBackOutcome.keptHereMessage))
+        case .macPlaysOther: throw ShortcutError(SendBackOutcome.macPlaysOtherMessage + stillHere)
+        case .wouldReplace: throw ShortcutError("Nothing was moved.")
         case .nothingPlayingHere: throw ShortcutError("Nothing is playing in Apple Music on your iPhone.")
         case .macRefused: throw ShortcutError("Couldn’t start playback on your Mac." + stillHere)
         case .macDidNotStart: throw ShortcutError("Your Mac didn’t respond. Try again." + stillHere)
         // Only where someone is asked, which an action never is.
         case .cancelled, .needsLibraryChoice, .libraryAddFailed: throw ShortcutError("Nothing was moved.")
+        case .busy: throw ShortcutError(HandoverGate.busyMessage)
+        case .songChanged: throw ShortcutError("Your iPhone has moved on to another song. Try again.")
         }
     }
 }

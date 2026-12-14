@@ -12,7 +12,7 @@ import Testing
 
     @Test func sendsUnderTheSessionItReadOnce() async throws {
         let relay = FakeRelay(state(session: "s1"))
-        let remote = MacRemote(client: relay)
+        let remote = MacRemote(client: relay, gate: HandoverGate())
         try await remote.run(.next)
         try await remote.seek(to: 120)
         try await remote.setVolume(0.3)
@@ -27,7 +27,7 @@ import Testing
     @Test func aSessionThatChangedGetsOneFreshReadAndOneMoreTry() async throws {
         let relay = FakeRelay(state(session: "old"))
         await relay.setCurrentSession("new")
-        let remote = MacRemote(client: relay)
+        let remote = MacRemote(client: relay, gate: HandoverGate())
         try await remote.run(.pause)
         #expect(await relay.sent.map(\.sessionID) == ["old", "new"])
         #expect(await relay.reads == 2)
@@ -35,7 +35,7 @@ import Testing
 
     @Test func sendsNothingWithoutAConnectedMac() async throws {
         let offline = FakeRelay(state(connected: false))
-        await #expect(throws: TransportError.notConnected) { try await MacRemote(client: offline).run(.play) }
+        await #expect(throws: TransportError.notConnected) { try await MacRemote(client: offline, gate: HandoverGate()).run(.play) }
         #expect(await offline.sent.isEmpty)
     }
 
@@ -43,7 +43,7 @@ import Testing
     /// Continue from iPhone failed in half a second (16 November 2026).
     @Test func withoutASessionItSendsNamingNone() async throws {
         let noSession = FakeRelay(state(session: nil))
-        try await MacRemote(client: noSession).run(.play)
+        try await MacRemote(client: noSession, gate: HandoverGate()).run(.play)
         let sent = await noSession.sent
         #expect(sent.map(\.command.kind) == [.play])
         #expect(sent.first?.sessionID == nil)
@@ -52,21 +52,21 @@ import Testing
     @Test func aRefusalFromTheMacIsAnError() async throws {
         let relay = FakeRelay(state())
         await relay.refuse(with: .commandFailed)
-        await #expect(throws: TransportError.commandRejected(.commandFailed)) { try await MacRemote(client: relay).run(.next) }
+        await #expect(throws: TransportError.commandRejected(.commandFailed)) { try await MacRemote(client: relay, gate: HandoverGate()).run(.next) }
     }
 
     @Test func playOrPauseFollowsTheMac() async throws {
         let playing = FakeRelay(state(playback: message(state: .playing)))
-        #expect(try await MacRemote(client: playing).playOrPause() == .pause)
+        #expect(try await MacRemote(client: playing, gate: HandoverGate()).playOrPause() == .pause)
         let paused = FakeRelay(state(playback: message(state: .paused)))
-        #expect(try await MacRemote(client: paused).playOrPause() == .play)
+        #expect(try await MacRemote(client: paused, gate: HandoverGate()).playOrPause() == .play)
         let stopped = FakeRelay(state(playback: nil))
-        #expect(try await MacRemote(client: stopped).playOrPause() == .play)
+        #expect(try await MacRemote(client: stopped, gate: HandoverGate()).playOrPause() == .play)
     }
 
     @Test func valuesAreKeptInRange() async throws {
         let relay = FakeRelay(state())
-        let remote = MacRemote(client: relay)
+        let remote = MacRemote(client: relay, gate: HandoverGate())
         try await remote.setVolume(1.4)
         try await remote.setVolume(-1)
         try await remote.seek(to: -5)
@@ -76,7 +76,7 @@ import Testing
 
     @Test func aJumpPastTheEndOfTheSongIsRefused() async throws {
         let relay = FakeRelay(state(playback: message()))   // a 200 s song
-        let remote = MacRemote(client: relay)
+        let remote = MacRemote(client: relay, gate: HandoverGate())
         await #expect(throws: MacRemoteError.pastTheEnd(200)) { try await remote.seek(to: 1800) }
         await #expect(throws: MacRemoteError.pastTheEnd(200)) { try await remote.seek(to: 200) }
         try await remote.seek(to: 199)
@@ -92,7 +92,7 @@ import Testing
         playing.upNext = [QueuedTrack(catalogID: "1000000994", title: "Ticket Hall", artist: "Polly Atlas", duration: 312)]
         let relay = FakeRelay(state(playback: playing))
         let twelveSecondsLater = playing.capturedAt.addingTimeInterval(12)
-        let remote = MacRemote(client: relay, now: { twelveSecondsLater })
+        let remote = MacRemote(client: relay, gate: HandoverGate(), now: { twelveSecondsLater })
         try await remote.read()
         let phone = FakePhoneMusic()
         #expect(await remote.handover().continueOnPhone(with: phone) == .continued)
@@ -107,7 +107,7 @@ import Testing
         var song = track()
         song.catalogID = "1000000994"
         let relay = FakeRelay(state(playback: message(state: .paused, track: song)))
-        let remote = MacRemote(client: relay, sleep: { _ in })
+        let remote = MacRemote(client: relay, gate: HandoverGate(), sleep: { _ in })
         try await remote.read()
         let phone = FakePhoneMusic()
         phone.current = PhoneNowPlaying(catalogID: "1000000994", position: 61, isPlaying: true)
@@ -209,7 +209,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
     }
 
     private func remote(_ relay: FakeRelay, after seconds: TimeInterval) async throws -> MacRemote {
-        let remote = MacRemote(client: relay, now: { handoverStart.addingTimeInterval(seconds) }, sleep: { _ in }, memory: memory)
+        let remote = MacRemote(client: relay, gate: HandoverGate(), now: { handoverStart.addingTimeInterval(seconds) }, sleep: { _ in }, memory: memory)
         try await remote.read()
         return remote
     }
@@ -294,7 +294,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
     }
 
     private func continueHere(_ relay: FakeRelay, _ phone: FakePhoneMusic) async throws -> ContinueOutcome {
-        let remote = MacRemote(client: relay, sleep: { _ in })
+        let remote = MacRemote(client: relay, gate: HandoverGate(), sleep: { _ in })
         try await remote.read()
         return await remote.handover().continueOnPhone(with: phone)
     }
@@ -317,7 +317,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
         let relay = FakeRelay(SessionState(sessionID: "s1", mac: PairedMac(id: "a", name: "Studio Mac"), macConnected: false,
                                            macAway: .asleep, playback: playback, attributes: nil))
         let phone = FakePhoneMusic()
-        let remote = MacRemote(client: relay, sleep: { _ in })
+        let remote = MacRemote(client: relay, gate: HandoverGate(), sleep: { _ in })
         try await remote.read()
         #expect(await remote.handover().continueOnPhone(with: phone, within: 15) == .continuedWithoutMac(.asleep))
         #expect(phone.asked.first?.ids.first == "1000000418")
@@ -338,7 +338,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
                                            macAway: .asleep, playback: playback, attributes: nil))
         let phone = FakePhoneMusic()
         phone.catalog = [CatalogCandidate(id: "901", title: "Outside One", artist: "Band", duration: 200)]
-        let remote = MacRemote(client: relay, sleep: { _ in })
+        let remote = MacRemote(client: relay, gate: HandoverGate(), sleep: { _ in })
         try await remote.read()
         #expect(await remote.handover().continueOnPhone(with: phone, within: 15) == .continuedWithoutMac(.asleep))
         #expect(phone.appleMusicAsked.isEmpty)
@@ -408,7 +408,7 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
 
     private func handBack(_ relay: FakeRelay, _ phone: FakePhoneMusic) async throws -> SendBackOutcome {
         let clock = MutableClock()
-        let remote = MacRemote(client: relay, now: { clock.now }, sleep: { clock.advance($0) })
+        let remote = MacRemote(client: relay, gate: HandoverGate(), now: { clock.now }, sleep: { clock.advance($0) })
         try await remote.read()
         return await remote.handover().sendBackToMac(with: phone)
     }
