@@ -55,9 +55,10 @@ struct SessionChip: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
+        // The button's own label, so VoiceOver finds one button, not a
+        // second one named for the device's symbol (found on an iPhone,
+        // 14 December 2026).
         .accessibilityLabel("\(session.label): \(session.track.title), \(session.track.artist)")
-        .accessibilityAddTraits(.isButton)
     }
 }
 
