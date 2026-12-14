@@ -7,6 +7,9 @@ struct MusicStandByApp: App {
     @Environment(\.scenePhase) private var scenePhase
     private var model: AppModel { appDelegate.model }
 
+    /// "iPhone" or "iPad" in Second Chair's words (14 December 2026).
+    init() { ThisDevice.adopt(model: UIDevice.current.model) }
+
     var body: some Scene {
         WindowGroup {
             RootView()

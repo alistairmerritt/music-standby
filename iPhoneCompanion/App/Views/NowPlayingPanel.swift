@@ -16,6 +16,34 @@ enum NowPlayingMode: Equatable {
     case lastKnown
 }
 
+/// The panel as a column of Home's wider layouts (14 December 2026): its
+/// type a step or two larger than the portrait panel's, as the song is read
+/// from further away.
+struct WidePlayer: Equatable {
+    enum Scale: Equatable {
+        /// An iPhone on its side.
+        case landscape
+        /// An iPad, an open iPhone Duo, a large window.
+        case expanded
+    }
+
+    var scale: Scale
+    /// The volume row; left out on an iPhone on its side.
+    var volume: Bool
+    /// The Mac's Up Next line; on a short screen, a button in the label's row instead.
+    var upNext: Bool
+    /// An iPhone on its side, with the artwork beside the song: the song a
+    /// little smaller to fit beside it.
+    var besideArtwork = false
+
+    var titleFont: Font { scale == .landscape ? .title.weight(.semibold) : .largeTitle.weight(.semibold) }
+    var artistFont: Font { scale == .landscape ? .title2 : .title }
+    var albumFont: Font { scale == .landscape ? .title3 : .title2 }
+    var titleLines: Int { scale == .landscape ? 1 : 2 }
+    var labelToTitle: CGFloat { scale == .landscape ? 0 : 6 }
+    var songToControls: CGFloat { scale == .landscape ? 14 : 28 }
+}
+
 /// This iPhone's Apple Music, when the panel stands for it (14 December
 /// 2026): its cover and where it plays, and Apple Music's own player behind
 /// the controls.
@@ -61,12 +89,27 @@ struct NowPlayingPanel: View {
     var onTransport: ((CommandKind) -> Void)? = nil
     /// This iPhone's player, in place of the Mac's.
     var phone: PhonePanel? = nil
+    /// Home's wider layouts (14 December 2026): the song and its controls
+    /// as a column beside or below the artwork, which Home draws.
+    var wide: WidePlayer? = nil
+    /// On a wide layout, at the end of the label's row: Home's own buttons.
+    var labelAccessory: AnyView? = nil
+    /// An iPhone on its side: Home's row below the controls, spaced with
+    /// the rest (Continue Listening's).
+    var footer: AnyView? = nil
+    /// An iPhone on its side: the song as large as StandBy's.
+    @ScaledMetric(relativeTo: .largeTitle) private var standTitle: CGFloat = 44
+    @ScaledMetric(relativeTo: .title2) private var standArtist: CGFloat = 26
+    @ScaledMetric(relativeTo: .largeTitle) private var besideTitle: CGFloat = 34
+    @ScaledMetric(relativeTo: .title2) private var besideArtist: CGFloat = 22
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
 
     var body: some View {
-        if let attributes, let track = attributes.track {
+        if let wide, let attributes, let track = attributes.track {
+            wideColumn(attributes: attributes, track: track, wide: wide)
+        } else if let attributes, let track = attributes.track {
             VStack(alignment: .leading, spacing: spacing.songToControls) {
                 header(track: track)
                 switch mode {
@@ -127,7 +170,8 @@ struct NowPlayingPanel: View {
     ///
     /// 8 December 2026: wider gaps (`HomeSpacing`), with a little more on a
     /// tall screen.
-    private func controls(attributes: MacPlaybackAttributes, track: SessionTrack) -> some View {
+    private func controls(attributes: MacPlaybackAttributes, track: SessionTrack, volume showsVolume: Bool = true,
+                          upNext showsUpNextLine: Bool = true) -> some View {
         let transportGap = spacing.transportGap
         return VStack(spacing: 0) {
             SeekBar(attributes: attributes, duration: track.duration) { seconds in
@@ -141,7 +185,10 @@ struct NowPlayingPanel: View {
                 Task { await model.send(kind) }
             }
             .padding(.top, transportGap)
-            if phone != nil {
+            if !showsVolume {
+                // An iPhone on its side: the side buttons are the volume, and
+                // the room goes to the song.
+            } else if phone != nil {
                 // The system's own volume, which an app may only offer, never set.
                 SystemVolumeRow()
                     .padding(.top, max(0, seekBarHeight - 12 + transportGap - 16))
@@ -155,7 +202,7 @@ struct NowPlayingPanel: View {
                 // 16 into its 32. Measured, so it holds at every text size.
                 .padding(.top, max(0, seekBarHeight - 12 + transportGap - 16))
             }
-            if let showUpNext {
+            if let showUpNext, showsUpNextLine {
                 // Clear of the volume's touch, which ends 6 points past its 32.
                 // Without a volume, its share of the extra goes here.
                 UpNextLine(action: showUpNext)
@@ -167,6 +214,127 @@ struct NowPlayingPanel: View {
     private func song(track: SessionTrack) -> some View {
         SongBlock(artwork: cover, artworkSize: spacing.artwork, title: track.title, artist: track.artist,
                   album: track.album, label: label, labelOverhang: labelOverhang, quiet: mode == .lastKnown)
+    }
+
+    // MARK: Wide layouts (14 December 2026)
+
+    /// The label, the song in larger type for reading across a room, then
+    /// the same controls as the column's. The artwork is Home's to place.
+    @ViewBuilder
+    private func wideColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
+        if wide.scale == .landscape {
+            centredColumn(attributes: attributes, track: track, wide: wide)
+        } else {
+            sideColumn(attributes: attributes, track: track, wide: wide)
+        }
+    }
+
+    /// An iPhone on its side (14 December 2026, from review): the title and
+    /// artist large and centred, as StandBy shows a song, with room around
+    /// them; then the position and the transport. Beside the artwork, or
+    /// alone with the artwork colouring the background (a setting). The
+    /// spare height is shared out evenly, so Home must give the panel a
+    /// height.
+    private func centredColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                if let wideLabel { wideLabel.layoutPriority(-1) }
+                Spacer(minLength: 0)
+                if let labelAccessory { labelAccessory }
+            }
+            .frame(minHeight: 44)
+            // The buttons are 36 points to the eye in 44 to the finger: up by
+            // the difference, so what's seen starts level with the artwork.
+            .padding(.top, wide.besideArtwork ? -4 : 0)
+            Spacer(minLength: 8)
+            VStack(spacing: 6) {
+                Text(track.title)
+                    .font(.system(size: wide.besideArtwork ? besideTitle : standTitle, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(track.artist)
+                    .font(.system(size: wide.besideArtwork ? besideArtist : standArtist))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+            .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            switch mode {
+            case .live:
+                controls(attributes: attributes, track: track, volume: false, upNext: false)
+                    .frame(maxWidth: 560)
+                    .transition(.blurReplace)
+            case .lastKnown:
+                if let attentionCard {
+                    attentionCard.frame(maxWidth: 560).transition(.opacity)
+                }
+            }
+            if let footer {
+                Spacer(minLength: 8)
+                footer
+            }
+        }
+    }
+
+    private func sideColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                // The label gives way to the buttons beside it: it wraps,
+                // as the column's does.
+                if let wideLabel { wideLabel.layoutPriority(-1) }
+                Spacer(minLength: 0)
+                if let labelAccessory { labelAccessory }
+            }
+            .frame(minHeight: 44)
+            // The buttons are 36 points to the eye in 44 to the finger: up
+            // by the difference, so what's seen starts level with the
+            // artwork's top.
+            .padding(.top, -4)
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title)
+                        .font(wide.titleFont)
+                        .lineLimit(wide.titleLines)
+                        .minimumScaleFactor(0.85)
+                    Text(track.artist)
+                        .font(wide.artistFont)
+                        .lineLimit(1)
+                    if !track.album.isEmpty {
+                        Text(track.album)
+                            .font(wide.albumFont)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .padding(.top, 2)
+                    }
+                }
+                .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                if let songActions, mode != .lastKnown {
+                    LibraryButton(state: songActions.libraryControl(for: track.id)) { [trackID = track.id] in
+                        Task { await songActions.addToLibrary(expecting: trackID) }
+                    }
+                }
+            }
+            .padding(.top, wide.labelToTitle)
+            switch mode {
+            case .live:
+                controls(attributes: attributes, track: track, volume: wide.volume, upNext: wide.upNext)
+                    .padding(.top, wide.songToControls)
+                    .transition(.blurReplace)
+            case .lastKnown:
+                if let attentionCard {
+                    attentionCard
+                        .padding(.top, wide.songToControls)
+                        .transition(.opacity)
+                }
+            }
+        }
     }
 
     /// The cover of the device the panel stands for: never the Mac's for
@@ -192,13 +360,22 @@ struct NowPlayingPanel: View {
     /// session's words, so nothing moves (`SongBlock.sessionWords`).
     private var label: StatusCapsule? {
         if let phone {
-            return StatusCapsule(symbol: "iphone", text: phone.label, style: .plain, heightOf: SongBlock.sessionWords)
+            return StatusCapsule(symbol: ThisDevice.symbol, text: phone.label, style: .plain, heightOf: SongBlock.sessionWords)
         }
         return switch mode {
         case .live:
             StatusCapsule(symbol: "laptopcomputer", text: liveWording.text, style: .plain, heightOf: SongBlock.sessionWords)
         case .lastKnown: StatusCapsule(symbol: "clock", text: "Last played on Mac")
         }
+    }
+
+    /// The label on the wider layouts' top row, whose buttons set its
+    /// height: it keeps none of its own for other words, so it sits on
+    /// their middle.
+    private var wideLabel: StatusCapsule? {
+        guard var label else { return nil }
+        label.heightOf = []
+        return label
     }
 
     private var emptyState: some View {
@@ -208,7 +385,7 @@ struct NowPlayingPanel: View {
                 // Either device's music shows here (14 December 2026).
                 Text(emptyMentionsPhone ? "Nothing playing." : "Nothing playing on your Mac.")
                     .font(.title3.weight(.semibold))
-                Text(emptyMentionsPhone ? "Play something in Music on your Mac or this iPhone, and it’ll appear here."
+                Text(emptyMentionsPhone ? "Play something in Music on your Mac or this \(ThisDevice.name), and it’ll appear here."
                                         : "Play something in Music and it’ll appear here.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -311,11 +488,12 @@ struct SongBlock: View {
     /// playing, paused or unconfirmed, and this iPhone's. At the larger
     /// accessibility sizes one may take two lines where another takes one,
     /// so the tallest sets it (9 December 2026).
-    static let sessionWords: [StatusCapsule.Words] =
+    static var sessionWords: [StatusCapsule.Words] {
         MacSessionWording.allCases.map { StatusCapsule.Words(symbol: "laptopcomputer", text: $0.text, style: .plain) }
-            + ["Playing on iPhone", "Paused on iPhone", "Last played on iPhone"].map {
-                StatusCapsule.Words(symbol: "iphone", text: $0, style: .plain)
+            + ["Playing on \(ThisDevice.name)", "Paused on \(ThisDevice.name)", "Last played on \(ThisDevice.name)"].map {
+                StatusCapsule.Words(symbol: ThisDevice.symbol, text: $0, style: .plain)
             }
+    }
 
     var body: some View {
         let stacked = typeSize.isAccessibilitySize
@@ -376,6 +554,8 @@ struct SongBlock: View {
 struct Artwork: View {
     let image: CGImage?
     let size: CGFloat
+    /// Larger artwork, on the wider layouts, takes rounder corners.
+    var cornerRadius: CGFloat = 10
 
     var body: some View {
         Group {
@@ -391,9 +571,9 @@ struct Artwork: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(.rect(cornerRadius: 10))
+        .clipShape(.rect(cornerRadius: cornerRadius))
         // A hairline, so dark artwork keeps its edge on a dark background.
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator, lineWidth: 0.5) }
+        .overlay { RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(.separator, lineWidth: 0.5) }
         .accessibilityHidden(true)
     }
 }

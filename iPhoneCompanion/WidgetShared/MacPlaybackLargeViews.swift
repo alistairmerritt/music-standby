@@ -190,7 +190,7 @@ struct MacPlaybackLargeView: View {
         switch phase {
         case .notPaired: return "Pair with your Mac in Second Chair."
         case .nothingPlaying: return "Nothing is playing on your Mac."
-        case .onIPhone: return "The music is on this iPhone now."
+        case .onIPhone: return "The music is on this \(ThisDevice.name) now."
         case .lastKnown: return "Your Mac’s Up Next shows here while it’s playing."
         case .macAway: return "Your Mac’s Up Next shows here when it’s connected."
         case .playing, .paused:

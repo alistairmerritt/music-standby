@@ -22,10 +22,10 @@ public enum ListeningDevice: String, Codable, Equatable, Sendable, CaseIterable 
     public var other: ListeningDevice { self == .mac ? .iPhone : .mac }
 
     /// The device's name as the app says it: "Mac", "iPhone".
-    public var name: String { self == .mac ? "Mac" : "iPhone" }
+    public var name: String { self == .mac ? "Mac" : ThisDevice.name }
 
     /// The SF Symbol for the device, as Home and the widgets draw it.
-    public var symbol: String { self == .mac ? "laptopcomputer" : "iphone" }
+    public var symbol: String { self == .mac ? "laptopcomputer" : ThisDevice.symbol }
 }
 
 /// What a device's music is doing, as last seen.

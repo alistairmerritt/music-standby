@@ -139,7 +139,7 @@ struct ConnectionCard: View {
         case .macOffline(_, away: .asleep): "Second Chair will reconnect when your Mac wakes."
         case .macOffline(_, away: .quit): "Open Second Chair on your Mac."
         case .macOffline: "Wake your Mac and check Second Chair is open on it."
-        case .disconnected: "Check this iPhone is online."
+        case .disconnected: "Check this \(ThisDevice.name) is online."
         case .failed(let reason): reason
         case .connected, .connecting, .reconnecting: nil
         }
