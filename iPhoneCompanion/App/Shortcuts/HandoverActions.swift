@@ -73,6 +73,9 @@ struct ContinueOnIPhoneIntent: AppIntent {
         case .unavailable: throw ShortcutError("Nothing on your Mac can be continued here. The song has to be in Apple Music.")
         case .notAllowed: throw ShortcutError("Allow access to Apple Music in Settings to continue listening on your iPhone.")
         case .didNotStart: throw ShortcutError(ContinueOutcome.didNotStartMessage(here: player.nowPlaying()))
+        case .busy: throw ShortcutError(HandoverGate.busyMessage)
+        // Only with a song to expect, which an action doesn't give.
+        case .songChanged: throw ShortcutError("Your Mac is playing another song now. Try again.")
         }
         guard opensMusic else { return .result(value: value, dialog: dialog) }
         return .result(value: value, opensIntent: OpenURLIntent(SystemMusicPhonePlayer.appURL), dialog: dialog)
@@ -110,6 +113,8 @@ struct ContinueOnMacIntent: AppIntent {
         case .macDidNotStart: throw ShortcutError("Your Mac didn’t respond. Try again." + stillHere)
         // Only where someone is asked, which an action never is.
         case .cancelled, .needsLibraryChoice, .libraryAddFailed: throw ShortcutError("Nothing was moved.")
+        case .busy: throw ShortcutError(HandoverGate.busyMessage)
+        case .songChanged: throw ShortcutError("Your iPhone has moved on to another song. Try again.")
         }
     }
 }

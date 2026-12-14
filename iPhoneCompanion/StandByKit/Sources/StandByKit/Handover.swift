@@ -41,10 +41,8 @@ public struct Handover {
     /// 2026). The Shortcuts action says so in its answer.
     @MainActor final class LibraryNote { var keptOut = false }
     private let libraryNote = LibraryNote()
-    /// Whether a Mac untouched since the last hand-over resumes Apple Music
-    /// here (see `continueOnPhone`); off for Home's Continue on iPhone.
-    @MainActor final class Flag { var value = true }
-    private let resumesUntouched = Flag()
+    /// One hand-over at a time across the app; tests pass their own.
+    var gate: HandoverGate = .shared
     /// See `LibraryNote`.
     public var playedStationInsteadOfAdding: Bool { libraryNote.keptOut }
     /// Whether the Mac isn't connected to the relay, and why; nil while it is.
@@ -93,25 +91,35 @@ public struct Handover {
     /// `within` caps the whole hand-over, in seconds: waits shorten to fit,
     /// and steps that only add something (a station to follow) are dropped.
     ///
-    /// `takesTheMacsSong` (14 December 2026): for Home's Continue on iPhone
-    /// under the Mac's song, which must continue that song, always. Without
-    /// it, as before, a Mac untouched since the last hand-over resumes Apple
-    /// Music here instead.
+    /// `expecting` (14–15 December 2026): the song the person was shown
+    /// (Home, a widget), which is the song that moves, or nothing does
+    /// (`songChanged`). It's checked against the Mac's newest state once
+    /// this hand-over has the gate, just before anything starts. With it,
+    /// the Mac's song always continues: a Mac untouched since the last
+    /// hand-over doesn't resume Apple Music here instead, which could be
+    /// another song. Without it (Shortcuts, Control Centre), as before.
+    ///
+    /// Only one hand-over runs at a time (`HandoverGate`): another one
+    /// running makes this one `busy`, with nothing moved.
     public func continueOnPhone(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                                 within: TimeInterval? = nil,
                                 from source: HandoverSource = .unknown,
-                                takesTheMacsSong: Bool = false,
+                                expecting expected: ListeningTrack? = nil,
                                 arrived: (@MainActor () -> Void)? = nil) async -> ContinueOutcome {
+        guard gate.enter("Continue on iPhone from \(source.rawValue)") else {
+            LockScreenRecord.add("Continue on iPhone from \(source.rawValue): busy, \(gate.running ?? "another hand-over") is running; nothing moved",
+                                 at: now(), in: widgetDefaults)
+            return .busy
+        }
+        defer { gate.leave() }
         arrival.call = arrived
-        resumesUntouched.value = !takesTheMacsSong
-        defer { resumesUntouched.value = true }
         budget.deadline = within.map { now().addingTimeInterval($0) }
         defer {
             arrival.call = nil
             budget.deadline = nil
         }
         let started = now()
-        let outcome = await performContinueOnPhone(with: player, timeout: timeout)
+        let outcome = await performContinueOnPhone(with: player, timeout: timeout, expected: expected)
         // Every hand-over, with where it came from (23 November 2026: six ran in
         // three minutes, and nothing said who started them).
         LockScreenRecord.add("Continue on iPhone from \(source.rawValue): \(outcome) in \(Self.seconds(since: started, now: now()))",
@@ -120,7 +128,7 @@ public struct Handover {
         switch outcome {
         case .continued, .macStillPlaying, .resumedHere, .alreadyPlayingHere, .continuedWithoutMac:
             WidgetSnapshot.markOnIPhone(true, in: widgetDefaults)
-        case .unavailable, .notAllowed, .didNotStart: break
+        case .unavailable, .notAllowed, .didNotStart, .busy, .songChanged: break
         }
         return outcome
     }
@@ -216,8 +224,16 @@ public struct Handover {
     /// What a hand-over with a time limit keeps for the song to start.
     static let startReserve: TimeInterval = 4
 
-    private func performContinueOnPhone(with player: any PhoneMusicPlaying, timeout: TimeInterval) async -> ContinueOutcome {
+    private func performContinueOnPhone(with player: any PhoneMusicPlaying, timeout: TimeInterval,
+                                        expected: ListeningTrack?) async -> ContinueOutcome {
         guard let message = latest(), let track = message.track else { return .unavailable }
+        // The song shown is the song that moves: checked here, with the gate
+        // held, as close to starting as the Mac's state allows.
+        if let expected, !ListeningTrack(track).isSameSong(as: expected) {
+            record("Continue on iPhone: the Mac has moved on from \(expected.title) to \(track.title); nothing moved")
+            return .songChanged
+        }
+        let resumesUntouched = expected == nil
         let away = macAway()
         if let away { record("Continue on iPhone: the Mac isn't connected (\(away.rawValue)); its last song from where it stopped") }
         let found: String?
@@ -230,7 +246,7 @@ public struct Handover {
             record("Continue on iPhone: \(track.title) isn't in the Apple Music catalogue")
             return .unavailable
         }
-        if resumesUntouched.value, let mark = memory.load(), mark.isUntouched(by: message, at: now()), let here = player.nowPlaying() {
+        if resumesUntouched, let mark = memory.load(), mark.isUntouched(by: message, at: now()), let here = player.nowPlaying() {
             if here.isPlaying {
                 record("Continue on iPhone: already playing here; nothing new on the Mac since it was continued")
                 return .alreadyPlayingHere
@@ -518,15 +534,27 @@ public struct Handover {
     /// set to Ask Every Time, as `askLibrary` answers, before anything moves.
     /// Without `askLibrary` (nobody to ask), Ask Every Time plays the song's
     /// station and adds nothing.
+    ///
+    /// `expecting` (14–15 December 2026): the iPhone song the person was
+    /// shown, which is the song that moves, or nothing does (`songChanged`).
+    /// Checked once this hand-over has the gate, and again after any
+    /// question about the library, which can be open for a while.
     public func sendBackToMac(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                               from source: HandoverSource = .unknown,
+                              expecting expected: ListeningTrack? = nil,
                               askLibrary: LibraryAsker? = nil,
                               arrived: (@MainActor () -> Void)? = nil) async -> SendBackOutcome {
+        guard gate.enter("Continue on Mac from \(source.rawValue)") else {
+            LockScreenRecord.add("Continue on Mac from \(source.rawValue): busy, \(gate.running ?? "another hand-over") is running; nothing moved",
+                                 at: now(), in: widgetDefaults)
+            return .busy
+        }
+        defer { gate.leave() }
         arrival.call = arrived
         defer { arrival.call = nil }
         libraryNote.keptOut = false
         let started = now()
-        let outcome = await performSendBackToMac(with: player, timeout: timeout, ask: askLibrary)
+        let outcome = await performSendBackToMac(with: player, timeout: timeout, ask: askLibrary, expected: expected)
         // Shortcuts shows no answer when a shortcut runs in its own app, so
         // the record (Diagnostics) says why a playlist or album didn't go
         // (28 November 2026).
@@ -548,9 +576,14 @@ public struct Handover {
     static let libraryAsksAtMost = 3
 
     private func performSendBackToMac(with player: any PhoneMusicPlaying, timeout: TimeInterval, ask: LibraryAsker?,
+                                      expected: ListeningTrack?,
                                       decided: LibraryDecided? = nil, asks: Int = 0) async -> SendBackOutcome {
         // Playing or paused here: a paused song is still the phone's to hand on.
         guard let here = player.nowPlaying(), let catalogID = here.catalogID else { return .nothingPlayingHere }
+        if let expected, !here.isSong(expected) {
+            record("Send back to Mac: Apple Music here has moved on from \(expected.title) to \(here.title); nothing moved")
+            return .songChanged
+        }
         let ahead = macQueuePosition(of: catalogID)
         // A song from the Mac's Up Next that Continue on iPhone queued here
         // comes from no playlist, album or station: don't look for one.
@@ -600,9 +633,9 @@ public struct Handover {
             case .station:
                 record("Send back to Mac: the phone's Apple Music playlist isn't in the library; the song's station instead")
             case .again(let answer):
-                return await again(answer, with: player, timeout: timeout, ask: ask, asks: asks + 1)
+                return await again(answer, with: player, timeout: timeout, ask: ask, expected: expected, asks: asks + 1)
             case .retry(let answer):
-                return await again(answer, with: player, timeout: timeout, ask: ask, asks: asks)
+                return await again(answer, with: player, timeout: timeout, ask: ask, expected: expected, asks: asks)
             case .stop(let outcome):
                 return outcome
             }
@@ -620,9 +653,9 @@ public struct Handover {
             case .station:
                 record("Send back to Mac: the phone's Apple Music album isn't in the library; the song's station instead")
             case .again(let answer):
-                return await again(answer, with: player, timeout: timeout, ask: ask, asks: asks + 1)
+                return await again(answer, with: player, timeout: timeout, ask: ask, expected: expected, asks: asks + 1)
             case .retry(let answer):
-                return await again(answer, with: player, timeout: timeout, ask: ask, asks: asks)
+                return await again(answer, with: player, timeout: timeout, ask: ask, expected: expected, asks: asks)
             case .stop(let outcome):
                 return outcome
             }
@@ -724,13 +757,13 @@ public struct Handover {
     /// After an answer, which may have taken a while: the Mac may have gone
     /// meanwhile, and nothing should be added for a Mac that can't play it.
     private func again(_ answer: LibraryDecided, with player: any PhoneMusicPlaying, timeout: TimeInterval,
-                       ask: LibraryAsker?, asks: Int) async -> SendBackOutcome {
+                       ask: LibraryAsker?, expected: ListeningTrack?, asks: Int) async -> SendBackOutcome {
         await refresh()
         if let away = macAway() {
             record("Send back to Mac: the Mac went away (\(away)) while asked about the library; nothing moved")
             return .macRefused
         }
-        return await performSendBackToMac(with: player, timeout: timeout, ask: ask, decided: answer, asks: asks)
+        return await performSendBackToMac(with: player, timeout: timeout, ask: ask, expected: expected, decided: answer, asks: asks)
     }
 
     private func answered(_ answer: LibraryAnswer, for source: AppleMusicSource, what: String) -> LibraryStep {

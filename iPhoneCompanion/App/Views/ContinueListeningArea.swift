@@ -311,22 +311,10 @@ struct ContinueListeningArea: View {
         guard let direction = action.direction, let shown else { return }
         runner.working = action
         runner.result = nil
-        // The song shown is the song that moves. Checked before anything
-        // starts: Apple Music here, or the Mac, may have moved on since
-        // Home last looked.
-        if direction == .toMac {
-            let here = phone.readNow(macTrack: model.macTrack)
-            guard here?.isSong(shown.track) == true else {
-                phone.set(here)
-                runner.result = .init(text: "The song on this iPhone changed. Try again.", isFailure: true)
-                runner.working = nil
-                return
-            }
-        } else if model.macTrack.map({ $0.title == shown.track.title && $0.artist == shown.track.artist }) != true {
-            runner.result = .init(text: "The song on your Mac changed. Try again.", isFailure: true)
-            runner.working = nil
-            return
-        }
+        // The song shown is the song that moves: the hand-over checks it
+        // (`expecting`) once no other hand-over is running, just before
+        // anything starts (15 December 2026).
+        let expected = shown.track
         HandoffMoment.shared.begin(direction)
         // The ripple and the firm tap land the moment the music moves, while
         // the hand-over finishes off (HandoffMoment, 23 November 2026).
@@ -343,10 +331,10 @@ struct ContinueListeningArea: View {
         if ScreenshotMode.isOn {
             outcome = await DemoHandover.shared.run(direction, model: model, arrived: arrived).map { .init(text: $0.text, isFailure: $0.isFailure) }
         } else {
-            outcome = direction == .toPhone ? await continueHere(arrived) : await sendBack(arrived)
+            outcome = direction == .toPhone ? await continueHere(expected, arrived) : await sendBack(expected, arrived)
         }
         #else
-        outcome = direction == .toPhone ? await continueHere(arrived) : await sendBack(arrived)
+        outcome = direction == .toPhone ? await continueHere(expected, arrived) : await sendBack(expected, arrived)
         #endif
         runner.result = outcome
         if runner.stoppedQuietly {
@@ -364,10 +352,12 @@ struct ContinueListeningArea: View {
         runner.working = nil
     }
 
-    private func continueHere(_ arrived: @escaping @MainActor () -> Void) async -> ContinueListeningRun.Outcome? {
+    private func continueHere(_ expected: ListeningTrack, _ arrived: @escaping @MainActor () -> Void) async -> ContinueListeningRun.Outcome? {
         // The Mac's song, always: not Apple Music here resumed, as the
         // untouched-Mac shortcut would (`Handover.continueOnPhone`).
-        switch await model.continueOnPhone(with: player, takesTheMacsSong: true, arrived: arrived) {
+        switch await model.continueOnPhone(with: player, expecting: expected, arrived: arrived) {
+        case .busy: .init(text: HandoverGate.busyMessage, isFailure: true)
+        case .songChanged: .init(text: "The song on your Mac changed. Try again.", isFailure: true)
         case .unavailable: .init(text: "This song couldn’t be found in Apple Music.", isFailure: true)
         case .notAllowed: .init(text: "Allow access to Apple Music in Settings to continue listening on your iPhone.", isFailure: true)
         case .didNotStart: .init(text: ContinueOutcome.didNotStartMessage(here: player.nowPlaying()), isFailure: true)
@@ -396,8 +386,8 @@ struct ContinueListeningArea: View {
         return answer
     }
 
-    private func sendBack(_ arrived: @escaping @MainActor () -> Void) async -> ContinueListeningRun.Outcome? {
-        let outcome = await model.sendBackToMac(with: player, askLibrary: { await askLibrary($0) }, arrived: arrived)
+    private func sendBack(_ expected: ListeningTrack, _ arrived: @escaping @MainActor () -> Void) async -> ContinueListeningRun.Outcome? {
+        let outcome = await model.sendBackToMac(with: player, expecting: expected, askLibrary: { await askLibrary($0) }, arrived: arrived)
         // Say only what's true now: headphones moving over can pause Apple Music here by themselves.
         let stillHere = player.nowPlaying()?.isPlaying == true ? " Music is still playing on your iPhone." : ""
         if [.cancelled, .needsLibraryChoice, .libraryAddFailed].contains(outcome) { runner.stoppedQuietly = true }
@@ -405,7 +395,9 @@ struct ContinueListeningArea: View {
         case .sentAsStation: .init(text: "Your Mac is playing the station, which started with another song.", isFailure: false)
         case .macRefused: .init(text: "Couldn’t start playback on your Mac." + stillHere, isFailure: true)
         case .macDidNotStart: .init(text: "Your Mac didn’t respond. Try again." + stillHere, isFailure: true)
-        case .sentBack, .nothingPlayingHere: nil
+        case .sentBack: nil
+        case .nothingPlayingHere, .songChanged: .init(text: "The song on this iPhone changed. Try again.", isFailure: true)
+        case .busy: .init(text: HandoverGate.busyMessage, isFailure: true)
         // Cancel: nothing moved, and the person knows why (marked above).
         case .cancelled, .needsLibraryChoice, .libraryAddFailed: nil
         }

@@ -10,8 +10,11 @@ final class FakePhoneMusic: PhoneMusicPlaying {
 
     func requestAccess() async -> Bool { allowed }
 
+    /// Holds `play` until the test lets it go, as Apple Music takes seconds to start.
+    var holdPlay: (@MainActor () async -> Void)?
     func play(catalogIDs: [String], position: @escaping @MainActor () -> TimeInterval, timeout: TimeInterval) async -> Bool {
         asked.append((catalogIDs, position()))
+        await holdPlay?()
         return starts
     }
 

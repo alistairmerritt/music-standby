@@ -26,7 +26,7 @@ import Testing
         music.current = phone
         let suite = UserDefaults(suiteName: "test-\(UUID().uuidString)")!
         let now = clock ?? MutableClock(base)
-        let responder = HandBackResponder(defaults: suite, makeRemote: { MacRemote(client: relay, sleep: { _ in }) },
+        let responder = HandBackResponder(defaults: suite, makeRemote: { MacRemote(client: relay, gate: HandoverGate(), sleep: { _ in }) },
                                           report: { await reports.add($0) }, now: { now.now })
         return (responder, relay, reports, music)
     }

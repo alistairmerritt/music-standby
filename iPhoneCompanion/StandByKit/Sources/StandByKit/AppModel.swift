@@ -381,10 +381,10 @@ public final class AppModel {
     public func continueOnPhone(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                                 within: TimeInterval? = nil,
                                 from source: HandoverSource = .app,
-                                takesTheMacsSong: Bool = false,
+                                expecting expected: ListeningTrack? = nil,
                                 arrived: (@MainActor () -> Void)? = nil) async -> ContinueOutcome {
         await handover.continueOnPhone(with: player, timeout: timeout, within: within, from: source,
-                                       takesTheMacsSong: takesTheMacsSong, arrived: arrived)
+                                       expecting: expected, arrived: arrived)
     }
 
     /// How many songs ahead in the Mac's queue this catalogue ID is: 0 for
@@ -401,10 +401,15 @@ public final class AppModel {
     /// the library (`LibraryChoice.swift`).
     public func sendBackToMac(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                               from source: HandoverSource = .app,
+                              expecting expected: ListeningTrack? = nil,
                               askLibrary: LibraryAsker? = nil,
                               arrived: (@MainActor () -> Void)? = nil) async -> SendBackOutcome {
-        await handover.sendBackToMac(with: player, timeout: timeout, from: source, askLibrary: askLibrary, arrived: arrived)
+        await handover.sendBackToMac(with: player, timeout: timeout, from: source, expecting: expected,
+                                     askLibrary: askLibrary, arrived: arrived)
     }
+
+    /// One hand-over at a time: the app's, unless a test gives its own.
+    @ObservationIgnored public var handoverGate: HandoverGate = .shared
 
     /// The handover steps, reading the Mac through this model's transport.
     private var handover: Handover {
@@ -417,6 +422,7 @@ public final class AppModel {
             sleep: sleep,
             memory: .defaults(defaults)
         )
+        handover.gate = handoverGate
         handover.macAway = { [weak self] in
             guard case .macOffline(_, let away) = self?.connection else { return nil }
             return away ?? .lost

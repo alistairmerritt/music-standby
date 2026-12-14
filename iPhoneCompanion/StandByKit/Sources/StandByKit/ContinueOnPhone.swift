@@ -251,6 +251,11 @@ public enum SendBackOutcome: Equatable, Sendable {
     /// Adding the playlist or album to the library failed, and the Mac's
     /// Continue from iPhone has to ask what next. Nothing moved.
     case libraryAddFailed
+    /// Another hand-over was running (`HandoverGate`). Nothing moved.
+    case busy
+    /// Apple Music here no longer has the song the person was shown
+    /// (`expecting`). Nothing moved.
+    case songChanged
 }
 
 public enum ContinueOutcome: Equatable, Sendable {
@@ -275,6 +280,11 @@ public enum ContinueOutcome: Equatable, Sendable {
     /// song plays here from where it stopped, and the Mac wasn't asked to
     /// pause (25 November 2026: a laptop in a bag on the drive to work).
     case continuedWithoutMac(MacAway)
+    /// Another hand-over was running (`HandoverGate`). Nothing moved.
+    case busy
+    /// The Mac no longer has the song the person was shown (`expecting`).
+    /// Nothing moved.
+    case songChanged
 }
 
 extension ContinueOutcome {

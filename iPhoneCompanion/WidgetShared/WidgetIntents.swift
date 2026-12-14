@@ -39,6 +39,16 @@ enum SessionLink {
     }
 }
 
+/// The song a widget showed, as an intent carries it (15 December 2026):
+/// everything that tells it apart, so the check before acting uses the
+/// strongest identity there is (`ListeningTrack.isSameSong`).
+struct ExpectedSong {
+    static func track(title: String?, artist: String?, album: String?, catalogID: String?, duration: Double?) -> ListeningTrack? {
+        title.map { ListeningTrack(title: $0, artist: artist ?? "", album: album ?? "", catalogID: catalogID,
+                                   duration: duration.flatMap { $0 > 0 ? $0 : nil }) }
+    }
+}
+
 /// A message for Shortcuts, Siri or the system to show when an action fails.
 struct WidgetActionError: Error, CustomLocalizedStringResourceConvertible {
     let message: String
@@ -60,18 +70,25 @@ struct WidgetContinueOnIPhoneIntent: AudioPlaybackIntent {
 
     @Parameter(title: "Song") var expectedTitle: String?
     @Parameter(title: "Artist") var expectedArtist: String?
+    @Parameter(title: "Album") var expectedAlbum: String?
+    @Parameter(title: "Catalogue ID") var expectedCatalogID: String?
+    @Parameter(title: "Length") var expectedDuration: Double?
 
     init() {}
 
     init(expecting track: ListeningTrack?) {
         expectedTitle = track?.title
         expectedArtist = track?.artist
+        expectedAlbum = track?.album
+        expectedCatalogID = track?.catalogID
+        expectedDuration = track?.duration
     }
 
     @MainActor
     func perform() async throws -> some IntentResult {
         guard let action = WidgetActions.shared.continueOnIPhone else { throw WidgetActionError.notReady }
-        try await action(expectedTitle.map { ListeningTrack(title: $0, artist: expectedArtist ?? "") })
+        try await action(ExpectedSong.track(title: expectedTitle, artist: expectedArtist, album: expectedAlbum,
+                                            catalogID: expectedCatalogID, duration: expectedDuration))
         return .result()
     }
 }
@@ -85,20 +102,25 @@ struct WidgetContinueOnMacIntent: AudioPlaybackIntent {
 
     @Parameter(title: "Song") var expectedTitle: String?
     @Parameter(title: "Artist") var expectedArtist: String?
+    @Parameter(title: "Album") var expectedAlbum: String?
     @Parameter(title: "Catalogue ID") var expectedCatalogID: String?
+    @Parameter(title: "Length") var expectedDuration: Double?
 
     init() {}
 
     init(expecting track: ListeningTrack?) {
         expectedTitle = track?.title
         expectedArtist = track?.artist
+        expectedAlbum = track?.album
         expectedCatalogID = track?.catalogID
+        expectedDuration = track?.duration
     }
 
     @MainActor
     func perform() async throws -> some IntentResult {
         guard let action = WidgetActions.shared.continueOnMac else { throw WidgetActionError.notReady }
-        try await action(expectedTitle.map { ListeningTrack(title: $0, artist: expectedArtist ?? "", catalogID: expectedCatalogID) })
+        try await action(ExpectedSong.track(title: expectedTitle, artist: expectedArtist, album: expectedAlbum,
+                                            catalogID: expectedCatalogID, duration: expectedDuration))
         return .result()
     }
 }

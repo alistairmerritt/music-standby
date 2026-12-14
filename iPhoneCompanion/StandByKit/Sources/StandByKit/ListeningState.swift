@@ -70,12 +70,28 @@ public struct ListeningTrack: Codable, Equatable, Sendable {
         self.duration = duration
     }
 
-    /// Whether `other` is the same song: by catalogue ID when both have one,
-    /// otherwise by title and artist.
+    /// The Mac's song as the relay describes it.
+    public init(_ track: TrackMetadata) {
+        self.init(title: track.title, artist: track.artist, album: track.album, catalogID: track.catalogID,
+                  duration: track.duration > 0 ? track.duration : nil)
+    }
+
+    /// Whether `other` is the same song, by the strongest identity both
+    /// have (15 December 2026): the catalogue ID when both have one, which
+    /// tells a remaster from the original; otherwise the title and artist,
+    /// and the album and length too when both know them, so a live take or
+    /// another album's version of the same title isn't taken for it. It
+    /// can't tell a song's place in a playlist from the same song elsewhere.
     public func isSameSong(as other: ListeningTrack) -> Bool {
         if let mine = catalogID, let theirs = other.catalogID { return mine == theirs }
-        return title == other.title && artist == other.artist
+        guard title == other.title, artist == other.artist else { return false }
+        if !album.isEmpty, !other.album.isEmpty, album != other.album { return false }
+        if let mine = duration, let theirs = other.duration, abs(mine - theirs) > Self.lengthTolerance { return false }
+        return true
     }
+
+    /// Lengths closer than this are the same recording, as two apps round it.
+    static let lengthTolerance: TimeInterval = 2
 
     /// For telling one song from another in `DeviceActivity`.
     public var key: String { catalogID ?? "\(title)\u{1F}\(artist)" }

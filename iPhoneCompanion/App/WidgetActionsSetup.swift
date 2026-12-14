@@ -11,15 +11,16 @@ extension WidgetActions {
             let outcome = try await ShortcutRemote.run { remote in
                 let state = try await remote.read()
                 macConnected = state.macConnected
-                // The widget's song, still the Mac's (14 December 2026).
-                // If not, the widgets catch up with the Mac's song, and nothing moves.
-                if let expected, let track = state.playback?.track,
-                   !ListeningTrack(title: track.title, artist: track.artist).isSameSong(as: expected) {
+                // The widget's song, still the Mac's (14–15 December 2026):
+                // the hand-over checks it against the state just read, once
+                // no other hand-over is running. If not, the widgets catch
+                // up with the Mac's song, and nothing moves.
+                let outcome = await remote.handover().continueOnPhone(with: player, within: ContinueOnIPhoneIntent.timeLimit, from: .widget,
+                                                                      expecting: expected)
+                if outcome == .songChanged {
                     WidgetSnapshot.publish(WidgetSnapshot.from(state, previous: WidgetSnapshot.load()), confirmed: true)
-                    throw ShortcutError("Your Mac is playing another song now. Try again.")
                 }
-                return await remote.handover().continueOnPhone(with: player, within: ContinueOnIPhoneIntent.timeLimit, from: .widget,
-                                                               takesTheMacsSong: expected != nil)
+                return outcome
             }
             switch outcome {
             case .continued, .macStillPlaying, .resumedHere, .alreadyPlayingHere, .continuedWithoutMac:
@@ -31,24 +32,19 @@ extension WidgetActions {
             case .unavailable: throw WidgetActionError(message: "Nothing on your Mac can be continued here. The song has to be in Apple Music.")
             case .notAllowed: throw WidgetActionError(message: "Allow access to Apple Music in Settings to continue listening on your iPhone.")
             case .didNotStart: throw WidgetActionError(message: ContinueOutcome.didNotStartMessage(here: player.nowPlaying()))
+            case .busy: throw WidgetActionError(message: HandoverGate.busyMessage)
+            case .songChanged: throw WidgetActionError(message: "Your Mac is playing another song now. Try again.")
             }
         }
         continueOnMac = { expected in
             let player = PhoneListening.shared.player
-            // The widget's song, still this iPhone's. If not, the widgets
-            // catch up with what Apple Music has now, and nothing moves.
-            if let expected {
-                let here = player.nowPlaying()
-                guard here?.isSong(expected) == true else {
-                    PhoneListening.shared.set(here)
-                    throw WidgetActionError(message: here?.track == nil
-                        ? "Nothing is playing in Apple Music on your iPhone."
-                        : "Your iPhone has moved on to another song. Try again.")
-                }
-            }
+            // The widget's song, still this iPhone's (14–15 December 2026):
+            // the hand-over checks it against Apple Music here once no other
+            // hand-over is running. If not, the widgets catch up with what
+            // Apple Music has now, and nothing moves.
             let outcome = try await ShortcutRemote.run { remote in
                 try await remote.read()
-                return await remote.handover().sendBackToMac(with: player, from: .widget)
+                return await remote.handover().sendBackToMac(with: player, from: .widget, expecting: expected)
             }
             PhoneListening.shared.set(player.nowPlaying())
             switch outcome {
@@ -58,6 +54,10 @@ extension WidgetActions {
             case .macDidNotStart: throw WidgetActionError(message: "Your Mac didn’t respond. Try again.")
             // Only where someone is asked, which a widget never is.
             case .cancelled, .needsLibraryChoice, .libraryAddFailed: throw WidgetActionError(message: "Nothing was moved.")
+            case .busy: throw WidgetActionError(message: HandoverGate.busyMessage)
+            case .songChanged: throw WidgetActionError(message: player.nowPlaying()?.track == nil
+                ? "Nothing is playing in Apple Music on your iPhone."
+                : "Your iPhone has moved on to another song. Try again.")
             }
         }
         // The Live Activity card's buttons (experiment): straight to the relay,
