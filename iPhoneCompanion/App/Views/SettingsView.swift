@@ -21,6 +21,8 @@ struct SettingsView: View {
     /// Player Display (24 November 2026), kept by `LiveActivityController.setDisplay`.
     @AppStorage(PlayerDisplay.key, store: LiveActivityController.defaults) private var displayRaw = ""
     private var display: PlayerDisplay { PlayerDisplay(rawValue: displayRaw) ?? LiveActivityController.display }
+    /// Keep Screen Awake (14 December 2026), kept by `KeepsScreenAwake`.
+    @AppStorage(KeepScreenAwake.key) private var keepAwakeRaw = KeepScreenAwake.standard.rawValue
 
     var body: some View {
         Form {
@@ -33,6 +35,7 @@ struct SettingsView: View {
             }
             lockScreenSection
             if !isDemoLayout { continueListeningSection }
+            screenSection
             macSection
             shortcutsSection
             helpSection
@@ -173,9 +176,24 @@ struct SettingsView: View {
             Text("When Continuing on Mac")
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
-                Text("To keep your playlist or album queue when continuing from iPhone to Mac, Second Chair may need to add it to your library. Choose Ask Every Time to decide on a case-by-case basis, or play a song station.")
+                Text("To keep your playlist or album queue when continuing from \(ThisDevice.name) to Mac, Second Chair may need to add it to your library. Choose Ask Every Time to decide on a case-by-case basis, or play a song station.")
                 Text("Shortcuts and widgets use a song station when Ask Every Time is selected.")
             }
+        }
+    }
+
+    /// One setting for a device left out on a stand (14 December 2026):
+    /// While Charging suits a desk; Always holds it on battery too. Off by
+    /// default, so the screen locks as it always has.
+    private var screenSection: some View {
+        Section {
+            Picker("Keep Screen Awake", selection: $keepAwakeRaw) {
+                ForEach(KeepScreenAwake.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+            }
+        } header: {
+            Text("Display")
+        } footer: {
+            Text("Keeps the screen on while Second Chair is open and showing a song, so it can sit beside your Mac. While Charging is best for a stand or a desk.")
         }
     }
 
@@ -281,9 +299,9 @@ extension ContinueListeningStatus {
         case .reconnectOnMac:
             "Music on your Mac no longer recognises Second Chair. On your Mac, click the music note and choose Connect to Music… again."
         case .allowAppleMusic:
-            "Continue Listening plays songs in Apple Music on this iPhone, which Second Chair needs your permission for."
+            "Continue Listening plays songs in Apple Music on this \(ThisDevice.name), which Second Chair needs your permission for."
         case .needsAppleMusic:
-            "Continue on iPhone plays the song in Apple Music on this iPhone, which needs an Apple Music subscription."
+            "Continue on \(ThisDevice.name) plays the song in Apple Music on this \(ThisDevice.name), which needs an Apple Music subscription."
         }
     }
 }
