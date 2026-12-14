@@ -47,6 +47,9 @@ struct ContinueListeningArea: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// An iPhone on its side (14 December 2026): the actions in a row and no
+    /// captions, which VoiceOver still reads as each button's hint.
+    @Environment(\.continueInline) private var inline
     let runner: ContinueListeningRun
     /// The sessions, and which leads: the buttons are for its song.
     let listening: ListeningState
@@ -101,6 +104,13 @@ struct ContinueListeningArea: View {
             if options.isPair {
                 pair(options)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+            } else if inline, options.actions.count > 1 {
+                HStack(spacing: 12) {
+                    ForEach(Array(options.actions.enumerated()), id: \.offset) { _, action in
+                        button(action, options: options)
+                            .fixedSize(horizontal: action == .openMusic, vertical: false)
+                    }
+                }
             } else {
                 // The buttons are slots, not actions: through a hand-over the
                 // first button stays the same button and morphs, its words,
@@ -169,6 +179,13 @@ struct ContinueListeningArea: View {
         let prominent = options.prominent == action
         let caption = options.captions[action]
         return VStack(spacing: 8) {
+            if inline, action == .openMusic {
+                // In a row, Apple Music's way out as a symbol, as the
+                // session row's (14 December 2026).
+                RoundGlassButton(symbol: "arrow.up.forward.app", label: action.title) { tap(action, options: options) }
+                    .disabled(runner.working != nil || !enabled)
+                    .accessibilityHint("Opens Apple Music.")
+            } else {
             Button {
                 tap(action, options: options)
             } label: {
@@ -177,7 +194,8 @@ struct ContinueListeningArea: View {
             .buttonStyle(ContinueButtonStyle(kind: prominent ? .prominent : action == .openMusic ? .link : .quiet))
             .disabled(runner.working != nil || !enabled)
             .accessibilityHint(caption ?? (action == .openMusic ? "Opens Apple Music." : ""))
-            if runner.result == nil, let caption {
+            }
+            if runner.result == nil, !inline, let caption {
                 // Home keeps this area where it is through a hand-over, so a
                 // line more or less here would move the button above it. Two
                 // lines held: the tapped button stays put, whichever words
@@ -208,6 +226,10 @@ struct ContinueListeningArea: View {
             }
             Text(runner.working == action ? action.workingTitle : title)
                 .contentTransition(.interpolate)
+                // In a row, one line: the link takes its own width, the
+                // button the rest.
+                .lineLimit(inline ? 1 : nil)
+                .minimumScaleFactor(inline ? 0.8 : 1)
             // Leaves the app, as Apple's own links out do: the arrow after the words.
             if action == .openMusic {
                 Image(systemName: action.symbol)
@@ -241,7 +263,7 @@ struct ContinueListeningArea: View {
                     .accessibilityHint(options.pairCaption ?? "")
                 }
             }
-            if runner.result == nil, let caption = options.pairCaption {
+            if runner.result == nil, !inline, let caption = options.pairCaption {
                 ZStack(alignment: .top) {
                     Text(verbatim: "\n").font(.footnote).hidden()
                     Text(caption)
@@ -291,7 +313,7 @@ struct ContinueListeningArea: View {
         let here = phone.readNow(macTrack: model.macTrack)
         guard here?.isSong(shown.track) == true else {
             phone.set(here)
-            runner.result = .init(text: "The song on this iPhone changed. Try again.", isFailure: true)
+            runner.result = .init(text: "The song on this \(ThisDevice.name) changed. Try again.", isFailure: true)
             return
         }
         #if DEBUG
@@ -353,7 +375,7 @@ struct ContinueListeningArea: View {
         case .busy: .init(text: HandoverGate.busyMessage, isFailure: true)
         case .songChanged: .init(text: "The song on your Mac changed. Try again.", isFailure: true)
         case .unavailable: .init(text: "This song couldn’t be found in Apple Music.", isFailure: true)
-        case .notAllowed: .init(text: "Allow access to Apple Music in Settings to continue listening on your iPhone.", isFailure: true)
+        case .notAllowed: .init(text: "Allow access to Apple Music in Settings to continue listening on your \(ThisDevice.name).", isFailure: true)
         case .didNotStart: .init(text: ContinueOutcome.didNotStartMessage(here: player.nowPlaying()), isFailure: true)
         // Stays here (17 November 2026): Home shows the song on the iPhone,
         // and Continue on Mac is at hand. The Shortcuts action still opens
@@ -387,7 +409,7 @@ struct ContinueListeningArea: View {
     private func sendBack(_ expected: ListeningTrack, _ arrived: @escaping @MainActor () -> Void) async -> ContinueListeningRun.Outcome? {
         let outcome = await model.sendBackToMac(with: player, expecting: expected, askLibrary: { await askLibrary($0) }, arrived: arrived)
         // Say only what's true now: headphones moving over can pause Apple Music here by themselves.
-        let stillHere = player.nowPlaying()?.isPlaying == true ? " Music is still playing on your iPhone." : ""
+        let stillHere = player.nowPlaying()?.isPlaying == true ? " Music is still playing on your \(ThisDevice.name)." : ""
         if [.cancelled, .needsLibraryChoice, .libraryAddFailed].contains(outcome) { runner.stoppedQuietly = true }
         return switch outcome {
         case .sentAsStation: .init(text: "Your Mac is playing the station, which started with another song.", isFailure: false)
@@ -397,7 +419,7 @@ struct ContinueListeningArea: View {
         case .macRefused: .init(text: "Couldn’t start playback on your Mac." + stillHere, isFailure: true)
         case .macDidNotStart: .init(text: "Your Mac didn’t respond. Try again." + stillHere, isFailure: true)
         case .sentBack: nil
-        case .nothingPlayingHere, .songChanged: .init(text: "The song on this iPhone changed. Try again.", isFailure: true)
+        case .nothingPlayingHere, .songChanged: .init(text: "The song on this \(ThisDevice.name) changed. Try again.", isFailure: true)
         case .busy: .init(text: HandoverGate.busyMessage, isFailure: true)
         // Home asks first, so this is only for widgets.
         case .wouldReplace: .init(text: "Nothing moved.", isFailure: true)
@@ -411,7 +433,7 @@ struct ContinueListeningArea: View {
         switch status {
         case .setUpOnMac?:
             Notice(symbol: "laptopcomputer", title: "Continue Listening isn’t set up.",
-                   text: "Connect Music on your Mac to move your music between your Mac and iPhone.",
+                   text: "Connect Music on your Mac to move your music between your Mac and \(ThisDevice.name).",
                    button: "Set Up", action: setUp)
         case .reconnectOnMac?:
             Notice(symbol: "laptopcomputer", title: "Reconnect Music on your Mac",
@@ -419,13 +441,13 @@ struct ContinueListeningArea: View {
                    button: "Set Up", action: setUp)
         case .allowAppleMusic(let canAsk)?:
             Notice(symbol: "music.note", title: "Allow Apple Music",
-                   text: "Continue Listening plays your music in Apple Music on this iPhone.",
+                   text: "Continue Listening plays your music in Apple Music on this \(ThisDevice.name).",
                    button: canAsk ? "Allow" : "Open Settings") { Task { await allowAppleMusic(canAsk) } }
         case .needsAppleMusic?:
             // Only under the Mac's song, where Continue on iPhone would be:
             // a quiet line, not a box.
             listening.primary == .mac
-                ? Notice(symbol: nil, title: nil, text: "Continue on iPhone needs an Apple Music subscription.", button: nil, action: nil)
+                ? Notice(symbol: nil, title: nil, text: "Continue on \(ThisDevice.name) needs an Apple Music subscription.", button: nil, action: nil)
                 : nil
         case .ready?, nil:
             nil
@@ -514,4 +536,9 @@ struct Notice: View {
             .accessibilityElement(children: .contain)
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Continue Listening in a row, without captions (`ContinueListeningArea`).
+    @Entry var continueInline = false
 }

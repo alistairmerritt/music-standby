@@ -71,6 +71,15 @@ struct HomeView: View {
     @State private var settledLive = true
     /// The first spacing is set as Home appears; later changes move smoothly.
     @State private var spacingIsSet = false
+    /// Home's size inside the safe areas, which picks its layout.
+    @State private var containerSize: CGSize = .zero
+    /// Full Screen (14 December 2026; "Display Mode" in the brief): the
+    /// wider layouts with Home's chrome put away, for a device left out
+    /// beside the Mac. Never on its own: tapped in, tapped or turned out.
+    @State private var displayMode = false
+    /// Full Screen's last touch, and whether it has dimmed since.
+    @State private var lastTouch = Date()
+    @State private var dimmed = false
     #if DEBUG
     /// `-screenshotConnectionCycle`: the connection's states in turn.
     @State private var cycledConnection: ConnectionState?
@@ -81,31 +90,20 @@ struct HomeView: View {
     static let widestColumn: CGFloat = 520
 
     var body: some View {
-        ScrollView {
-            // The player at the top and Continue Listening on the floor; when
-            // they're taller than the screen they stack and scroll, unsqueezed.
-            FootAnchoredStack(minHeight: viewportHeight - spacing.topPadding - spacing.bottomPadding,
-                              minGap: spacing.minAboveContinue) {
-                playerBlock
-                continueZone
-            }
-            // On a wide screen (iPhone Duo open, landscape) one centred
-            // column, not a button a screen wide (14 December 2026, review
-            // §12). An iPhone held upright is narrower than this.
-            .frame(maxWidth: Self.widestColumn)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 20)
-            .padding(.top, spacing.topPadding)
-            .padding(.bottom, spacing.bottomPadding)
-            // The panel and the card change with one spring; with Reduce
-            // Motion, a short fade.
-            .animation(homeAnimation, value: listening.primary)
-            .animation(homeAnimation, value: isLive)
-            .animation(homeAnimation, value: showsCard)
-            // Show on Lock Screen leaving lets Continue Listening settle to
-            // the floor, the same way.
-            .animation(homeAnimation, value: model.isNowPlayingEnabled)
+        // The composition for the space Home has (14 December 2026): the
+        // column upright, or a wider layout. Everything below, from reading
+        // Apple Music to the sheets, is the same for all of them, so turning
+        // the device or resizing a window starts nothing again.
+        Group {
+            if usesWideLayout { wideHome } else { portraitHome }
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
+        .onChange(of: usesWideLayout) { _, wide in
+            // Full Screen belongs to the wider layouts: upright, or with
+            // nothing to show, Home is itself again.
+            if !wide { displayMode = false }
+        }
+        .modifier(KeepsScreenAwake(showsSong: listening.primary != nil))
         .onChange(of: connection, initial: true) { _, state in
             switch state {
             case .connected: settledLive = true
@@ -116,10 +114,6 @@ struct HomeView: View {
         .task {
             try? await Task.sleep(for: .seconds(3))
             launching = false
-        }
-        // The container's height is already inside the safe areas.
-        .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
-            viewportHeight = height
         }
         .onChange(of: spacingInputs, initial: true) { updateExtraSpacing() }
         // The whole screen's height, bars included: under 700 points is an
@@ -298,6 +292,215 @@ struct HomeView: View {
         }
     }
 
+    /// The established Home: one column, the player at the top and Continue
+    /// Listening on the floor.
+    private var portraitHome: some View {
+        ScrollView {
+            // The player at the top and Continue Listening on the floor; when
+            // they're taller than the screen they stack and scroll, unsqueezed.
+            FootAnchoredStack(minHeight: viewportHeight - spacing.topPadding - spacing.bottomPadding,
+                              minGap: spacing.minAboveContinue) {
+                playerBlock
+                continueZone
+            }
+            // On a wide screen (iPhone Duo open, landscape) one centred
+            // column, not a button a screen wide (14 December 2026, review
+            // §12). An iPhone held upright is narrower than this.
+            .frame(maxWidth: Self.widestColumn)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.top, spacing.topPadding)
+            .padding(.bottom, spacing.bottomPadding)
+            // The panel and the card change with one spring; with Reduce
+            // Motion, a short fade.
+            .animation(homeAnimation, value: listening.primary)
+            .animation(homeAnimation, value: isLive)
+            .animation(homeAnimation, value: showsCard)
+            // Show on Lock Screen leaving lets Continue Listening settle to
+            // the floor, the same way.
+            .animation(homeAnimation, value: model.isNowPlayingEnabled)
+        }
+        // The container's height is already inside the safe areas.
+        .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
+            viewportHeight = height
+        }
+    }
+
+    // MARK: Wider layouts (14 December 2026)
+
+    private var layout: ListeningLayout {
+        ListeningLayout.decide(width: containerSize.width, height: containerSize.height,
+                               accessibilityText: typeSize.isAccessibilitySize)
+    }
+
+    /// The wider layouts are for a song. Without one, during setup, in the
+    /// demo, or with the Mac's card at the top, Home keeps its column,
+    /// centred, which says those things best.
+    private var usesWideLayout: Bool {
+        layout != .portrait && showsControls && !cardAtTop && !isDemoLayout
+            && (model.isDemo || onboarding.progress.snapshot.playerHasShown)
+    }
+
+    private var isLandscape: Bool { layout == .landscape }
+
+    /// The leading session's cover, as the panel shows it.
+    private var wideCover: CGImage? { phoneLeads ? phoneArtwork : model.artwork }
+
+    /// The song's artwork beside or above everything else, with the same
+    /// hand-over motion as the column's.
+    private var wideHome: some View {
+        let hPad: CGFloat = isLandscape ? 16 : 40
+        let vPad: CGFloat = isLandscape ? 12 : 28
+        let titleRoom: CGFloat = isLandscape || displayMode ? 0 : 76
+        let width = max(0, containerSize.width - hPad * 2)
+        let height = max(0, containerSize.height - vPad * 2 - titleRoom)
+        let stacked = layout == .expanded(stacked: true)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if !isLandscape, !displayMode {
+                    HomeTitleRow(connection: connection, isDemo: isDemoLayout) { showsSettings = true }
+                        .frame(height: titleRoom - 24, alignment: .top)
+                        .padding(.bottom, 24)
+                        .transition(.opacity)
+                }
+                if stacked {
+                    let art = min(width, height * 0.36, 560)
+                    VStack(spacing: 32) {
+                        wideArtwork(size: art)
+                        widePlayerColumn(minHeight: 0)
+                            .frame(maxWidth: 640)
+                    }
+                    .frame(maxWidth: .infinity)
+                } else if WideDirection.current == .immersive {
+                    // Direction B, explored and not chosen: the cover full
+                    // height at the edge, the player beside it.
+                    HStack(spacing: 0) {
+                        Color.clear.frame(width: width * 0.44)
+                        widePlayerColumn(minHeight: height)
+                            .padding(.leading, isLandscape ? 28 : 56)
+                    }
+                    .frame(minHeight: height)
+                } else {
+                    let art = min(height, width * (isLandscape ? 0.42 : 0.46))
+                    HStack(alignment: .center, spacing: isLandscape ? 28 : 56) {
+                        wideArtwork(size: art)
+                        widePlayerColumn(minHeight: art)
+                    }
+                    .frame(minHeight: height)
+                }
+            }
+            .padding(.horizontal, hPad)
+            .padding(.vertical, vPad)
+            .frame(minHeight: containerSize.height)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(alignment: .leading) {
+            if WideDirection.current == .immersive, layout != .expanded(stacked: true) {
+                GeometryReader { proxy in
+                    if let cover = wideCover {
+                        Image(decorative: cover, scale: 1).resizable().scaledToFill()
+                            .frame(width: proxy.size.width * 0.5, height: proxy.size.height)
+                            .clipped()
+                            .mask(LinearGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)],
+                                                 startPoint: .leading, endPoint: .trailing))
+                    }
+                }
+                .ignoresSafeArea()
+            }
+        }
+        .environment(\.compactHome, isLandscape)
+        .environment(\.homeSpacing, HomeSpacing(compact: isLandscape, extra: 0))
+        .environment(\.continueInline, isLandscape)
+        .animation(homeAnimation, value: listening.primary)
+        .animation(homeAnimation, value: isLive)
+        .animation(homeAnimation, value: displayMode)
+        .modifier(FullScreenDimming(isOn: displayMode, lastTouch: $lastTouch, dimmed: $dimmed))
+        .statusBarHidden(displayMode)
+        .persistentSystemOverlays(displayMode ? .hidden : .automatic)
+    }
+
+    private func wideArtwork(size: CGFloat) -> some View {
+        HandoffArtwork {
+            Artwork(image: wideCover, size: size, cornerRadius: size > 240 ? 16 : 12)
+        }
+        .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
+    }
+
+    /// The player as a column: its label row, the song, the controls, then
+    /// Continue Listening and the other device's session at the foot.
+    private func widePlayerColumn(minHeight: CGFloat) -> some View {
+        let wide = WidePlayer(scale: isLandscape ? .landscape : .expanded, volume: !isLandscape,
+                              upNext: !isLandscape && !displayMode)
+        return VStack(alignment: .leading, spacing: 0) {
+            Group {
+                if phoneLeads, let panel = phonePanel, let phoneAttributes {
+                    NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, phone: panel,
+                                    wide: wide, labelAccessory: AnyView(wideAccessories))
+                } else {
+                    NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
+                                    showUpNext: { showsUpNext = true },
+                                    attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
+                                    liveWording: liveWording, wide: wide, labelAccessory: AnyView(wideAccessories))
+                }
+            }
+            .transition(.opacity)
+            Spacer(minLength: isLandscape ? 14 : 32)
+            VStack(spacing: 14) {
+                if phoneLeads || isLive || macAway == .asleep { continueArea }
+                // The other device's session, as a row where there's room.
+                if !isLandscape, !displayMode { wideSecondaryRow }
+                if !phoneLeads, !model.isNowPlayingEnabled, !displayMode {
+                    ShowOnLockScreenButton(enabled: attributes != nil && isLive, sessionIsActive: sessionIsActive)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+    }
+
+    /// The other device's session below Continue, on an iPad or an open
+    /// iPhone Duo: the same rows as the column's.
+    @ViewBuilder private var wideSecondaryRow: some View {
+        if phoneLeads, let mac = listening.mac {
+            MacSessionRow(session: mac, artwork: model.artwork, connection: connection,
+                          sameSongPosition: macSameSongPosition) { showsMacSession = true }
+                .transition(.opacity)
+        } else if !phoneLeads, let iPhone = listening.iPhone, iPhone.isPlaying {
+            PhoneSessionRow(session: iPhone, artwork: phoneArtwork)
+                .transition(.opacity)
+        }
+    }
+
+    /// The end of the label's row: on an iPhone on its side, or in Full
+    /// Screen, the other device's session as a small button; Up Next there
+    /// too on its side; Full Screen; and Settings, outside Full Screen,
+    /// where there's no title row to hold it.
+    private var wideAccessories: some View {
+        HStack(spacing: 10) {
+            if isLandscape || displayMode {
+                if phoneLeads, let mac = listening.mac {
+                    SessionChip(session: mac, artwork: model.artwork, symbol: "laptopcomputer") { showsMacSession = true }
+                } else if !phoneLeads, let iPhone = listening.iPhone, iPhone.isPlaying {
+                    SessionChip(session: iPhone, artwork: phoneArtwork, symbol: ThisDevice.symbol) {
+                        openURL(SystemMusicPhonePlayer.appURL)
+                    }
+                    .accessibilityHint("Opens Apple Music.")
+                }
+            }
+            if isLandscape, !displayMode, !phoneLeads, isLive {
+                RoundGlassButton(symbol: "list.bullet", label: "Up Next") { showsUpNext = true }
+            }
+            RoundGlassButton(symbol: displayMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                             label: displayMode ? "Exit Full Screen" : "Full Screen") {
+                lastTouch = Date()
+                displayMode.toggle()
+            }
+            if isLandscape, !displayMode {
+                StatusSettingsCapsule(connection: connection, isDemo: isDemoLayout) { showsSettings = true }
+                    .fixedSize()
+            }
+        }
+    }
+
     // MARK: Layout
 
     /// The title row, any banner, the Mac's card when it goes at the top,
@@ -338,7 +541,7 @@ struct HomeView: View {
             if isDemoLayout {
                 // Both directions need the real Mac's Music, so the demo only says what they do.
                 Notice(symbol: nil, title: nil,
-                       text: "With Second Chair on your Mac, move what’s playing to Apple Music on this iPhone, and back again.",
+                       text: "With Second Chair on your Mac, move what’s playing to Apple Music on this \(ThisDevice.name), and back again.",
                        button: nil, action: nil)
             } else if phoneLeads {
                 continueArea

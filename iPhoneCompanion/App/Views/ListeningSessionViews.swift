@@ -137,7 +137,7 @@ struct PhoneSessionRow: View {
         Button {
             openURL(SystemMusicPhonePlayer.appURL)
         } label: {
-            SessionRow(session: session, artwork: artwork, status: session.label, symbol: "iphone") {
+            SessionRow(session: session, artwork: artwork, status: session.label, symbol: ThisDevice.symbol) {
                 Image(systemName: "arrow.up.forward.app")
                     .font(.body)
                     .foregroundStyle(.tint)

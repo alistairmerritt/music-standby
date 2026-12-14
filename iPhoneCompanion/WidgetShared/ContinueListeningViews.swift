@@ -325,10 +325,10 @@ struct ContinueListeningView: View {
             .accessibilityLabel("Continue on Mac")
         case .continueOnIPhone(let track)?:
             Button(intent: WidgetContinueOnIPhoneIntent(expecting: track)) {
-                pill("iphone", full: "Continue", short: "Continue")
+                pill(ThisDevice.symbol, full: "Continue", short: "Continue")
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Continue on iPhone")
+            .accessibilityLabel("Continue on \(ThisDevice.name)")
         case .checkMac(let away)?:
             Button(intent: MacCheckAgainIntent()) {
                 pill("arrow.clockwise", full: "Try Again", short: "Try Again")
@@ -338,10 +338,10 @@ struct ContinueListeningView: View {
             .accessibilityHint(away == .asleep ? "Your Mac is asleep." : "Your Mac isn’t available.")
         case .review(let device, let track)?:
             Button(intent: WidgetReviewContinueIntent(to: device, expecting: track)) {
-                pill(device == .mac ? "laptopcomputer" : "iphone", full: "Continue", short: "Continue")
+                pill(device == .mac ? "laptopcomputer" : ThisDevice.symbol, full: "Continue", short: "Continue")
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(device == .mac ? "Continue on Mac" : "Continue on iPhone")
+            .accessibilityLabel(device == .mac ? "Continue on Mac" : "Continue on \(ThisDevice.name)")
             .accessibilityHint("Opens Second Chair to confirm replacing what’s playing.")
         case .open?:
             Button(intent: WidgetOpenAppIntent()) {
