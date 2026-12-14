@@ -421,12 +421,12 @@ struct HomeView: View {
                         HStack(alignment: .top, spacing: gap) {
                             wideArtwork(size: art)
                             widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false, besideArtwork: true),
-                                      footer: AnyView(landscapeFloor))
+                                      footer: AnyView(landscapeFloor(besideArtwork: true)))
                                 .frame(height: art)
                         }
                         .frame(maxWidth: .infinity, minHeight: height)
                     } else {
-                        widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false), footer: AnyView(landscapeFloor))
+                        widePanel(WidePlayer(scale: .landscape, volume: false, upNext: false), footer: AnyView(landscapeFloor(besideArtwork: false)))
                             .frame(height: height)
                     }
                 } else {
@@ -532,26 +532,34 @@ struct HomeView: View {
 
     /// An iPhone on its side: Add to Library, Continue, and Up Next or Open
     /// Apple Music, in one centred row of small glass buttons.
-    /// The row's buttons are one height, 44 points, and sit on its floor,
-    /// level with Continue's pills under any "Continue on" above them; Up
-    /// Next stays in Full Screen so the row stays balanced (14 December
-    /// 2026, from review on an iPhone).
-    private var landscapeFloor: some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            landscapeLibraryButton
-            if phoneLeads || isLive || macAway == .asleep { continueArea.fixedSize(horizontal: true, vertical: false) }
+    /// The row's buttons are one height and sit on its floor. Beside the
+    /// artwork they're 36 points to the eye, as the Settings capsule above,
+    /// and the pills say only Continue; with the song alone, 44, and the
+    /// pills say where. Always 44 to the finger. Up Next stays in Full
+    /// Screen so the row stays balanced (14 December 2026, from review on
+    /// an iPhone).
+    private func landscapeFloor(besideArtwork: Bool) -> some View {
+        let height: CGFloat = besideArtwork ? 36 : 44
+        return HStack(alignment: .bottom, spacing: besideArtwork ? 10 : 12) {
+            landscapeLibraryButton(diameter: height)
+            if phoneLeads || isLive || macAway == .asleep {
+                continueArea
+                    .fixedSize(horizontal: true, vertical: false)
+                    .environment(\.continueButtonHeight, height)
+                    .environment(\.continueSaysWhere, !besideArtwork)
+            }
             if !phoneLeads, isLive {
-                RoundGlassButton(symbol: "list.bullet", label: "Up Next", diameter: 44) { showsUpNext = true }
+                RoundGlassButton(symbol: "list.bullet", label: "Up Next", diameter: height) { showsUpNext = true }
             }
         }
         .frame(maxWidth: .infinity)
     }
 
     /// Add to Library for the leading song, in a glass circle like its neighbours.
-    @ViewBuilder private var landscapeLibraryButton: some View {
+    @ViewBuilder private func landscapeLibraryButton(diameter: CGFloat) -> some View {
         let actions = phoneLeads ? phoneSongActions : songActions
         if let trackID = phoneLeads ? phoneAttributes?.track?.id : (isLive ? attributes?.track?.id : nil) {
-            LibraryButton(state: actions.libraryControl(for: trackID), circle: 44) {
+            LibraryButton(state: actions.libraryControl(for: trackID), circle: diameter) {
                 Task { await actions.addToLibrary(expecting: trackID) }
             }
         }

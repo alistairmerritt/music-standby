@@ -289,7 +289,11 @@ struct NowPlayingPanel: View {
             if let footer {
                 Spacer(minLength: 14)
                 Self.shares(1)
+                // Beside the artwork the row's buttons are 36 to the eye in
+                // 44 to the finger: down by the difference, so what's seen
+                // ends level with the artwork's bottom.
                 footer
+                    .padding(.bottom, wide.besideArtwork ? -4 : 0)
             }
         }
     }

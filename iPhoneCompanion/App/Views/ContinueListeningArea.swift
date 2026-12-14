@@ -50,6 +50,8 @@ struct ContinueListeningArea: View {
     /// An iPhone on its side (14 December 2026): the actions in a row and no
     /// captions, which VoiceOver still reads as each button's hint.
     @Environment(\.continueInline) private var inline
+    @Environment(\.continueButtonHeight) private var buttonHeight
+    @Environment(\.continueSaysWhere) private var saysWhere
     let runner: ContinueListeningRun
     /// The sessions, and which leads: the buttons are for its song.
     let listening: ListeningState
@@ -181,7 +183,7 @@ struct ContinueListeningArea: View {
             if inline, action == .openMusic {
                 // In a row, Apple Music's way out as a symbol, as the
                 // session row's (14 December 2026).
-                RoundGlassButton(symbol: "arrow.up.forward.app", label: action.title, diameter: 44) { tap(action, options: options) }
+                RoundGlassButton(symbol: "arrow.up.forward.app", label: action.title, diameter: buttonHeight) { tap(action, options: options) }
                     .disabled(runner.working != nil || !enabled)
                     .accessibilityHint("Opens Apple Music.")
             } else {
@@ -190,7 +192,7 @@ struct ContinueListeningArea: View {
             } label: {
                 label(action, title: action.title)
             }
-            .buttonStyle(ContinueButtonStyle(kind: prominent ? .prominent : action == .openMusic ? .link : .quiet, compact: inline))
+            .buttonStyle(ContinueButtonStyle(kind: prominent ? .prominent : action == .openMusic ? .link : .quiet, compact: inline, height: buttonHeight))
             .disabled(runner.working != nil || !enabled)
             .accessibilityHint(caption ?? (action == .openMusic ? "Opens Apple Music." : ""))
             }
@@ -258,9 +260,9 @@ struct ContinueListeningArea: View {
                     Button {
                         tap(action, options: options)
                     } label: {
-                        label(action, title: inline ? "Continue" : action.shortTitle)
+                        label(action, title: inline ? (saysWhere ? action.title : "Continue") : action.shortTitle)
                     }
-                    .buttonStyle(ContinueButtonStyle(kind: options.prominent == action ? .prominent : .quiet, compact: inline))
+                    .buttonStyle(ContinueButtonStyle(kind: options.prominent == action ? .prominent : .quiet, compact: inline, height: buttonHeight))
                     .disabled(runner.working != nil)
                     .accessibilityLabel(action.title)
                     .accessibilityHint(options.pairCaption ?? "")
@@ -477,6 +479,8 @@ private struct ContinueButtonStyle: ButtonStyle {
     /// An iPhone on its side (14 December 2026, from review): smaller, its
     /// own width, in Liquid Glass with plain words, so the song leads.
     var compact = false
+    /// Compact: the capsule's height to the eye, inside 44 to the finger.
+    var height: CGFloat = 44
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -487,10 +491,11 @@ private struct ContinueButtonStyle: ButtonStyle {
         configuration.label
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color.primary.opacity(isEnabled ? 1 : 0.4))
-            .padding(.horizontal, 18)
-            .frame(minHeight: 44)
+            .padding(.horizontal, height < 44 ? 15 : 18)
+            .frame(minHeight: height)
             .background { Capsule().fill(.clear).glassEffect(.regular.interactive(), in: .capsule) }
-            .contentShape(Capsule())
+            .padding(.vertical, max(0, (44 - height) / 2))
+            .contentShape(.rect)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.smooth(duration: 0.2), value: configuration.isPressed)
     }
@@ -563,4 +568,11 @@ struct Notice: View {
 extension EnvironmentValues {
     /// Continue Listening in a row, without captions (`ContinueListeningArea`).
     @Entry var continueInline = false
+    /// In a row, how tall the buttons are to the eye: 36 beside the artwork,
+    /// as the Settings capsule; 44 with the song alone. Always 44 to the
+    /// finger (14 December 2026, from review).
+    @Entry var continueButtonHeight: CGFloat = 44
+    /// In a row, whether both devices' pills say where ("Continue on Mac")
+    /// or only "Continue", leaving it to their symbols, beside the artwork.
+    @Entry var continueSaysWhere = true
 }
