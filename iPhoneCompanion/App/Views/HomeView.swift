@@ -404,12 +404,12 @@ struct HomeView: View {
     /// The song's artwork beside or above everything else, with the same
     /// hand-over motion as the column's.
     private var wideHome: some View {
-        // On its side, the safe area is the margin at the sides, and a
-        // little more above and below: everything about 7% under the most it
-        // could be (14 December 2026, from review on an iPhone 15 Pro: none
-        // was "a little too big").
+        // On its side, the safe area is the margin at the sides, and more
+        // above and below: everything about 12% under the most it could be
+        // (14 December 2026, from review on an iPhone 15 Pro: none was "a
+        // little too big", then 7% less was still too big).
         let hPad: CGFloat = isLandscape ? 0 : 40
-        let vPad: CGFloat = isLandscape ? 12 : 28
+        let vPad: CGFloat = isLandscape ? 20 : 28
         let stacked = layout == .expanded(stacked: true)
         // Side by side, Settings goes in the player's top row, as Apple
         // Music's player has no title: the room goes to the song.
@@ -589,12 +589,12 @@ struct HomeView: View {
 
     /// An iPhone on its side: Add to Library, Continue, and Up Next or Open
     /// Apple Music, in one centred row of small glass buttons.
-    /// The row's buttons are one height and sit on its floor: 38 points to
+    /// The row's buttons are one height and sit on its floor: 36 points to
     /// the eye, as Full Screen's arrows, in 44 to the finger. Up Next stays
     /// in Full Screen so the row stays balanced (14 December 2026, from
     /// review on an iPhone).
     private var landscapeFloor: some View {
-        let height: CGFloat = 38
+        let height: CGFloat = 36
         return HStack(alignment: .bottom, spacing: 10) {
             landscapeLibraryButton(diameter: height)
             if phoneLeads || isLive || macAway == .asleep {
@@ -667,7 +667,7 @@ struct HomeView: View {
     private var fullScreenButton: some View {
         // On its side, the height of the row below (14 December 2026).
         RoundGlassButton(symbol: displayMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                         label: displayMode ? "Exit Full Screen" : "Full Screen", diameter: isLandscape ? 38 : 36) {
+                         label: displayMode ? "Exit Full Screen" : "Full Screen") {
             lastTouch = Date()
             displayMode.toggle()
         }
