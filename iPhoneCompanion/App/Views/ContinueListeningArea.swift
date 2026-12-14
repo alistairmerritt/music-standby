@@ -103,15 +103,12 @@ struct ContinueListeningArea: View {
         VStack(spacing: 14) {
             // A problem shows only when there is something to continue.
             if listening.primary != nil, let note { note }
-            if options.isPair {
+            if inline {
+                inlineRow(options)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+            } else if options.isPair {
                 pair(options)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
-            } else if inline, options.actions.count > 1 {
-                HStack(spacing: 12) {
-                    ForEach(Array(options.actions.enumerated()), id: \.offset) { _, action in
-                        button(action, options: options)
-                    }
-                }
             } else {
                 // The buttons are slots, not actions: through a hand-over the
                 // first button stays the same button and morphs, its words,
@@ -128,7 +125,8 @@ struct ContinueListeningArea: View {
                     .font(.footnote)
                     .foregroundStyle(result.isFailure ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: inline ? nil : .infinity)
                     .transition(.opacity)
             }
         }
@@ -175,7 +173,8 @@ struct ContinueListeningArea: View {
         }
     }
 
-    private func button(_ action: ContinueAction, options: ContinueOptions) -> some View {
+    /// `short`: in a row, "Continue" alone, the symbol saying where.
+    private func button(_ action: ContinueAction, options: ContinueOptions, short: Bool = false) -> some View {
         let enabled = options.isEnabled(action)
         let prominent = options.prominent == action
         let caption = options.captions[action]
@@ -190,10 +189,11 @@ struct ContinueListeningArea: View {
             Button {
                 tap(action, options: options)
             } label: {
-                label(action, title: action.title)
+                label(action, title: short ? "Continue" : action.title, short: short)
             }
             .buttonStyle(ContinueButtonStyle(kind: prominent ? .prominent : action == .openMusic ? .link : .quiet, compact: inline, height: buttonHeight))
             .disabled(runner.working != nil || !enabled)
+            .accessibilityLabel(action.title)
             .accessibilityHint(caption ?? (action == .openMusic ? "Opens Apple Music." : ""))
             }
             if runner.result == nil, !inline, let caption {
@@ -215,7 +215,7 @@ struct ContinueListeningArea: View {
         }
     }
 
-    private func label(_ action: ContinueAction, title: String) -> some View {
+    private func label(_ action: ContinueAction, title: String, short: Bool = false) -> some View {
         HStack(spacing: 8) {
             if runner.working == action {
                 ProgressView()
@@ -225,7 +225,7 @@ struct ContinueListeningArea: View {
                     .contentTransition(.symbolEffect(.replace))
                     .transition(.opacity.combined(with: .scale(scale: 0.6)))
             }
-            Text(runner.working == action ? action.workingTitle : title)
+            Text(runner.working == action ? (short ? "Continuing…" : action.workingTitle) : title)
                 .contentTransition(.interpolate)
                 // In a row, one line: the link takes its own width, the
                 // button the rest.
@@ -240,35 +240,67 @@ struct ContinueListeningArea: View {
         .frame(maxWidth: inline ? nil : .infinity)
     }
 
+    /// On its side, one line of buttons that never runs past the room it's
+    /// given. Two Continue pills say only "Continue" beside the artwork,
+    /// their symbols saying where; and any pill does, rather than push the
+    /// song off the screen. Found on an iPhone with the Mac out of reach:
+    /// "Continue on Mac" and "Continue on iPhone" side by side, wider than
+    /// the room beside the artwork (14 December 2026). VoiceOver always
+    /// hears the whole title.
+    @ViewBuilder private func inlineRow(_ options: ContinueOptions) -> some View {
+        let pills = options.actions.filter { $0 != .openMusic }.count
+        ViewThatFits(in: .horizontal) {
+            if saysWhere || pills < 2 { inlineButtons(options, short: false) }
+            inlineButtons(options, short: true)
+        }
+    }
+
+    private func inlineButtons(_ options: ContinueOptions, short: Bool) -> some View {
+        HStack(spacing: 10) {
+            ForEach(Array(options.actions.enumerated()), id: \.offset) { _, action in
+                if options.isPair {
+                    // Both paused, both usable: one choice, so neither is
+                    // greyed while the other runs.
+                    Button {
+                        tap(action, options: options)
+                    } label: {
+                        label(action, title: short ? "Continue" : action.title, short: short)
+                    }
+                    .buttonStyle(ContinueButtonStyle(kind: options.prominent == action ? .prominent : .quiet, compact: true, height: buttonHeight))
+                    .disabled(runner.working != nil)
+                    .accessibilityLabel(action.title)
+                    .accessibilityHint(options.pairCaption ?? "")
+                } else {
+                    button(action, options: options, short: short)
+                }
+            }
+        }
+    }
+
     /// Both devices paused on the song shown: one choice, "Continue on" Mac
     /// or iPhone, side by side (stacked at the largest text sizes), with
     /// one line of words (review §6). The one that moves the song leads.
     private func pair(_ options: ContinueOptions) -> some View {
         VStack(spacing: 8) {
-            // On its side, no heading: each pill says Continue and its
-            // device's symbol says where (14 December 2026, from review).
-            // VoiceOver still hears "Continue on iPhone" or "on Mac".
-            if !inline {
-                Text("Continue on")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
+            Text("Continue on")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
             layout {
                 ForEach(options.actions, id: \.self) { action in
                     Button {
                         tap(action, options: options)
                     } label: {
-                        label(action, title: inline ? (saysWhere ? action.title : "Continue") : action.shortTitle)
+                        label(action, title: action.shortTitle)
                     }
-                    .buttonStyle(ContinueButtonStyle(kind: options.prominent == action ? .prominent : .quiet, compact: inline, height: buttonHeight))
+                    .buttonStyle(ContinueButtonStyle(kind: options.prominent == action ? .prominent : .quiet))
                     .disabled(runner.working != nil)
                     .accessibilityLabel(action.title)
                     .accessibilityHint(options.pairCaption ?? "")
                 }
             }
-            if runner.result == nil, !inline, let caption = options.pairCaption {
+            if runner.result == nil, let caption = options.pairCaption {
                 ZStack(alignment: .top) {
                     Text(verbatim: "\n").font(.footnote).hidden()
                     Text(caption)
@@ -572,7 +604,8 @@ extension EnvironmentValues {
     /// as the Settings capsule; 44 with the song alone. Always 44 to the
     /// finger (14 December 2026, from review).
     @Entry var continueButtonHeight: CGFloat = 44
-    /// In a row, whether both devices' pills say where ("Continue on Mac")
+    /// In a row, whether two Continue pills say where ("Continue on Mac")
     /// or only "Continue", leaving it to their symbols, beside the artwork.
+    /// Either way, a row that wouldn't fit says only "Continue".
     @Entry var continueSaysWhere = true
 }

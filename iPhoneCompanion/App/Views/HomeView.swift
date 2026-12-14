@@ -542,8 +542,8 @@ struct HomeView: View {
         return HStack(alignment: .bottom, spacing: 10) {
             landscapeLibraryButton(diameter: height)
             if phoneLeads || isLive || macAway == .asleep {
+                // Given the row's room, not its own: it picks words that fit.
                 continueArea
-                    .fixedSize(horizontal: true, vertical: false)
                     .environment(\.continueButtonHeight, height)
                     .environment(\.continueSaysWhere, !besideArtwork)
             }
