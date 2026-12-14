@@ -66,14 +66,18 @@ struct SessionChip: View {
 struct RoundGlassButton: View {
     let symbol: String
     let label: String
+    /// 36 in the top row, beside the Settings capsule; 44 beside Continue's
+    /// pills, so the row is one height.
+    var diameter: CGFloat = 36
     let action: () -> Void
-    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 36
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
+        let size = diameter * min(scale, 1.4)
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
-                .frame(width: min(size, 50), height: min(size, 50))
+                .frame(width: size, height: size)
                 .background { Circle().fill(.clear).glassEffect(.regular, in: .circle) }
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(.rect)
