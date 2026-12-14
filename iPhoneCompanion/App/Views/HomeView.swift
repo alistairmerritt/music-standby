@@ -528,12 +528,16 @@ struct HomeView: View {
 
     /// An iPhone on its side: Add to Library, Continue, and Up Next or Open
     /// Apple Music, in one centred row of small glass buttons.
+    /// The row's buttons are one height, 44 points, and sit on its floor,
+    /// level with Continue's pills under any "Continue on" above them; Up
+    /// Next stays in Full Screen so the row stays balanced (14 December
+    /// 2026, from review on an iPhone).
     private var landscapeFloor: some View {
-        HStack(spacing: 14) {
+        HStack(alignment: .bottom, spacing: 12) {
             landscapeLibraryButton
             if phoneLeads || isLive || macAway == .asleep { continueArea.fixedSize(horizontal: true, vertical: false) }
-            if !displayMode, !phoneLeads, isLive {
-                RoundGlassButton(symbol: "list.bullet", label: "Up Next") { showsUpNext = true }
+            if !phoneLeads, isLive {
+                RoundGlassButton(symbol: "list.bullet", label: "Up Next", diameter: 44) { showsUpNext = true }
             }
         }
         .frame(maxWidth: .infinity)
@@ -543,10 +547,9 @@ struct HomeView: View {
     @ViewBuilder private var landscapeLibraryButton: some View {
         let actions = phoneLeads ? phoneSongActions : songActions
         if let trackID = phoneLeads ? phoneAttributes?.track?.id : (isLive ? attributes?.track?.id : nil) {
-            LibraryButton(state: actions.libraryControl(for: trackID)) {
+            LibraryButton(state: actions.libraryControl(for: trackID), circle: 44) {
                 Task { await actions.addToLibrary(expecting: trackID) }
             }
-            .background { Circle().fill(.clear).glassEffect(.regular, in: .circle).frame(width: 36, height: 36) }
         }
     }
 

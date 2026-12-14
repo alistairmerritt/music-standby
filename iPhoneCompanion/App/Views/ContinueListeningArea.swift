@@ -181,7 +181,7 @@ struct ContinueListeningArea: View {
             if inline, action == .openMusic {
                 // In a row, Apple Music's way out as a symbol, as the
                 // session row's (14 December 2026).
-                RoundGlassButton(symbol: "arrow.up.forward.app", label: action.title) { tap(action, options: options) }
+                RoundGlassButton(symbol: "arrow.up.forward.app", label: action.title, diameter: 44) { tap(action, options: options) }
                     .disabled(runner.working != nil || !enabled)
                     .accessibilityHint("Opens Apple Music.")
             } else {
