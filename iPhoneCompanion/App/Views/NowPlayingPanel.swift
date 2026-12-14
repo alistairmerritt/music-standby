@@ -229,6 +229,12 @@ struct NowPlayingPanel: View {
         }
     }
 
+    /// More shares of a column's spare height: SwiftUI shares it equally
+    /// between its spacers.
+    @ViewBuilder private static func shares(_ count: Int) -> some View {
+        ForEach(0..<count, id: \.self) { _ in Spacer(minLength: 0) }
+    }
+
     /// An iPhone on its side (14 December 2026, from review): the title and
     /// artist large and centred, as StandBy shows a song, with room around
     /// them; then the position and the transport. Beside the artwork, or
@@ -246,11 +252,12 @@ struct NowPlayingPanel: View {
             // The buttons are 36 points to the eye in 44 to the finger: up by
             // the difference, so what's seen starts level with the artwork.
             .padding(.top, wide.besideArtwork ? -4 : 0)
-            // The spare height goes twice as much around the song as below
-            // the controls: room to breathe around the title and artist
-            // (14 December 2026, from review).
+            // The spare height goes 3 : 3 : 2, around the song and then
+            // below the controls: room around the title and artist without
+            // crowding the controls onto Continue's row (14 December 2026,
+            // from review on an iPhone).
             Spacer(minLength: 8)
-            Spacer(minLength: 0)
+            Self.shares(2)
             VStack(spacing: 6) {
                 Text(track.title)
                     .font(.system(size: wide.besideArtwork ? besideTitle : standTitle, weight: .bold))
@@ -268,7 +275,7 @@ struct NowPlayingPanel: View {
             .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
-            Spacer(minLength: 0)
+            Self.shares(2)
             switch mode {
             case .live:
                 controls(attributes: attributes, track: track, volume: false, upNext: false)
@@ -280,7 +287,8 @@ struct NowPlayingPanel: View {
                 }
             }
             if let footer {
-                Spacer(minLength: 8)
+                Spacer(minLength: 14)
+                Self.shares(1)
                 footer
             }
         }
