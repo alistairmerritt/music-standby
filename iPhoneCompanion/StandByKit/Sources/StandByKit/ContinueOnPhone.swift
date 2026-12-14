@@ -201,7 +201,7 @@ public struct PhoneNowPlaying: Equatable, Sendable {
     /// The song's last played date in the library, when it has one.
     public var lastPlayedDate: Date?
     /// Stopped for a moment by the system (a call, an alarm, Siri), and
-    /// resuming by itself (15 December 2026).
+    /// resuming by itself (14 December 2026).
     public var isInterrupted: Bool
 
     public init(catalogID: String?, position: TimeInterval, isPlaying: Bool, title: String? = nil, artist: String? = nil,

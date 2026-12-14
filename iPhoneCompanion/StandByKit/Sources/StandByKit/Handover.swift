@@ -91,7 +91,7 @@ public struct Handover {
     /// `within` caps the whole hand-over, in seconds: waits shorten to fit,
     /// and steps that only add something (a station to follow) are dropped.
     ///
-    /// `expecting` (14–15 December 2026): the song the person was shown
+    /// `expecting` (14 December 2026): the song the person was shown
     /// (Home, a widget), which is the song that moves, or nothing does
     /// (`songChanged`). It's checked against the Mac's newest state once
     /// this hand-over has the gate, just before anything starts. With it,
@@ -535,7 +535,7 @@ public struct Handover {
     /// Without `askLibrary` (nobody to ask), Ask Every Time plays the song's
     /// station and adds nothing.
     ///
-    /// `expecting` (14–15 December 2026): the iPhone song the person was
+    /// `expecting` (14 December 2026): the iPhone song the person was
     /// shown, which is the song that moves, or nothing does (`songChanged`).
     /// Checked once this hand-over has the gate, and again after any
     /// question about the library, which can be open for a while.

@@ -40,7 +40,7 @@ struct NowPlayingPanel: View {
     /// too: only once Apple Music here can be read.
     var emptyMentionsPhone = false
     /// Told of each tap on the transport, before it's sent: the Mac's sheet
-    /// closes after its own Play, and only then (15 December 2026).
+    /// closes after its own Play, and only then (14 December 2026).
     var onTransport: ((CommandKind) -> Void)? = nil
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).

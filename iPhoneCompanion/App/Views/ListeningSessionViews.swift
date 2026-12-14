@@ -64,7 +64,7 @@ struct MacSessionRow: View {
     /// The connection, for the row's words while the Mac is away.
     let connection: ConnectionState
     /// Where the Mac's song is, for the compact row: shown when this iPhone
-    /// has the same song, after a hand-over (15 December 2026, review §5).
+    /// has the same song, after a hand-over (14 December 2026, review §5).
     var sameSongPosition: TimeInterval? = nil
     let open: () -> Void
 

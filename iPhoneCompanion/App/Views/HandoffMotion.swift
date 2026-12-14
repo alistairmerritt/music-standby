@@ -49,7 +49,7 @@ final class HandoffMoment {
     /// pause comes through the relay, so Home went through three sets of
     /// buttons in 1¼ s after the ripple (Alistair's recording, 23 November
     /// 2026). Now it shows where the music went with the ripple, once.
-    /// It gives way to what's seen since (`HandoverAssumption`, 15 December
+    /// It gives way to what's seen since (`HandoverAssumption`, 14 December
     /// 2026).
     private(set) var assumption: HandoverAssumption?
 

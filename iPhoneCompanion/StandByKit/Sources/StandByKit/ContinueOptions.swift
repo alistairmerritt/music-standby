@@ -1,7 +1,7 @@
 import Foundation
 
 /// One of Home's Continue Listening buttons (14 December 2026, adaptive
-/// listening; moved here to be tested, 15 December 2026). Each acts on the
+/// listening; moved here to be tested, 14 December 2026). Each acts on the
 /// song Home shows above it, the session that leads.
 public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
     /// Continue on iPhone under the Mac's song: that song moves here.
@@ -68,7 +68,7 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
 }
 
 /// Which of Home's Continue Listening buttons show, in what order, which
-/// one is prominent, and the words under them (15 December 2026, adaptive
+/// one is prominent, and the words under them (14 December 2026, adaptive
 /// listening review §4, §6, §8–9).
 ///
 /// - Under the Mac's song: Continue on iPhone moves it here; while the Mac

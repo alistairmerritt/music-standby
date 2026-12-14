@@ -267,7 +267,7 @@ struct ContinueListeningView: View {
         return [phase.label, title, snapshot.artist].compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// What the button does (15 December 2026, review §10).
+    /// What the button does (14 December 2026, review §10).
     enum ButtonKind: Equatable {
         /// The iPhone's song, to the Mac.
         case continueOnMac(ListeningTrack)
@@ -339,7 +339,7 @@ struct ContinueListeningView: View {
 
     /// The medium size has room for a few more words ("Open Second Chair").
     /// Not for "Continue on iPhone", which doesn't fit beside the cover at
-    /// the button's size (review §10, 15 December 2026): Continue keeps to
+    /// the button's size (review §10, 14 December 2026): Continue keeps to
     /// one word with the destination's glyph in both sizes, as Music's
     /// Play, and VoiceOver says where.
     @ViewBuilder private func pill(_ symbol: String, full: String, short: String) -> some View {

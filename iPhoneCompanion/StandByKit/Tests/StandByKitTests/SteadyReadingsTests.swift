@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import StandByKit
 
-/// Home's reads of Apple Music here (15 December 2026, review §7: test the
+/// Home's reads of Apple Music here (14 December 2026, review §7: test the
 /// filter, don't lengthen it).
 @Suite struct SteadyReadingsTests {
     private let t0 = Date(timeIntervalSince1970: 5_000_000)

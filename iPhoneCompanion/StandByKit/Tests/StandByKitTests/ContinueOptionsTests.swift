@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import StandByKit
 
-/// Home's Continue Listening buttons (15 December 2026, adaptive listening
+/// Home's Continue Listening buttons (14 December 2026, adaptive listening
 /// review §4, §6, §8–9): which, in what order, which is prominent, and the words.
 @Suite struct ContinueOptionsTests {
     private let lowSun = ListeningTrack(title: "Low Sun", artist: "Drift Hotel", album: "Breakwater", catalogID: "1800000001")

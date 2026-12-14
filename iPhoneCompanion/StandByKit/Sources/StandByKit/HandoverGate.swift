@@ -1,6 +1,6 @@
 import Foundation
 
-/// One hand-over at a time, in the whole app (15 December 2026, adaptive
+/// One hand-over at a time, in the whole app (14 December 2026, adaptive
 /// listening review). Home, the widgets, Control Centre, Shortcuts and the
 /// Mac's Continue from iPhone each make their own `Handover`, and each one
 /// waits on Apple Music and the Mac for seconds at a time: without this,

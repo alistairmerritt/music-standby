@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import StandByKit
 
-/// Home's two sessions and the hand-over assumption (15 December 2026,
+/// Home's two sessions and the hand-over assumption (14 December 2026,
 /// adaptive listening review §7–8).
 @Suite struct SessionCompositionTests {
     private let t0 = Date(timeIntervalSince1970: 4_000_000)

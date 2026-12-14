@@ -4,7 +4,7 @@ import StandByProtocol
 @testable import StandByKit
 
 /// Hand-overs one at a time, and only of the song that was shown
-/// (15 December 2026, adaptive listening review §9).
+/// (14 December 2026, adaptive listening review §9).
 @MainActor
 @Suite struct HandoverSafetyTests {
     let memory = HandoverMemory.defaults(UserDefaults(suiteName: "safety-\(UUID().uuidString)")!)

@@ -79,7 +79,7 @@ public struct PhoneSnapshot: Codable, Equatable, Sendable {
 
     /// How long the iPhone's state is vouched for without Second Chair
     /// seeing it again. Unlike the Mac's, nothing tells Second Chair when
-    /// it changes, so it's held to a short window (15 December 2026,
+    /// it changes, so it's held to a short window (14 December 2026,
     /// review §10): a playing song until it should have ended and a
     /// little after, a paused one for 20 minutes, and never more than
     /// `trustedFor` either way. After that it's "Last played on iPhone".

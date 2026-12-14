@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import StandByKit
 
-/// The primary under the things that happen by themselves (15 December
+/// The primary under the things that happen by themselves (14 December
 /// 2026, adaptive listening review §7): reconnecting, restarts, songs
 /// playing on, interruptions, late and repeated states, clocks a little
 /// apart. None of them may move the lead; only a start, pause or skip can.

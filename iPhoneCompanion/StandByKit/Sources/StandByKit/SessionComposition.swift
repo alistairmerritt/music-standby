@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where a hand-over started on Home just took the music (15 December 2026,
+/// Where a hand-over started on Home just took the music (14 December 2026,
 /// adaptive listening review §7). From the moment the music is seen to
 /// start at the destination, Home shows it there, as Apple Music here and
 /// the Mac's pause take a moment to report (Home went through three sets of
@@ -58,7 +58,7 @@ public struct HandoverAssumption: Equatable, Sendable {
     }
 }
 
-/// Home's two sessions, put together from what it knows (15 December 2026,
+/// Home's two sessions, put together from what it knows (14 December 2026,
 /// review §8): the Mac's state, Apple Music here, a hand-over that has just
 /// landed, and the moment after launch before the Mac's state is in.
 public struct SessionComposition: Sendable {

@@ -232,7 +232,7 @@ struct WidgetPreviewPage: View {
         case "onIPhone": Sample.onIPhone(cover)
         case "asleep": Sample.asleep(cover)
         case "nothing": Sample.nothing()
-        // This iPhone's song leading, the Mac's paused (15 December 2026).
+        // This iPhone's song leading, the Mac's paused (14 December 2026).
         case "phonePlaying": Sample.phoneLeads(cover, playing: true, mac: "low-sun")
         case "phoneMacAsleep": Sample.phoneLeads(cover, playing: true, mac: "low-sun", macAway: .asleep)
         default: Sample.playing(cover)

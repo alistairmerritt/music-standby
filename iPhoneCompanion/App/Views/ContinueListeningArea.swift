@@ -294,7 +294,7 @@ struct ContinueListeningArea: View {
         runner.result = nil
         // The song shown is the song that moves: the hand-over checks it
         // (`expecting`) once no other hand-over is running, just before
-        // anything starts (15 December 2026).
+        // anything starts (14 December 2026).
         let expected = shown.track
         HandoffMoment.shared.begin(direction)
         // The ripple and the firm tap land the moment the music moves, while

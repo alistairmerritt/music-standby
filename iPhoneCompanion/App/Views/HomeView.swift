@@ -28,7 +28,7 @@ struct HomeView: View {
     /// The Mac's player, open over this iPhone's session.
     @State private var showsMacSession = false
     /// When Play was last tapped in the Mac's sheet: the one change that
-    /// closes it (15 December 2026, review §5).
+    /// closes it (14 December 2026, review §5).
     @State private var macSheetPlayedAt: Date?
     /// Which session led last, for when the times can't tell.
     @State private var lastPrimary: ListeningDevice? = Self.savedPrimary
@@ -86,7 +86,7 @@ struct HomeView: View {
                 continueZone
             }
             // On a wide screen (iPhone Duo open, landscape) one centred
-            // column, not a button a screen wide (15 December 2026, review
+            // column, not a button a screen wide (14 December 2026, review
             // §12). An iPhone held upright is narrower than this.
             .frame(maxWidth: Self.widestColumn)
             .frame(maxWidth: .infinity)
@@ -549,7 +549,7 @@ struct HomeView: View {
     }
 
     /// Home's sessions from the Mac's state, Apple Music here and a
-    /// hand-over that has just landed (`SessionComposition`, 15 December 2026).
+    /// hand-over that has just landed (`SessionComposition`, 14 December 2026).
     private var composition: SessionComposition {
         SessionComposition(mac: macReading, phone: isDemoLayout ? nil : phone.session, phoneSteadyAt: phone.steadyAt,
                            phoneActivity: phone.activity, assumption: HandoffMoment.shared.assumption,

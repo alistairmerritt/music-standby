@@ -100,7 +100,7 @@ extension WidgetSnapshot {
     }
 }
 
-/// Whether a widget can send the music to the Mac (15 December 2026,
+/// Whether a widget can send the music to the Mac (14 December 2026,
 /// review §10): known to be away, away a while ago and maybe back since,
 /// or not known to be away.
 public enum MacAvailability: Equatable, Sendable {

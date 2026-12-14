@@ -1,7 +1,7 @@
 import Foundation
 
 /// Home's once-a-second reads of Apple Music here, settled (23 November
-/// 2026; moved here to be tested, 15 December 2026). A change counts once
+/// 2026; moved here to be tested, 14 December 2026). A change counts once
 /// three reads in a row agree, two seconds, so Apple Music settling during
 /// a hand-over doesn't flicker Home. The first read counts at once, and so
 /// does a read that only moves the position of what's already shown.

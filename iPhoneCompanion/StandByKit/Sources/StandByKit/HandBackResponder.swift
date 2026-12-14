@@ -81,7 +81,7 @@ public final class HandBackResponder {
         switch outcome {
         case .sentBack, .sentAsStation: .done
         case .nothingPlayingHere: .nothingPlaying
-        // Another hand-over was running (15 December 2026): the Mac's
+        // Another hand-over was running (14 December 2026): the Mac's
         // dialog says it didn't work, as the wire has no word for busy.
         case .macRefused, .macDidNotStart, .busy, .songChanged: .failed
         case .cancelled: .cancelled

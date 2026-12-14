@@ -13,14 +13,14 @@ extension WidgetActions {
                 macConnected = state.macConnected
                 // Without the Mac, only an asleep Mac's song continues here:
                 // closed or lost, it may still be playing, and couldn't be
-                // paused (15 December 2026, review §11). Shortcuts still
+                // paused (14 December 2026, review §11). Shortcuts still
                 // continue either way, as their description says.
                 let away = state.macConnected ? nil : (state.macAway ?? .lost)
                 if let away, away != .asleep {
                     WidgetSnapshot.publish(WidgetSnapshot.from(state, previous: WidgetSnapshot.load()), confirmed: true)
                     throw ShortcutError(away == .quit ? "Second Chair isn’t open on your Mac." : ShortcutError.notConnected)
                 }
-                // The widget's song, still the Mac's (14–15 December 2026):
+                // The widget's song, still the Mac's (14 December 2026):
                 // the hand-over checks it against the state just read, once
                 // no other hand-over is running. If not, the widgets catch
                 // up with the Mac's song, and nothing moves.
@@ -47,7 +47,7 @@ extension WidgetActions {
         }
         continueOnMac = { expected in
             let player = PhoneListening.shared.player
-            // The widget's song, still this iPhone's (14–15 December 2026):
+            // The widget's song, still this iPhone's (14 December 2026):
             // the hand-over checks it against Apple Music here once no other
             // hand-over is running. If not, the widgets catch up with what
             // Apple Music has now, and nothing moves.

@@ -41,7 +41,7 @@ enum SessionLink {
     }
 }
 
-/// The song a widget showed, as an intent carries it (15 December 2026):
+/// The song a widget showed, as an intent carries it (14 December 2026):
 /// everything that tells it apart, so the check before acting uses the
 /// strongest identity there is (`ListeningTrack.isSameSong`).
 struct ExpectedSong {
@@ -127,7 +127,7 @@ struct WidgetContinueOnMacIntent: AudioPlaybackIntent {
     }
 }
 
-/// Opens Second Chair from a widget (15 December 2026, review §10): where
+/// Opens Second Chair from a widget (14 December 2026, review §10): where
 /// no song can be named, or the Mac is known to be away, instead of a
 /// Continue that can't work. Opening it reads Apple Music here and the Mac
 /// again, and the widgets catch up. It moves nothing.
