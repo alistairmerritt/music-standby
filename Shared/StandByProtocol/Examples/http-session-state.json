@@ -5,6 +5,7 @@
     "name": "Studio Mac"
   },
   "macConnected": true,
+  "macAppVersion": "0.5.1",
   "playback": {
     "revision": 1794207600001,
     "state": "playing",

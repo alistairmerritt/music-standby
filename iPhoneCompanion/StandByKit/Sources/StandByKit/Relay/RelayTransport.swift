@@ -214,6 +214,7 @@ public actor RelayTransport: PlaybackTransport {
     private func apply(_ state: SessionState) {
         let name = state.mac.name
         setConnection(state.macConnected ? .connected(macName: name) : .macOffline(macName: name, away: state.macAway))
+        if hub.macAppVersion != state.macAppVersion { hub.send(.macApp(version: state.macAppVersion)) }
         guard let sessionID = state.sessionID, let playback = state.playback else {
             if hub.assignedSession != nil { hub.send(.sessionEnded(.playbackEnded)) }
             // Nothing to replay to a later subscriber without a session.

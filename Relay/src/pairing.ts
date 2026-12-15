@@ -510,6 +510,14 @@ export class Pairing extends DurableObject<Env> {
           ws.close(4400, "unsupported protocol version");
           return;
         }
+        // The Mac app's version, for the phone's "update Second Chair on your
+        // Mac" (16 December 2026). Kept while the Mac is away; written only
+        // when it changes.
+        const version = frame.device?.appVersion;
+        if (typeof version === "string" && /^[0-9A-Za-z.+-]{1,32}$/.test(version)
+            && version !== (await this.ctx.storage.get<string>("macAppVersion"))) {
+          await this.ctx.storage.put("macAppVersion", version);
+        }
         const record = await this.record();
         this.send(ws, { type: "welcome", protocolVersion: PROTOCOL_VERSION });
         if (record?.phone) this.send(ws, { type: "paired", phone: record.phone });
@@ -834,12 +842,15 @@ export class Pairing extends DurableObject<Env> {
     const playback = await this.ctx.storage.get<PlaybackMessage>("playback");
     const macConnected = this.macSocket() !== undefined;
     const macAway = await this.ctx.storage.get<MacAway>("macAway");
+    const macAppVersion = await this.ctx.storage.get<string>("macAppVersion");
     return {
       ...(session ? { sessionID: session.sessionID } : {}),
       mac: { id: record.mac.id, name: record.mac.name },
       macConnected,
       // Why the Mac isn't connected: "asleep", "quit" or "lost". Absent while connected.
       ...(!macConnected && macAway ? { macAway } : {}),
+      // The Mac app's version from its last hello (16 December 2026).
+      ...(macAppVersion ? { macAppVersion } : {}),
       ...(playback ? { playback } : {}),
       ...(session && playback ? { attributes: await this.attributes(session, playback) } : {}),
     };

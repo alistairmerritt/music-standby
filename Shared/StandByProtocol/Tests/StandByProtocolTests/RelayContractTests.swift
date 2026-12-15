@@ -53,6 +53,13 @@ import Testing
         #expect(try roundTrip(SessionEndRequest.self, "http-session-end").sessionID.count == 36)
     }
 
+    /// 16 December 2026: the Mac app's version, for "update Second Chair on your Mac".
+    @Test func sessionStateCarriesTheMacAppsVersion() throws {
+        #expect(try roundTrip(SessionState.self, "http-session-state").macAppVersion == "0.5.1")
+        let older = try StandByWire.makeDecoder().decode(SessionState.self, from: Data(#"{"mac":{"id":"a","name":"Studio Mac"},"macConnected":false}"#.utf8))
+        #expect(older.macAppVersion == nil, "a relay before then sends none")
+    }
+
     @Test func sessionStateMatchesItsOwnAttributes() throws {
         let state = try roundTrip(SessionState.self, "http-session-state")
         let attributes = try #require(state.attributes)

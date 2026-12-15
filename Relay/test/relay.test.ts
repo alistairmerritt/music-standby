@@ -924,6 +924,24 @@ describe("connection loss", () => {
     expect(s.macAway).toBeUndefined();
   });
 
+  // For the phone's "update Second Chair on your Mac" (16 December 2026).
+  it("gives the Mac app's version from its hello, and keeps it while the Mac is away", async () => {
+    const { mac, macToken, phoneToken } = await playingSetup();
+    expect((await session(phoneToken)).macAppVersion).toBe("test");
+    mac.close(1000);
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await session(phoneToken)).macAppVersion).toBe("test");
+    const newer = await MacSocket.connect(macToken, false);
+    newer.send({ type: "hello", protocolVersion: 1, device: { ...macDevice, appVersion: "0.6.0" } });
+    await newer.next("welcome");
+    expect((await session(phoneToken)).macAppVersion).toBe("0.6.0");
+    // Something that isn't a version is ignored, and the last one stands.
+    const odd = await MacSocket.connect(macToken, false);
+    odd.send({ type: "hello", protocolVersion: 1, device: { ...macDevice, appVersion: "<b>0.7</b>" } });
+    await odd.next("welcome");
+    expect((await session(phoneToken)).macAppVersion).toBe("0.6.0");
+  });
+
   it("says quit after any other goodbye, and lost after a drop without one", async () => {
     const first = await playingSetup();
     first.mac.send({ type: "goodbye", reason: "app_quit" });

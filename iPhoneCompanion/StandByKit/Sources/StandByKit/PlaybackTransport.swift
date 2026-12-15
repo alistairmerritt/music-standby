@@ -38,6 +38,8 @@ public enum TransportEvent: Sendable {
     case sessionAssigned(String)
     /// The far side says the session is over.
     case sessionEnded(SessionEndReason)
+    /// The Mac app's version, as the relay last heard it (16 December 2026).
+    case macApp(version: String?)
 }
 
 public enum TransportError: Error, Equatable, Sendable, LocalizedError {
@@ -125,6 +127,7 @@ public struct TransportEventHub: Sendable {
     public private(set) var connection: ConnectionState = .disconnected
     public private(set) var latestPlayback: PlaybackMessage?
     public private(set) var assignedSession: String?
+    public private(set) var macAppVersion: String?
 
     public init() {}
 
@@ -133,6 +136,7 @@ public struct TransportEventHub: Sendable {
         let (stream, newContinuation) = AsyncStream.makeStream(of: TransportEvent.self, bufferingPolicy: .bufferingNewest(32))
         continuation = newContinuation
         newContinuation.yield(.connection(connection))
+        if let macAppVersion { newContinuation.yield(.macApp(version: macAppVersion)) }
         if isLinkUp {
             if let assignedSession { newContinuation.yield(.sessionAssigned(assignedSession)) }
             if let latestPlayback { newContinuation.yield(.playback(latestPlayback)) }
@@ -146,6 +150,7 @@ public struct TransportEventHub: Sendable {
         case .playback(let message): latestPlayback = message
         case .sessionAssigned(let id): assignedSession = id
         case .sessionEnded: assignedSession = nil
+        case .macApp(let version): macAppVersion = version
         }
         continuation?.yield(event)
     }
@@ -154,6 +159,7 @@ public struct TransportEventHub: Sendable {
     public mutating func reset() {
         latestPlayback = nil
         assignedSession = nil
+        macAppVersion = nil
     }
 
     private var isLinkUp: Bool {

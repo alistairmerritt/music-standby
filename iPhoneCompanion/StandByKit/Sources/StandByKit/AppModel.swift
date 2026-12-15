@@ -27,6 +27,11 @@ public final class AppModel {
     /// state, with or without a session. Nil until a Mac that says has sent
     /// a state (16 November 2026).
     public private(set) var macMusicConnection: MusicConnection?
+    /// The Mac app's version, from the relay (16 December 2026). Nil until
+    /// it says.
+    public private(set) var macAppVersion: String?
+    /// Whether the Mac app is new enough for this build, for Settings › Mac.
+    public var macCompatibility: MacCompatibility { .assess(installed: macAppVersion) }
     /// The Mac has a song, but no Apple Music catalogue ID for it: Continue
     /// on iPhone looks it up in the phone's Apple Music first (16 November
     /// 2026).
@@ -336,6 +341,7 @@ public final class AppModel {
         pendingQueue = []
         assignedSessionID = nil
         macMusicConnection = nil
+        macAppVersion = nil
         macSongHasNoCatalogID = false
         setNowPlayingEnabled(false)
     }
@@ -557,6 +563,8 @@ public final class AppModel {
             await apply(connection: state)
         case .playback(let message):
             await apply(playback: message)
+        case .macApp(let version):
+            macAppVersion = version
         case .sessionAssigned(let id):
             if id != assignedSessionID {
                 if sessionController.isActive, sessionController.sessionID != id {

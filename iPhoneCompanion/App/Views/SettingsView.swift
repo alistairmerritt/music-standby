@@ -204,7 +204,7 @@ struct SettingsView: View {
     }
 
     private var macSection: some View {
-        Section("Mac") {
+        Section {
             if !isDemoLayout {
                 Button("Reconnect to Mac") {
                     Task { await model.reconnect() }
@@ -213,6 +213,11 @@ struct SettingsView: View {
                     isConfirmingUnpair = true
                 }
             }
+        } header: {
+            Text("Mac")
+        } footer: {
+            // Only when the Mac's Second Chair is older than this build wants (16 December 2026).
+            if let footer = model.macCompatibility.footer { Text(footer) }
         }
     }
 
