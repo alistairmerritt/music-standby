@@ -38,8 +38,9 @@ public enum TransportEvent: Sendable {
     case sessionAssigned(String)
     /// The far side says the session is over.
     case sessionEnded(SessionEndReason)
-    /// The Mac app's version, as the relay last heard it (16 December 2026).
-    case macApp(version: String?)
+    /// The Mac app's version, and any newer one its updater found, as the
+    /// relay last heard them (16 December 2026).
+    case macApp(version: String?, update: String?)
 }
 
 public enum TransportError: Error, Equatable, Sendable, LocalizedError {
@@ -128,6 +129,7 @@ public struct TransportEventHub: Sendable {
     public private(set) var latestPlayback: PlaybackMessage?
     public private(set) var assignedSession: String?
     public private(set) var macAppVersion: String?
+    public private(set) var macUpdateAvailable: String?
 
     public init() {}
 
@@ -136,7 +138,9 @@ public struct TransportEventHub: Sendable {
         let (stream, newContinuation) = AsyncStream.makeStream(of: TransportEvent.self, bufferingPolicy: .bufferingNewest(32))
         continuation = newContinuation
         newContinuation.yield(.connection(connection))
-        if let macAppVersion { newContinuation.yield(.macApp(version: macAppVersion)) }
+        if macAppVersion != nil || macUpdateAvailable != nil {
+            newContinuation.yield(.macApp(version: macAppVersion, update: macUpdateAvailable))
+        }
         if isLinkUp {
             if let assignedSession { newContinuation.yield(.sessionAssigned(assignedSession)) }
             if let latestPlayback { newContinuation.yield(.playback(latestPlayback)) }
@@ -150,7 +154,9 @@ public struct TransportEventHub: Sendable {
         case .playback(let message): latestPlayback = message
         case .sessionAssigned(let id): assignedSession = id
         case .sessionEnded: assignedSession = nil
-        case .macApp(let version): macAppVersion = version
+        case .macApp(let version, let update):
+            macAppVersion = version
+            macUpdateAvailable = update
         }
         continuation?.yield(event)
     }
@@ -160,6 +166,7 @@ public struct TransportEventHub: Sendable {
         latestPlayback = nil
         assignedSession = nil
         macAppVersion = nil
+        macUpdateAvailable = nil
     }
 
     private var isLinkUp: Bool {

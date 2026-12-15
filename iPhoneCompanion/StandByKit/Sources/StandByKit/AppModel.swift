@@ -30,8 +30,11 @@ public final class AppModel {
     /// The Mac app's version, from the relay (16 December 2026). Nil until
     /// it says.
     public private(set) var macAppVersion: String?
-    /// Whether the Mac app is new enough for this build, for Settings › Mac.
-    public var macCompatibility: MacCompatibility { .assess(installed: macAppVersion) }
+    /// A newer Mac app its own updater found, from the relay.
+    public private(set) var macUpdateAvailable: String?
+    /// Whether the Mac app is new enough for this build, or has an update
+    /// waiting, for Settings › Mac.
+    public var macCompatibility: MacCompatibility { .assess(installed: macAppVersion, available: macUpdateAvailable) }
     /// The Mac has a song, but no Apple Music catalogue ID for it: Continue
     /// on iPhone looks it up in the phone's Apple Music first (16 November
     /// 2026).
@@ -342,6 +345,7 @@ public final class AppModel {
         assignedSessionID = nil
         macMusicConnection = nil
         macAppVersion = nil
+        macUpdateAvailable = nil
         macSongHasNoCatalogID = false
         setNowPlayingEnabled(false)
     }
@@ -563,8 +567,9 @@ public final class AppModel {
             await apply(connection: state)
         case .playback(let message):
             await apply(playback: message)
-        case .macApp(let version):
+        case .macApp(let version, let update):
             macAppVersion = version
+            macUpdateAvailable = update
         case .sessionAssigned(let id):
             if id != assignedSessionID {
                 if sessionController.isActive, sessionController.sessionID != id {

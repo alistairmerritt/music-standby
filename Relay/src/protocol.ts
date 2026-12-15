@@ -191,6 +191,7 @@ export type MacFrame =
   | { type: "goodbye"; reason: string }
   | { type: "pair-decision"; claimID: string; approved: boolean }
   | { type: "hand-back-request"; requestID: string; library?: string; remember?: boolean }
+  | { type: "update-status"; available?: string }
   | { type: "error"; error: ProtocolError };
 
 export type RelayFrame =

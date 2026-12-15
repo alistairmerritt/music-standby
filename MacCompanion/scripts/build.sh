@@ -45,6 +45,10 @@ library StandByProtocol "$protocol"/Sources/StandByProtocol/*.swift
 library CompanionCore $(find "$root/Sources/CompanionCore" -name '*.swift')
 [[ "$what" == core ]] && exit 0
 
+# Sparkle, the app's updater (16 December 2026): pinned and checked against its
+# sha256 (scripts/sparkle.lock), fetched once into build/vendor. Only the app links it.
+sparkle=$("$root/scripts/fetch-sparkle.sh")
+
 link=(-I "$out" -L "$out" -lCompanionCore -lStandByProtocol)
 
 echo "› msbctl"
@@ -57,6 +61,7 @@ app_sources=("$root"/Sources/MusicStandBy/*.swift)
 echo '["AppEntity","AppEnum","AppIntent","AppShortcutsProvider","DynamicOptionsProvider","EntityQuery","IntentValueQuery","Resolver","TransientEntity"]' \
   > "$out/MusicStandBy_const_extract_protocols.json"
 swiftc "${common[@]}" -parse-as-library -module-name MusicStandBy "${link[@]}" -wmo \
+  -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   -emit-const-values-path "$out/MusicStandBy.swiftconstvalues" \
   -const-gather-protocols-list "$out/MusicStandBy_const_extract_protocols.json" \
   -Xlinker -dependency_info -Xlinker "$out/MusicStandBy_dependency_info.dat" \
@@ -81,6 +86,26 @@ else
   echo "› no relay host built in: the app uses relayURL from its defaults, else the mock"
 fi
 printf 'APPL????' > "$app/Contents/PkgInfo"
+# Sparkle inside the app, its symlinks kept (Sparkle's setup guide). Its XPC
+# services are for sandboxed apps, and Second Chair isn't one.
+mkdir -p "$app/Contents/Frameworks"
+ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
+# The update signing key's public half, from MSB_SPARKLE_PUBLIC_KEY or the first line of
+# ~/.config/second-chair/sparkle-public-key. Without one the app doesn't update itself.
+# The private half lives only in the owner's login Keychain.
+sparkle_key=${MSB_SPARKLE_PUBLIC_KEY:-$(head -n 1 "$HOME/.config/second-chair/sparkle-public-key" 2>/dev/null | tr -d '[:space:]' || true)}
+if [[ -n "$sparkle_key" ]]; then
+  plutil -insert SUPublicEDKey -string "$sparkle_key" "$app/Contents/Info.plist"
+  echo "› updates: signing key built in"
+else
+  echo "› updates: no signing key, so this build doesn't update itself"
+fi
+# Test builds only (MSB_UPDATE_TEST=1): defaults may point the updater at a test appcast.
+if [[ "${MSB_UPDATE_TEST:-0}" == 1 ]]; then
+  plutil -insert MSBAllowFeedOverride -bool true "$app/Contents/Info.plist"
+  echo "› updates: test build, its appcast can be overridden"
+fi
 # The icon is an Icon Composer document; actool, which only Xcode has, turns it
 # into Assets.car (macOS 26 and later) and AppIcon.icns (earlier systems).
 if xcrun --find actool >/dev/null 2>&1; then
@@ -119,6 +144,12 @@ fi
 # overrides it; "-" forces ad-hoc.
 identity=${MSB_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development: / { print $2; exit }')}
 # (Bash 3.2 calls an empty array unbound under set -u, hence the ${…+…}.)
+# Sparkle's own parts first, inside-out, with the app's identity: hardened
+# runtime's library validation loads only code from the same team.
+framework="$app/Contents/Frameworks/Sparkle.framework"
+for part in "$framework/Versions/B/Autoupdate" "$framework/Versions/B/Updater.app" "$framework"; do
+  codesign --force --sign "${identity:--}" ${sign_flags[@]+"${sign_flags[@]}"} "$part" 2>&1 | grep -v "replacing existing signature" || true
+done
 codesign --force --sign "${identity:--}" ${sign_flags[@]+"${sign_flags[@]}"} \
   --entitlements "$root/Resources/MusicStandBy.entitlements" "$app" 2>&1 | grep -v "replacing existing signature" || true
 codesign --verify --strict "$app"

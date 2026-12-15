@@ -205,9 +205,12 @@ public struct SessionState: Codable, Equatable, Sendable {
     /// kept while the Mac is away (16 December 2026). Nil from older relays,
     /// and when the Mac hasn't said.
     public var macAppVersion: String?
+    /// A newer Mac app its own updater has found (`update-status`), kept while
+    /// the Mac is away. Nil when there's none, or the Mac can't say.
+    public var macUpdateAvailable: String?
 
     public init(sessionID: String?, mac: PairedMac, macConnected: Bool, macAway: MacAway? = nil, playback: PlaybackMessage?,
-                attributes: NowPlayingAttributes?, macAppVersion: String? = nil) {
+                attributes: NowPlayingAttributes?, macAppVersion: String? = nil, macUpdateAvailable: String? = nil) {
         self.sessionID = sessionID
         self.mac = mac
         self.macConnected = macConnected
@@ -215,6 +218,7 @@ public struct SessionState: Codable, Equatable, Sendable {
         self.playback = playback
         self.attributes = attributes
         self.macAppVersion = macAppVersion
+        self.macUpdateAvailable = macUpdateAvailable
     }
 }
 

@@ -213,6 +213,7 @@ for them; small frame-specific fields sit beside `type`.
 | `goodbye` | `reason` | [mac-goodbye](Examples/mac-goodbye.json) |
 | `pair-decision` | `claimID`, `approved` | [mac-pair-decision](Examples/mac-pair-decision.json) |
 | `hand-back-request` | `requestID` (UUID). Continue from iPhone: ask the phone to hand its music back (relay API §14) | [mac-hand-back-request](Examples/mac-hand-back-request.json) |
+| `update-status` | `available` (optional version). 16 December 2026: the Mac's own updater (Sparkle) found a newer Mac app, or none. Sent when it changes and after every `welcome`; the relay keeps it for the phone (`SessionState.macUpdateAvailable`) | |
 | `error` | `error`: `ProtocolError` | |
 
 **Relay → Mac** (`RelayFrame`)

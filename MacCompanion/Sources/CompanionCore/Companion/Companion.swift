@@ -418,7 +418,11 @@ public final class Companion {
                 connection = .failed(ProtocolError(.unsupportedProtocolVersion, message: "relay speaks \(version)"))
                 return
             }
-            await serial { [weak self] in await self?.sendCurrentState() }
+            await serial { [weak self] in
+                await self?.sendCurrentState()
+                // The updater's news, again after every reconnect.
+                if let self, let update = availableUpdate { await send(.updateStatus(available: update)) }
+            }
         case .command(let command):
             _ = await handle(command)
         case .unsupportedCommand(let id, let kind):
@@ -1337,6 +1341,19 @@ public final class Companion {
         }
     }
 
+    /// A newer Mac app the updater has found (16 December 2026), for the
+    /// phone's "an update is available". Nil when there's none.
+    public private(set) var availableUpdate: String?
+
+    /// The app's updater says what it found; the relay hears of any change.
+    public func reportAvailableUpdate(_ version: String?) {
+        guard version != availableUpdate else { return }
+        availableUpdate = version
+        Task { [weak self] in
+            await self?.serial { [weak self] in await self?.send(.updateStatus(available: version)) }
+        }
+    }
+
     private func send(_ frame: MacFrame) async {
         do {
             try await transport.send(frame)
@@ -1547,6 +1564,7 @@ extension MacFrame {
         case .goodbye(let reason): "goodbye \(reason)"
         case .pairDecision(_, let approved): "pair-decision \(approved)"
         case .handBackRequest(let id, let library, _): "hand-back-request \(id)\(library.map { " library \($0)" } ?? "")"
+        case .updateStatus(let available): "update-status \(available ?? "none")"
         case .error(let e): "error \(e.code)"
         case .unknown(let type): "unknown \(type)"
         }

@@ -205,6 +205,9 @@ struct SettingsView: View {
 
     private var macSection: some View {
         Section {
+            if let notice = model.macCompatibility.notice {
+                MacUpdateNotice(notice: notice)
+            }
             if !isDemoLayout {
                 Button("Reconnect to Mac") {
                     Task { await model.reconnect() }
@@ -215,9 +218,6 @@ struct SettingsView: View {
             }
         } header: {
             Text("Mac")
-        } footer: {
-            // Only when the Mac's Second Chair is older than this build wants (16 December 2026).
-            if let footer = model.macCompatibility.footer { Text(footer) }
         }
     }
 
@@ -314,5 +314,32 @@ extension ContinueListeningStatus {
         case .needsAppleMusic:
             "Continue on \(ThisDevice.name) plays the song in Apple Music on this \(ThisDevice.name), which needs an Apple Music subscription."
         }
+    }
+}
+
+/// "Update Second Chair on your Mac" (16 December 2026): a required update
+/// leads, with its symbol in the warning colour; an available one is quieter.
+/// How to update opens in place.
+private struct MacUpdateNotice: View {
+    let notice: MacCompatibility.Notice
+    @State private var showsHowTo = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text(notice.title).font(.headline)
+            } icon: {
+                Image(systemName: notice.isRequired ? "exclamationmark.circle.fill" : "arrow.down.circle.fill")
+                    .foregroundStyle(notice.isRequired ? Color.orange : Color.accentColor)
+            }
+            Text(notice.message).font(.subheadline)
+            Text(notice.versions).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            DisclosureGroup("How to Update", isExpanded: $showsHowTo) {
+                Text(notice.howTo).font(.footnote).foregroundStyle(.secondary).padding(.top, 2)
+            }
+            .font(.subheadline)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
     }
 }

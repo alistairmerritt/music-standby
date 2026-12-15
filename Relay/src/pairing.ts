@@ -531,6 +531,16 @@ export class Pairing extends DurableObject<Env> {
       }
       case "state":
         return this.applyState(ws, frame.message);
+      case "update-status": {
+        // The Mac's updater found a newer Mac app, or none (16 December 2026).
+        // Kept for the phone; written only when it changes.
+        const available = typeof frame.available === "string" && /^[0-9A-Za-z.+-]{1,32}$/.test(frame.available) ? frame.available : undefined;
+        if (available !== (await this.ctx.storage.get<string>("macUpdateAvailable"))) {
+          if (available) await this.ctx.storage.put("macUpdateAvailable", available);
+          else await this.ctx.storage.delete("macUpdateAvailable");
+        }
+        return;
+      }
       case "ack":
         return this.receiveAck(frame.ack);
       case "goodbye":
@@ -843,6 +853,7 @@ export class Pairing extends DurableObject<Env> {
     const macConnected = this.macSocket() !== undefined;
     const macAway = await this.ctx.storage.get<MacAway>("macAway");
     const macAppVersion = await this.ctx.storage.get<string>("macAppVersion");
+    const macUpdateAvailable = await this.ctx.storage.get<string>("macUpdateAvailable");
     return {
       ...(session ? { sessionID: session.sessionID } : {}),
       mac: { id: record.mac.id, name: record.mac.name },
@@ -851,6 +862,8 @@ export class Pairing extends DurableObject<Env> {
       ...(!macConnected && macAway ? { macAway } : {}),
       // The Mac app's version from its last hello (16 December 2026).
       ...(macAppVersion ? { macAppVersion } : {}),
+      // A newer Mac app its own updater found (16 December 2026).
+      ...(macUpdateAvailable ? { macUpdateAvailable } : {}),
       ...(playback ? { playback } : {}),
       ...(session && playback ? { attributes: await this.attributes(session, playback) } : {}),
     };

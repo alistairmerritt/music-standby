@@ -53,6 +53,12 @@ flags=$(codesign -dv "$app" 2>&1 | awk -F'flags=' '/flags=/ { print $2 }')
 codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q "com.apple.security.automation.apple-events" \
   || fail "the Apple Events entitlement is missing, so Music couldn't be driven"
 [[ -n "$(plutil -extract MSBRelayHost raw "$app/Contents/Info.plist" 2>/dev/null)" ]] || fail "no relay host in Info.plist"
+# A release updates itself (Sparkle, 16 December 2026): it needs the public key,
+# and a test build's appcast override must never ship.
+[[ -n "$(plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist" 2>/dev/null)" ]] \
+  || fail "no update signing key (SUPublicEDKey): put its public half in ~/.config/second-chair/sparkle-public-key"
+if plutil -extract MSBAllowFeedOverride raw "$app/Contents/Info.plist" >/dev/null 2>&1; then fail "a test build (MSBAllowFeedOverride) can't be released"; fi
+codesign --verify --strict "$app/Contents/Frameworks/Sparkle.framework" || fail "Sparkle isn't signed"
 
 echo "› notarising $version ($build); this usually takes a few minutes"
 rm -f "$zip"

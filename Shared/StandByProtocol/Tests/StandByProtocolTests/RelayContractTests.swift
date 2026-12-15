@@ -60,6 +60,17 @@ import Testing
         #expect(older.macAppVersion == nil, "a relay before then sends none")
     }
 
+    /// 16 December 2026: the Mac's updater says what it found, for "an update is available".
+    @Test func theMacsUpdateStatusRoundTrips() throws {
+        for frame in [MacFrame.updateStatus(available: "0.6.1"), .updateStatus(available: nil)] {
+            let data = try frame.encoded()
+            #expect(try StandByWire.makeDecoder().decode(MacFrame.self, from: data) == frame)
+        }
+        #expect(!String(decoding: try MacFrame.updateStatus(available: nil).encoded(), as: UTF8.self).contains("available"))
+        let state = try StandByWire.makeDecoder().decode(SessionState.self, from: Data(#"{"mac":{"id":"a","name":"Studio Mac"},"macConnected":true,"macAppVersion":"0.6.0","macUpdateAvailable":"0.6.1"}"#.utf8))
+        #expect(state.macUpdateAvailable == "0.6.1")
+    }
+
     @Test func sessionStateMatchesItsOwnAttributes() throws {
         let state = try roundTrip(SessionState.self, "http-session-state")
         let attributes = try #require(state.attributes)

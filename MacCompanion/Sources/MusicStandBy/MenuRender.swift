@@ -79,6 +79,8 @@ enum MenuRender {
         var forgotten = base(track(.playing)); forgotten.musicLink = .forgotten; forgotten.setup = .musicForgotten
         var justConnected = base(track(.playing)); justConnected.setup = .musicJustConnected
         var launchTip = base(track(.playing)); launchTip.launchAtLogin = false; launchTip.setup = .launchTip
+        // The gentle reminder (16 December 2026).
+        var update = base(track(.playing)); update.setup = .updateAvailable("0.6.1"); update.hasUpdater = true; update.canCheckForUpdates = true
         var nothing = base(.nothing); nothing.offersContinueFromPhone = true
         var choosing = handed
         choosing.handBack = HandBackProgress(id: UUID(), status: .needsLibraryChoice, item: HandBackLibraryItem(kind: "playlist", name: "Today"), askingYou: true)
@@ -112,6 +114,7 @@ enum MenuRender {
             ("20-music-forgotten", forgotten),
             ("21-music-just-connected", justConnected),
             ("22-launch-tip", launchTip),
+            ("23-update-available", update),
         ]
     }
 }

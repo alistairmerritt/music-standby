@@ -620,7 +620,7 @@ private final class ClientBox: @unchecked Sendable {
         case .playback(let message): "playback:\(message.revision)"
         case .sessionAssigned(let id): "assigned:\(id)"
         case .sessionEnded(let reason): "ended:\(reason.rawValue)"
-        case .macApp(let version): "macApp:\(version ?? "-")"
+        case .macApp(let version, let update): "macApp:\(version ?? "-")\(update.map { "+\($0)" } ?? "")"
         }
     }
 
@@ -650,6 +650,18 @@ private final class ClientBox: @unchecked Sendable {
         await transport.connect()
         let events = await collect(stream, count: 8)
         #expect(events.filter { $0.hasPrefix("macApp") } == ["macApp:0.5.0", "macApp:0.5.1"])
+    }
+
+    @Test func anUpdateTheMacFoundIsPassedOnToo() async {
+        var found = sessionState("s1")
+        found.macAppVersion = "0.6.0"
+        found.macUpdateAvailable = "0.6.1"
+        let http = FakeHTTP([.json(found)])
+        let transport = make(http, sleeper: RecordingSleeper(stopAfter: 1))
+        let stream = await transport.subscribe()
+        await transport.connect()
+        let events = await collect(stream, count: 6)
+        #expect(events.contains("macApp:0.6.0+0.6.1"))
     }
 
     @Test func anUnchangedSessionIsNotReemitted() async {
