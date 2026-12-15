@@ -631,6 +631,7 @@ import StandByProtocol
         let id = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", album: Self.album, issuedAt: Date()))
         await eventually { await r.relay.ack(for: id) != nil }
         #expect(await r.relay.ack(for: id)?.accepted == true)
+        #expect(await r.relay.ack(for: id)?.startedAtTheSong == true, "only the phone's song counts as arrived")
         #expect(remote.albums.map(\.0) == ["1000017069"])
         #expect(remote.asked.isEmpty, "not a playlist")
         #expect(r.music.openedLocations.isEmpty, "no station")
@@ -677,6 +678,7 @@ import StandByProtocol
         r2.companion.remote = missing
         let id = await r2.relay.simulate(.playStation(seededBy: "1000017069", album: Self.album, issuedAt: Date()))
         await eventually { await r2.relay.ack(for: id)?.accepted == true }
+        #expect(await r2.relay.ack(for: id)?.startedAtTheSong == nil, "a station may start elsewhere")
         #expect(missing.albums.count == 1)
         #expect(r2.music.openedLocations.first?.hasSuffix("/station/ra.1000017069") == true)
     }

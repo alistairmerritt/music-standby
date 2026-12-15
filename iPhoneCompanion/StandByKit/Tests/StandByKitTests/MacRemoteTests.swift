@@ -171,6 +171,10 @@ actor FakeRelay: MacRemote.Client {
 
     func refuse(with code: ErrorCode) { refusal = code }
 
+    /// Acks to `playStation` say the Mac started its library at the song (16 December 2026).
+    private var startsAtTheSong = false
+    func setStartsAtTheSong() { startsAtTheSong = true }
+
     func fetchSession(timeout: TimeInterval) async throws -> SessionState {
         reads += 1
         if !sent.isEmpty, let afterCommand { return afterCommand }
@@ -187,7 +191,9 @@ actor FakeRelay: MacRemote.Client {
             guard sessionID == currentSession else { throw TransportError.commandRejected(.sessionMismatch) }
         }
         if let refusal { return .rejected(command.id, revision: 1, ProtocolError(refusal)) }
-        return .accepted(command.id, revision: 1)
+        var ack = CommandAck.accepted(command.id, revision: 1)
+        if command.kind == .playStation, startsAtTheSong { ack.startedAtTheSong = true }
+        return ack
     }
 }
 

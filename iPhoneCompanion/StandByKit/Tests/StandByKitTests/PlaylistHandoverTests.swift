@@ -514,17 +514,59 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
     }
 
     /// The Mac didn't find the album and played the song's station, which
-    /// started on another song: that still counts, as before.
+    /// started on another album's song: that still counts, as before.
     @Test func anAlbumsStationFallbackStillCounts() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
         var station = macPlays("100000725", title: "Song Sixty-One")
         station.playback?.playlist = nil
         station.playback?.album = nil
+        station.playback?.track?.album = "Another Album"
         await relay.setNext(station)
         let phone = phone("100000724", playlist: nil)
         phone.albumHere = Self.album
         #expect(try await handBack(relay, phone) == .sentAsStation)
         #expect(phone.pauses == 1)
+    }
+
+    /// A Mac that says it started its library at the song (16 December 2026):
+    /// any other song is not the hand-over, even one it doesn't place in an
+    /// album or playlist, so the phone plays on and nothing is reported done.
+    @Test func whenTheMacStartedAtTheSongOnlyThatSongCounts() async throws {
+        let relay = FakeRelay(mac(playingFromAA(state: .paused)))
+        await relay.setStartsAtTheSong()
+        var other = macPlays("100000725", title: "Song Sixty-One")
+        other.playback?.playlist = nil
+        other.playback?.album = nil
+        other.playback?.track?.album = "Another Album"
+        await relay.setNext(other)
+        let phone = phone("100000724", playlist: nil)
+        phone.albumHere = Self.album
+        #expect(try await handBack(relay, phone) == .macPlaysOther)
+        #expect(phone.pauses == 0, "the song plays on here")
+
+        // The song itself still arrives as before.
+        let right = FakeRelay(mac(playingFromAA(state: .paused)))
+        await right.setStartsAtTheSong()
+        await right.setNext(macPlays("100000724"))
+        let again = self.phone("100000724", playlist: nil)
+        again.albumHere = Self.album
+        #expect(try await handBack(right, again) == .sentBack)
+        #expect(again.pauses == 1)
+    }
+
+    /// From a Mac that doesn't say, another song of the album asked for,
+    /// known by the song's own album: not taken for a station.
+    @Test func anotherSongOfTheAlbumFromAnOlderMacIsNotAHandOver() async throws {
+        let relay = FakeRelay(mac(playingFromAA(state: .paused)))
+        var neighbour = macPlays("100000725", title: "Song Sixty-One")
+        neighbour.playback?.playlist = nil
+        neighbour.playback?.album = nil
+        neighbour.playback?.track?.album = "album"
+        await relay.setNext(neighbour)
+        let phone = phone("100000724", playlist: nil)
+        phone.albumHere = Self.album
+        #expect(try await handBack(relay, phone) == .macPlaysOther)
+        #expect(phone.pauses == 0)
     }
 
     /// The Mac played the album, the phone took its next songs: coming back

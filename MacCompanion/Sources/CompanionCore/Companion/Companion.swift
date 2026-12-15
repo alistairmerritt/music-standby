@@ -502,7 +502,7 @@ public final class Companion {
             return (previous, false)
         }
         var performed = false
-        let ack: CommandAck
+        var ack: CommandAck
         let needsTrack = command.kind == .next || command.kind == .previous || command.kind == .seek
         if command.isExpired(at: now()) {
             ack = reject(command, .commandExpired, "issued more than \(Int(RemoteCommand.maximumAge)) s ago")
@@ -564,6 +564,9 @@ public final class Companion {
                 // the settle read must ask Music again, not take the last answer.
                 if Self.queueKinds.contains(command.kind) { remoteRead = nil }
                 ack = .accepted(command.id, revision: publisher.latestRevision)
+                // Continue on Mac from the library at the phone's song: only that
+                // song counts as arrived on the phone (16 December 2026).
+                if let start, !start.waiting, start.fromLibrary { ack.startedAtTheSong = true }
                 if command.kind == .pause, command.reason == .continueOnPhone {
                     phoneHasMusic = true
                     recordHandBack("the iPhone has the music now")
