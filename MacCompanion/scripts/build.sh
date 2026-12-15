@@ -91,6 +91,8 @@ printf 'APPL????' > "$app/Contents/PkgInfo"
 mkdir -p "$app/Contents/Frameworks"
 ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
+# Sparkle's licence (MIT-style, with bsdiff's and others' notices) ships with the app, as it requires.
+cp "$sparkle/LICENSE" "$app/Contents/Resources/Sparkle LICENSE.txt"
 # The update signing key's public half, from MSB_SPARKLE_PUBLIC_KEY or the first line of
 # ~/.config/second-chair/sparkle-public-key. Without one the app doesn't update itself.
 # The private half lives only in the owner's login Keychain.
