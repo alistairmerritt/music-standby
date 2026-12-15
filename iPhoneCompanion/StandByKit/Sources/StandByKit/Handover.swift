@@ -993,6 +993,12 @@ public struct Handover {
         if before?.state == .playing, let next = before?.upNext?.first, isSame(next, as: track) { return false }
         if let list = current.playlist?.name, list != playlist?.name, list != before?.playlist?.name { return false }
         if let title = current.album?.title, title != album?.title, title != before?.album?.title { return false }
+        // The playlist or album asked for, but another of its songs: Music was
+        // told to start at the song, so this is the wrong song, not a station
+        // starting elsewhere (16 December 2026: a wrong album index started a
+        // neighbour, and the hand-over was reported done).
+        if let playlist, current.playlist?.name == playlist.name { return false }
+        if let album, current.album?.title == album.title { return false }
         return true
     }
 

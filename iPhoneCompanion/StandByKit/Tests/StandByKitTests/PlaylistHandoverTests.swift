@@ -487,6 +487,46 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         #expect(phone.albumAsks == 0)
     }
 
+    /// 16 December 2026: a wrong album index started a neighbour on the Mac,
+    /// and the hand-over was reported done. Another song of the album or
+    /// playlist asked for isn't the song: nothing here is paused.
+    @Test func anotherSongOfTheAlbumAskedForIsNotAHandOver() async throws {
+        let relay = FakeRelay(mac(playingFromAA(state: .paused)))
+        var neighbour = macPlays("100000725", title: "Song Sixty-One")
+        neighbour.playback?.album = AlbumPlace(title: "Album", artist: "Artist", count: 12, index: 6)
+        neighbour.playback?.playlist = nil
+        await relay.setNext(neighbour)
+        let phone = phone("100000724", playlist: nil)
+        phone.albumHere = Self.album
+        #expect(try await handBack(relay, phone) == .macPlaysOther)
+        #expect(phone.pauses == 0, "the song plays on here")
+    }
+
+    @Test func anotherSongOfThePlaylistAskedForIsNotAHandOver() async throws {
+        let relay = FakeRelay(mac(playingFromAA(state: .paused)))
+        let here = PlaylistPlace(name: "Sunday Best", count: 30, index: 9)
+        var neighbour = macPlays("100000725", title: "Song Sixty-One")
+        neighbour.playback?.playlist = PlaylistPlace(name: "Sunday Best", count: 30, index: 10)
+        await relay.setNext(neighbour)
+        let phone = phone("100000724", playlist: here)
+        #expect(try await handBack(relay, phone) == .macPlaysOther)
+        #expect(phone.pauses == 0)
+    }
+
+    /// The Mac didn't find the album and played the song's station, which
+    /// started on another song: that still counts, as before.
+    @Test func anAlbumsStationFallbackStillCounts() async throws {
+        let relay = FakeRelay(mac(playingFromAA(state: .paused)))
+        var station = macPlays("100000725", title: "Song Sixty-One")
+        station.playback?.playlist = nil
+        station.playback?.album = nil
+        await relay.setNext(station)
+        let phone = phone("100000724", playlist: nil)
+        phone.albumHere = Self.album
+        #expect(try await handBack(relay, phone) == .sentAsStation)
+        #expect(phone.pauses == 1)
+    }
+
     /// The Mac played the album, the phone took its next songs: coming back
     /// a song on, the Mac skips ahead in its own queue, which is the album.
     @Test func anAlbumRoundTripSkipsAheadInTheMacsQueue() async throws {

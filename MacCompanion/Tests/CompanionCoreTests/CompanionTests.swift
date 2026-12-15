@@ -576,11 +576,15 @@ import StandByProtocol
         var asked: [(String, PlaylistPlace)] { lock.withLock { _asked } }
         /// Answers `.notHere` this many times first, as for a playlist still on its way.
         private var notHereFirst: Int
-        init(_ outcome: PlaylistPlayOutcome, music: FakeMusic, notHereFirst: Int = 0) {
+        /// The library's persistent IDs for the asked-for song; empty when unknown.
+        let ids: Set<String>
+        init(_ outcome: PlaylistPlayOutcome, music: FakeMusic, notHereFirst: Int = 0, ids: Set<String> = []) {
             self.outcome = outcome
             self.music = music
             self.notHereFirst = notHereFirst
+            self.ids = ids
         }
+        func persistentIDs(forCatalogID catalogID: String) async -> Set<String> { ids }
         private func answer() -> PlaylistPlayOutcome {
             lock.withLock {
                 guard notHereFirst > 0 else { return outcome }
@@ -633,6 +637,30 @@ import StandByProtocol
         #expect(!r.music.shuffle, "Music can't shuffle within an album, so it plays in order")
         #expect(await eventually { r.music.position > 60 })
         #expect(!r.companion.events.contains { $0.text.contains("Made-Up") })
+    }
+
+    /// 16 December 2026: an album's index counted songs outside the library,
+    /// and Music started a neighbour. The song that starts is checked by its
+    /// persistent ID, so a song that only shares the title isn't taken for
+    /// it, and the right song is found whatever its title says.
+    @Test func anAlbumThatStartsOnAnotherSongIsNotTakenForTheSong() async throws {
+        let r = await rig(state: "paused")   // the next song is "Notquiteyet", 542CEB17C137B3A5
+        r.companion.remote = PlaylistRemote(.played(index: 9), music: r.music, ids: ["00000000000000AB"])
+        let id = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", album: Self.album,
+                                                     issuedAt: Date()))
+        await eventually { await r.relay.ack(for: id)?.accepted == true }
+        #expect(await eventually { r.companion.events.contains { $0.text.contains("started another song, not the one asked for") } })
+        #expect(r.music.position < 5, "no seek into a song that only shares the title")
+    }
+
+    @Test func anAlbumThatStartsOnTheSongIsKnownByItsPersistentID() async throws {
+        let r = await rig(state: "paused")
+        r.companion.remote = PlaylistRemote(.played(index: 9), music: r.music, ids: ["542CEB17C137B3A5", "00000000000000AB"])
+        let id = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Not Quite Yet (Live)", album: Self.album,
+                                                     issuedAt: Date()))
+        await eventually { await r.relay.ack(for: id)?.accepted == true }
+        #expect(await eventually { r.music.position > 60 }, "seeked: the persistent ID says it's the song, whatever its title")
+        #expect(!r.companion.events.contains { $0.text.contains("another song") })
     }
 
     @Test func aPlaylistWinsOverAnAlbumAndANoShowAlbumIsTheStation() async throws {
