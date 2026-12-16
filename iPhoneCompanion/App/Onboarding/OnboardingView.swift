@@ -329,7 +329,7 @@ private struct PairScene: View {
             MacPicture(part: flow.code.isEmpty ? .pairButton : .pairingCode)
             DeviceLabel(onMac: true, text: "On your Mac, then here")
             Headline(text: "Connect your iPhone.")
-            Explanation(text: "On your Mac, click ♪ in the menu bar, then **\(MacMenuText.pairIPhone)** Type the six-digit code here.")
+            Explanation(text: "On your Mac, click ♪ in the menu bar, then **\(MacMenuText.pairIPhone)** Scan the code with your iPhone’s Camera, or type the six digits here.")
             CodeField(code: $flow.code, invalid: problemText != nil, disabled: flow.isPairing, paused: flow.showingHelp) { flow.submitCode(model) }
                 .padding(.top, 4)
             if let problemText {

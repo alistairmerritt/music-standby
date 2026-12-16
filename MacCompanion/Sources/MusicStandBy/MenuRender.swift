@@ -16,9 +16,11 @@ enum MenuRender {
 
     static func run(into folder: URL) -> Never {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for (name, model) in fixtures {
+        let studies = fixtures.map { ($0.0, $0.1, PairingCodeLayout.sideBySide) } + pairingStudies
+        for (name, model, layout) in studies {
             for dark in [false, true] {
                 let view = MenuLayout(model: model, actions: MenuActions()) { EmptyView() }
+                    .environment(\.pairingCodeLayout, layout)
                     .background(Color(nsColor: .windowBackgroundColor))
                 let host = NSHostingView(rootView: view)
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -71,8 +73,8 @@ enum MenuRender {
         var reconnecting = base(track(.playing)); reconnecting.phase = .reconnecting
         var unpaired = base(track(.playing)); unpaired.phonePaired = false; unpaired.setup = .pairStart(enabled: true)
         var code = base(track(.playing)); code.phonePaired = false
-        code.setup = .pairCode(code: "482916", expiresAt: Date().addingTimeInterval(277))
-        var allow = base(track(.playing)); allow.phonePaired = false; allow.setup = .pairRequest(phoneName: "iPhone")
+        code.setup = .pairCode(code: "482916", expiresAt: Date().addingTimeInterval(277), renewing: false)
+        var allow = base(track(.playing)); allow.phonePaired = false; allow.setup = .pairRequest(phoneName: "iPhone", replacing: nil)
         var unpair = base(track(.playing)); unpair.setup = .confirmUnpair
         var clRow = base(track(.playing)); clRow.musicLink = .notConnected; clRow.setup = .continueListeningNotSetUp
         var musicCode = base(track(.playing)); musicCode.musicLink = .connecting; musicCode.setup = .musicCode("3715")
@@ -112,6 +114,31 @@ enum MenuRender {
             ("20-music-forgotten", forgotten),
             ("21-music-just-connected", justConnected),
             ("22-launch-tip", launchTip),
+        ]
+    }
+
+    /// QR pairing (16 December 2026): each state of the pairing card, and
+    /// the stacked layout that wasn't chosen, for comparison.
+    private static var pairingStudies: [(String, MenuModel, PairingCodeLayout)] {
+        func unpaired(_ setup: MenuModel.Setup) -> MenuModel {
+            var model = base(track(.playing)); model.phonePaired = false; model.setup = setup; return model
+        }
+        let live = unpaired(.pairCode(code: "482916", expiresAt: Date().addingTimeInterval(277), renewing: false))
+        var replacing = base(track(.playing))
+        replacing.setup = .pairRequest(phoneName: "Sam’s iPhone", replacing: "iPhone")
+        var noMusic = base(.nothing); noMusic.phonePaired = false
+        noMusic.setup = .pairCode(code: "482916", expiresAt: Date().addingTimeInterval(277), renewing: false)
+        return [
+            ("qr-1-start", unpaired(.pairStart(enabled: true)), .sideBySide),
+            ("qr-2-code-side-by-side", live, .sideBySide),
+            ("qr-2b-code-stacked", live, .stacked),
+            ("qr-2c-code-nothing-playing", noMusic, .sideBySide),
+            ("qr-3-expired", unpaired(.pairCode(code: "482916", expiresAt: Date().addingTimeInterval(-1), renewing: false)), .sideBySide),
+            ("qr-4-renewing", unpaired(.pairCode(code: "482916", expiresAt: Date().addingTimeInterval(-1), renewing: true)), .sideBySide),
+            ("qr-5-waiting-for-approval", unpaired(.pairRequest(phoneName: "iPhone", replacing: nil)), .sideBySide),
+            ("qr-5b-approval-replacing", replacing, .sideBySide),
+            ("qr-6-paired", base(track(.playing)), .sideBySide),
+            ("qr-7-after-dont-allow", unpaired(.pairStart(enabled: true)), .sideBySide),
         ]
     }
 }

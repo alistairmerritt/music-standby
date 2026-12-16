@@ -39,6 +39,12 @@ struct MenuContent: View {
         .onChange(of: companion.pairedPhone == nil) { _, unpaired in
             if unpaired { confirmingUnpair = false }
         }
+        .onChange(of: companion.pairRequests.isEmpty) { _, none in
+            // The relay spends a code on its first claim, so once a request
+            // arrives the code (and its QR code) can't pair anything again:
+            // take it off screen whatever the answer (16 December 2026).
+            if !none { relay?.clearPairingCode() }
+        }
     }
 
     // MARK: Model
@@ -88,10 +94,14 @@ struct MenuContent: View {
         let paired = companion.pairedPhone != nil
         if confirmingUnpair, paired { return .confirmUnpair }
         if let relay {
-            if let request = companion.pairRequests.first { return .pairRequest(phoneName: request.phone.name) }
+            if let request = companion.pairRequests.first {
+                return .pairRequest(phoneName: request.phone.name, replacing: companion.pairedPhone?.name)
+            }
             if !paired {
-                if let code = relay.pairingCode { return .pairCode(code: code.code, expiresAt: code.expiresAt) }
-                return .pairStart(enabled: relay.isRegistered && companion.connection.phase == .connected)
+                if let code = relay.pairingCode {
+                    return .pairCode(code: code.code, expiresAt: code.expiresAt, renewing: relay.isRequestingCode)
+                }
+                return .pairStart(enabled: relay.isRegistered && companion.connection.phase == .connected && !relay.isRequestingCode)
             }
         }
         switch musicRemote.state {
@@ -145,6 +155,7 @@ struct MenuContent: View {
             dontAllow: {
                 guard let request = companion.pairRequests.first else { return }
                 companion.decidePairing(request.claimID, approved: false)
+                relay?.clearPairingCode()
             },
             askToUnpair: { confirmingUnpair = true },
             unpair: {
