@@ -691,6 +691,7 @@ import StandByProtocol
                                                      issuedAt: Date()))
         await eventually { await r.relay.ack(for: id) != nil }
         #expect(await r.relay.ack(for: id)?.accepted == true)
+        #expect(await r.relay.ack(for: id)?.startedAtTheSong == true, "a playlist from the song: only that song counts")
         #expect(remote.asked.map(\.0) == ["1000017069"])
         #expect(remote.asked.first?.1 == Self.place)
         #expect(r.music.openedLocations.isEmpty, "no station")
@@ -721,6 +722,7 @@ import StandByProtocol
         let id = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", shuffledLibrary: true,
                                                      repeatMode: .all, issuedAt: Date()))
         await eventually { await r.relay.ack(for: id)?.accepted == true }
+        #expect(await r.relay.ack(for: id)?.startedAtTheSong == true, "the library from the song: only that song counts")
         #expect(remote.library == ["1000017069"])
         #expect(r.music.openedLocations.isEmpty, "no station")
         #expect(await eventually { r.music.position > 60 })
@@ -734,6 +736,7 @@ import StandByProtocol
         r.companion.remote = remote
         let id = await r.relay.simulate(.playStation(seededBy: "1000017069", shuffledLibrary: true, issuedAt: Date()))
         await eventually { await r.relay.ack(for: id)?.accepted == true }
+        #expect(await r.relay.ack(for: id)?.startedAtTheSong == nil, "a station may start elsewhere")
         #expect(r.music.openedLocations.first?.hasSuffix("/station/ra.1000017069") == true)
     }
 
@@ -763,6 +766,7 @@ import StandByProtocol
                                                      repeatMode: .one, issuedAt: Date()))
         await eventually { await r.relay.ack(for: id) != nil }
         #expect(await r.relay.ack(for: id)?.accepted == true, "answered at once; the wait goes on afterwards")
+        #expect(await r.relay.ack(for: id)?.startedAtTheSong == nil, "nothing has started yet, so the phone's own checks decide")
         #expect(await eventually { remote.asked.count == 4 })
         #expect(await eventually { r.music.position > 60 }, "seeked to where the phone is once it plays")
         #expect(r.music.openedLocations.isEmpty, "no station")
