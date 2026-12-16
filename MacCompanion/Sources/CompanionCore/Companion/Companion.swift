@@ -420,8 +420,8 @@ public final class Companion {
             }
             await serial { [weak self] in
                 await self?.sendCurrentState()
-                // The updater's news, again after every reconnect.
-                if let self, let update = availableUpdate { await send(.updateStatus(available: update)) }
+                // The updater's news, again after every reconnect, "none" included.
+                if let self, updaterReported { await send(.updateStatus(available: availableUpdate)) }
             }
         case .command(let command):
             _ = await handle(command)
@@ -1344,11 +1344,19 @@ public final class Companion {
     /// A newer Mac app the updater has found (16 December 2026), for the
     /// phone's "an update is available". Nil when there's none.
     public private(set) var availableUpdate: String?
+    /// Whether the updater has said anything since launch, so a reconnect
+    /// repeats it, and a first "none" clears what an older version reported.
+    private var updaterReported = false
 
     /// The app's updater says what it found; the relay hears of any change.
+    /// Before the relay is connected, the welcome says it instead (seen in the
+    /// update test, 16 December 2026: the first check finishes before the
+    /// socket is up, and the send failed).
     public func reportAvailableUpdate(_ version: String?) {
-        guard version != availableUpdate else { return }
+        guard !updaterReported || version != availableUpdate else { return }
+        updaterReported = true
         availableUpdate = version
+        guard connection.phase == .connected else { return }
         Task { [weak self] in
             await self?.serial { [weak self] in await self?.send(.updateStatus(available: version)) }
         }

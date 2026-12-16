@@ -1,6 +1,7 @@
 import AppKit
 import CompanionCore
 import Observation
+import OSLog
 #if canImport(Sparkle)
 import Sparkle
 #endif
@@ -59,6 +60,10 @@ final class Updates: NSObject {
 
     /// "Later" on the menu's row: the reminder goes until the next check.
     func dismissReminder() { reminder.clear() }
+
+    /// What the updater found and did, without the feed's address: for
+    /// support, and the test between two builds (16 December 2026).
+    nonisolated static let log = Logger(subsystem: "com.alistairmerritt.MusicStandBy.Mac", category: "updates")
 }
 
 #if canImport(Sparkle)
@@ -73,27 +78,45 @@ extension Updates: SPUUpdaterDelegate {
 
     nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
         let version = item.displayVersionString
+        Self.log.notice("found \(version, privacy: .public) (\(item.versionString, privacy: .public))")
         MainActor.assumeIsolated { onFound?(version) }
     }
 
     nonisolated func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+        Self.log.notice("up to date")
         MainActor.assumeIsolated { onFound?(nil) }
+    }
+
+    nonisolated func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        let e = error as NSError
+        // "You're up to date" arrives as an error too; `updaterDidNotFindUpdate` says it.
+        if e.domain == SUSparkleErrorDomain, e.code == Int(SUError.noUpdateError.rawValue) { return }
+        Self.log.error("stopped: \(e.domain, privacy: .public) \(e.code): \(e.localizedDescription, privacy: .public)")
+    }
+
+    nonisolated func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        Self.log.notice("installing \(item.displayVersionString, privacy: .public)")
     }
 }
 
 extension Updates: SPUStandardUserDriverDelegate {
     nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
 
-    /// Sparkle shows the update itself only when it would be in focus anyway
-    /// (near launch); otherwise the menu reminds.
+    /// A scheduled check never opens Sparkle's window: the menu reminds
+    /// instead, and Sparkle's window opens only when the person asks (Check
+    /// for Updates…, or Update… on the menu's row). "Near launch" is usually
+    /// login for a menu bar app, and the update test (16 December 2026)
+    /// showed Sparkle's window popping up then, which isn't the gentle
+    /// reminder asked for.
     nonisolated func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem,
                                                                          andInImmediateFocus immediateFocus: Bool) -> Bool {
-        immediateFocus
+        false
     }
 
     nonisolated func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
                                                                state: SPUUserUpdateState) {
         let version = update.displayVersionString
+        Self.log.notice("\(version, privacy: .public): \(handleShowingUpdate ? "Sparkle shows it" : "the menu reminds", privacy: .public)")
         MainActor.assumeIsolated { reminder.willShow(version: version, sparkleShows: handleShowingUpdate) }
     }
 

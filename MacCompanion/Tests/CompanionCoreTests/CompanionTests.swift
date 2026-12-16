@@ -578,6 +578,18 @@ import StandByProtocol
         #expect(await eventually { await r.relay.sent.contains { $0 == .updateStatus(available: nil) } })
     }
 
+    @Test func theUpdatersFirstFindingsWaitForTheRelay() async throws {
+        let r = await rig()
+        await r.relay.simulateStatus(.disconnected)
+        #expect(await eventually { r.companion.connection.phase != .connected })
+        r.companion.reportAvailableUpdate(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await !r.relay.sent.contains { if case .updateStatus = $0 { true } else { false } }, "nothing sent while disconnected")
+        await r.companion.receive(.welcome(protocolVersion: StandByWire.version))
+        #expect(await eventually { await r.relay.sent.contains { $0 == .updateStatus(available: nil) } },
+                "the welcome says it, \"none\" included, so an older version's news is cleared")
+    }
+
     // MARK: Continue on Mac with a playlist (17 November 2026)
 
     private static let place = PlaylistPlace(name: "Road Trip", cloudID: "pl.u-Zx9yW8vU7tS6r", count: 123, index: 59)

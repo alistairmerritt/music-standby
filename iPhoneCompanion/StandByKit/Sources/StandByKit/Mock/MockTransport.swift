@@ -30,6 +30,10 @@ public actor MockTransport: PlaybackTransport {
 
     /// Whether Music on the simulated Mac says it's connected, for Continue Listening. Nil says nothing, as Macs before 16 November 2026 did.
     private let musicConnection: MusicConnection?
+    /// The simulated Mac app's version and what its updater found, as the
+    /// relay reports them (16 December 2026). Nil says nothing, as today's relay.
+    private let macAppVersion: String?
+    private let macUpdateAvailable: String?
 
     /// `startingAt`, `elapsed`, `isPlaying` and `musicConnection` set the scene
     /// for development builds' screenshots; the demo starts at the first song.
@@ -37,7 +41,7 @@ public actor MockTransport: PlaybackTransport {
     /// above the last, or the Now Playing extension keeps the old state.
     public init(library: MockLibrary = .standard, mac: PairedMac = PairedMac(id: "mock", name: "Mock Mac"),
                 startingAt index: Int = 0, elapsed: TimeInterval = 0, isPlaying: Bool = true, musicConnection: MusicConnection? = nil,
-                revision: UInt64 = 0, now: @escaping @Sendable () -> Date = { Date() },
+                macAppVersion: String? = nil, macUpdateAvailable: String? = nil, revision: UInt64 = 0, now: @escaping @Sendable () -> Date = { Date() },
                 sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         self.library = library
         self.mac = mac
@@ -46,6 +50,8 @@ public actor MockTransport: PlaybackTransport {
         self.elapsed = elapsed
         self.isPlaying = isPlaying
         self.musicConnection = musicConnection
+        self.macAppVersion = macAppVersion
+        self.macUpdateAvailable = macUpdateAvailable
         self.revision = revision
         self.sleep = sleep
         anchor = now()
@@ -66,6 +72,7 @@ public actor MockTransport: PlaybackTransport {
         hub.send(.connection(.connecting))
         isConnected = true
         hub.send(.connection(.connected(macName: mac.name)))
+        emitMacApp()
         emitPlayback()
     }
 
@@ -73,7 +80,14 @@ public actor MockTransport: PlaybackTransport {
         hub.send(.connection(.connecting))
         isConnected = true
         hub.send(.connection(.connected(macName: mac.name)))
+        emitMacApp()
         emitPlayback()
+    }
+
+    private func emitMacApp() {
+        if macAppVersion != nil || macUpdateAvailable != nil {
+            hub.send(.macApp(version: macAppVersion, update: macUpdateAvailable))
+        }
     }
 
     public func disconnect() async {

@@ -517,6 +517,9 @@ export class Pairing extends DurableObject<Env> {
         if (typeof version === "string" && /^[0-9A-Za-z.+-]{1,32}$/.test(version)
             && version !== (await this.ctx.storage.get<string>("macAppVersion"))) {
           await this.ctx.storage.put("macAppVersion", version);
+          // A new version (perhaps the update itself): what the old one's
+          // updater found no longer stands, until the new one says.
+          await this.ctx.storage.delete("macUpdateAvailable");
         }
         const record = await this.record();
         this.send(ws, { type: "welcome", protocolVersion: PROTOCOL_VERSION });

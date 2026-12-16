@@ -26,6 +26,7 @@ struct SettingsView: View {
     @AppStorage(LandscapeArtwork.key) private var landscapeArtwork = LandscapeArtwork.standard
 
     var body: some View {
+        ScrollViewReader { proxy in
         Form {
             Section {
                 ConnectionCard(macName: model.pairedMac?.name ?? "Your Mac", connection: model.connection, isDemo: isDemoLayout) {
@@ -37,9 +38,20 @@ struct SettingsView: View {
             lockScreenSection
             if !isDemoLayout { continueListeningSection }
             screenSection
-            macSection
+            macSection.id("mac")
             shortcutsSection
             helpSection
+        }
+        #if DEBUG
+        // Screenshots (16 December 2026): `-screenshotSettingsScroll mac` opens Settings at the Mac section.
+        .onAppear {
+            let arguments = ProcessInfo.processInfo.arguments
+            if let at = arguments.firstIndex(of: "-screenshotSettingsScroll"), arguments.count > at + 1 {
+                let section = arguments[at + 1]
+                Task { try? await Task.sleep(for: .milliseconds(400)); proxy.scrollTo(section, anchor: .top) }
+            }
+        }
+        #endif
         }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
@@ -322,7 +334,12 @@ extension ContinueListeningStatus {
 /// How to update opens in place.
 private struct MacUpdateNotice: View {
     let notice: MacCompatibility.Notice
+    #if DEBUG
+    // Screenshots: `-screenshotHowToOpen` shows How to Update opened.
+    @State private var showsHowTo = ProcessInfo.processInfo.arguments.contains("-screenshotHowToOpen")
+    #else
     @State private var showsHowTo = false
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
