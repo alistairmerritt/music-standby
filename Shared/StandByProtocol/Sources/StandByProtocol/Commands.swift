@@ -223,12 +223,18 @@ public struct CommandAck: Codable, Equatable, Sendable {
     public var revision: UInt64
     /// Why, when `accepted` is false.
     public var error: ProtocolError?
+    /// For `playStation` (16 December 2026): true when the Mac started a
+    /// library playlist, album or the library itself at the phone's song, so
+    /// that song, and no other, must be the one that starts. Absent when it
+    /// played a station, which may start elsewhere, or from an older Mac.
+    public var startedAtTheSong: Bool?
 
-    public init(commandID: UUID, accepted: Bool, revision: UInt64, error: ProtocolError? = nil) {
+    public init(commandID: UUID, accepted: Bool, revision: UInt64, error: ProtocolError? = nil, startedAtTheSong: Bool? = nil) {
         self.commandID = commandID
         self.accepted = accepted
         self.revision = revision
         self.error = error
+        self.startedAtTheSong = startedAtTheSong
     }
 
     public static func accepted(_ commandID: UUID, revision: UInt64) -> CommandAck {
