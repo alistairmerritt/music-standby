@@ -86,8 +86,11 @@ set up once:
 3. The **relay host**, as above.
 
 The version comes from `CFBundleShortVersionString` in `Resources/Info.plist`; raise it and
-`CFBundleVersion` before each release. The build is arm64 only, which is every Mac that runs
-macOS 27; `LSMinimumSystemVersion` says 14.0, but nothing has run below macOS 27.
+`CFBundleVersion` before each release. The build is arm64 only (Apple silicon), which is every
+Mac that runs macOS 27. **Built for macOS 14 or later; currently tested on macOS 27.**
+`LSMinimumSystemVersion` is 14.0 because the code needs the Observation framework (macOS 14), and
+the compiler accepts every API for 14.0, but nothing has run below macOS 27 yet. Intel compiles
+unchanged and isn't supported.
 
 ## Artwork
 
