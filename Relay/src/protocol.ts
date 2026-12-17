@@ -143,6 +143,8 @@ export interface CommandAck {
   accepted: boolean;
   revision: number;
   error?: ProtocolError;
+  /** playStation (16 December 2026): the Mac started the library at the phone's song. Passed through. */
+  startedAtTheSong?: boolean;
 }
 
 export interface ArtworkDescriptor {

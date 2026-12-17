@@ -939,11 +939,14 @@ public struct Handover {
         // since `issuedAt` (it overshot to 10 s instead of 6.5 s in the 19
         // November 2026 soak test).
         let paused = (stillTheSong ? nowPlaying?.isPlaying ?? here.isPlaying : here.isPlaying) == false
-        guard await step(.playStation(seededBy: catalogID, position: position, title: here.title, playlist: playlist, album: album,
-                                      station: station, shuffledLibrary: shuffledLibrary, repeatMode: repeatMode,
-                                      positionIsPaused: paused ? true : nil, issuedAt: now())) else {
+        guard let ack = await stepAck(.playStation(seededBy: catalogID, position: position, title: here.title, playlist: playlist,
+                                                   album: album, station: station, shuffledLibrary: shuffledLibrary, repeatMode: repeatMode,
+                                                   positionIsPaused: paused ? true : nil, issuedAt: now())) else {
             return .macRefused
         }
+        // The Mac started its library at this song (16 December 2026): only
+        // this song counts, never one that "starts elsewhere" as a station can.
+        let onlyThisSong = ack.startedAtTheSong == true
         let deadline = now().addingTimeInterval(timeout)
         var other: TrackMetadata?
         while now() < deadline {
@@ -952,7 +955,7 @@ public struct Handover {
                current.revision > (before?.revision ?? 0), track.id != before?.track?.id || track.catalogID == catalogID {
                 let sameSong = track.catalogID == catalogID
                     || (track.catalogID == nil && here.title.map { track.title.caseInsensitiveCompare($0) == .orderedSame } == true)
-                if sameSong || Self.startsElsewhere(current, before: before, playlist: playlist, album: album) {
+                if sameSong || (!onlyThisSong && Self.startsElsewhere(current, before: before, playlist: playlist, album: album)) {
                     arrival.fire()
                     if sameSong { await seekIfTheMacMissedIt(player: player, here: here, since: started) }
                     let kept = pauseHere(here, since: started, with: player)
@@ -993,6 +996,16 @@ public struct Handover {
         if before?.state == .playing, let next = before?.upNext?.first, isSame(next, as: track) { return false }
         if let list = current.playlist?.name, list != playlist?.name, list != before?.playlist?.name { return false }
         if let title = current.album?.title, title != album?.title, title != before?.album?.title { return false }
+        // The playlist or album asked for, but another of its songs: Music was
+        // told to start at the song, so this is the wrong song, not a station
+        // starting elsewhere (16 December 2026: a wrong album index started a
+        // neighbour, and the hand-over was reported done).
+        if let playlist, current.playlist?.name == playlist.name { return false }
+        // The album by its place, or by the song's own album for a Mac that
+        // doesn't name the place: a station rarely starts on a neighbour, and
+        // in doubt the phone plays on rather than pausing.
+        if let album, current.album?.title == album.title
+            || track.album.compare(album.title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame { return false }
         return true
     }
 
@@ -1065,16 +1078,22 @@ public struct Handover {
     /// (as while headphones move back to the Mac), and the step usually
     /// happens anyway. The Mac's state decides afterwards.
     private func step(_ command: RemoteCommand) async -> Bool {
+        await stepAck(command) != nil
+    }
+
+    /// As `step`, with the Mac's answer: nil when refused. With no answer at
+    /// all, an acceptance that says nothing more, so the hand-over carries on.
+    private func stepAck(_ command: RemoteCommand) async -> CommandAck? {
         do {
             let ack = try await send(command)
             if !ack.accepted { record("Send back to Mac: \(command.kind.rawValue) refused (\(ack.error?.code.rawValue ?? "no reason"))") }
-            return ack.accepted
+            return ack.accepted ? ack : nil
         } catch TransportError.commandRejected(let code) {
             record("Send back to Mac: \(command.kind.rawValue) refused (\(code.rawValue))")
-            return false
+            return nil
         } catch {
             record("Send back to Mac: no answer to \(command.kind.rawValue) (\(error.localizedDescription)); carrying on")
-            return true
+            return .accepted(command.id, revision: 0)
         }
     }
 }

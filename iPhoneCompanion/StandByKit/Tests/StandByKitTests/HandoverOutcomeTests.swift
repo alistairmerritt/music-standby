@@ -241,11 +241,19 @@ import StandByProtocol
         var paused = before
         paused.state = .paused
         #expect(Handover.startsElsewhere(Self.allotmentOnMac, before: paused, playlist: nil, album: nil))
-        // A library playlist: only the one asked for, or the one it had.
+        // A library playlist: only the one it had. Not another one.
         var listed = Self.allotmentOnMac
         listed.playlist = PlaylistPlace(name: "Road Trip", count: 12, index: 3)
         #expect(!Handover.startsElsewhere(listed, before: paused, playlist: nil, album: nil))
-        #expect(Handover.startsElsewhere(listed, before: paused, playlist: PlaylistPlace(name: "Road Trip", count: 12, index: 3), album: nil))
+        var had = paused
+        had.playlist = listed.playlist
+        #expect(Handover.startsElsewhere(listed, before: had, playlist: nil, album: nil))
+        // Nor the one asked for, from another of its songs: Music was told to
+        // start at the phone's song (16 December 2026).
+        #expect(!Handover.startsElsewhere(listed, before: paused, playlist: PlaylistPlace(name: "Road Trip", count: 12, index: 3), album: nil))
+        var album = Self.allotmentOnMac
+        album.album = AlbumPlace(title: "Made-Up Album", count: 10, index: 4)
+        #expect(!Handover.startsElsewhere(album, before: paused, playlist: nil, album: AlbumPlace(title: "Made-Up Album", count: 10, index: 2)))
     }
 
     @Test func aResumeThatDoesNotTakeIsNotReportedAsContinued() async throws {

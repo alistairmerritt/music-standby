@@ -95,6 +95,11 @@ public protocol MusicRemotePlaying: Sendable {
     /// November 2026). `beforeStart` turns shuffle off first, or Music
     /// would start on another song. `.notHere` when the library hasn't the song.
     func playInLibrary(_ catalogID: String, beforeStart: @escaping @Sendable () async -> Void) async -> PlaylistPlayOutcome
+    /// Music's persistent IDs (16 hex digits, upper case) for the songs with
+    /// this catalogue ID, from the last read of Music's table: how Continue
+    /// on Mac checks that the song it asked for is the one that started,
+    /// rather than going by its title (16 December 2026). Empty when unknown.
+    func persistentIDs(forCatalogID catalogID: String) async -> Set<String>
 }
 
 extension MusicRemotePlaying {
@@ -104,6 +109,7 @@ extension MusicRemotePlaying {
     public func playInLibrary(_ catalogID: String, beforeStart: @escaping @Sendable () async -> Void) async -> PlaylistPlayOutcome {
         .failed("this remote can't play from the library")
     }
+    public func persistentIDs(forCatalogID catalogID: String) async -> Set<String> { [] }
 }
 
 /// The queue's controls (7 December 2026): play a song from Up Next, as
@@ -282,6 +288,10 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
             session = nil
         }
         return nil
+    }
+
+    public func persistentIDs(forCatalogID catalogID: String) async -> Set<String> {
+        Set(catalogByPersistentID.filter { $0.value == catalogID }.keys)
     }
 
     /// `nowplayingartwork` at 600 px, after checking Music's now-playing title
@@ -487,11 +497,20 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
     }
 
     /// One album's library songs, by disc, then track, as `cue` counts them.
+    ///
+    /// Read from the library's own list, not Music's whole database. The
+    /// database also holds Apple Music songs that aren't in the library, some
+    /// of them on the library's albums (191 of 2,222 albums, found on 15
+    /// December 2026), while `cue` counts only the library's songs. Counted
+    /// over the database, a song after one of those got the wrong index, and
+    /// Continue on Mac started the album on another song: seen twice on a
+    /// real Mac on 16 December 2026.
     private func albumSongs(_ album: UInt64) async throws -> AlbumSongs {
         if let cached = songsByAlbum[album], now().timeIntervalSince(cached.readAt) <= Self.playlistRefreshInterval { return cached }
         let database = try await libraryDatabase()
         let meta = "dmap.itemid,dmap.itemname,daap.songalbum,daap.songartist,daap.songalbumartist,daap.songdiscnumber,daap.songtracknumber,com.apple.itunes.itms-songid"
-        let list = DMAPNode.parse(try await get("/databases/\(database)/items?type=music&query='daap.songalbumid:\(album)'&meta=\(meta)"))
+        let scope = try await albumList().map { "/databases/\(database)/containers/\($0)/items" } ?? "/databases/\(database)/items"
+        let list = DMAPNode.parse(try await get("\(scope)?type=music&query='daap.songalbumid:\(album)'&meta=\(meta)"))
         struct Row {
             var disc: UInt64, track: UInt64, name: String, item: UInt64, album: String, artist: String?, catalogID: String?
         }
@@ -788,7 +807,8 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
             let isLibrary = (item.all("abpl").first?.integer ?? 0) != 0 || special == Self.musicList
             let isOwn = !isLibrary && special == 0
             found[id] = RemotePlaylist(id: id, persistentID: persistentID, name: item.all("minm").first?.string ?? "",
-                                       count: Int(item.all("mimc").first?.integer ?? 0), isOwn: isOwn, isLibrary: isLibrary)
+                                       count: Int(item.all("mimc").first?.integer ?? 0), isOwn: isOwn, isLibrary: isLibrary,
+                                       special: special)
         }
         playlists = found
         playlistsReadAt = now()
@@ -796,6 +816,16 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
 
     /// Music's own "Music" list (`aePS`): all the library's music.
     static let musicList: UInt64 = 6
+
+    /// The list an album's songs are counted in: Music's "Music" list, which
+    /// a cue'd album plays from, or else the library itself (`abpl`). Both
+    /// held exactly the library's songs on 16 December 2026. Nil when Music
+    /// lists neither; the whole database is then the only place to look.
+    private func albumList() async throws -> UInt64? {
+        try await refreshPlaylists(maxAge: Self.playlistRefreshInterval)
+        let lists = playlists.values.filter(\.isLibrary).sorted { $0.id < $1.id }
+        return (lists.first { $0.special == Self.musicList } ?? lists.first { $0.special == 0 })?.id
+    }
 
     private func knownPlaylist(_ id: UInt64) async throws -> RemotePlaylist? {
         try await refreshPlaylists(maxAge: Self.playlistRefreshInterval)
@@ -907,6 +937,8 @@ struct RemotePlaylist: Equatable, Sendable {
     /// The library itself (`abpl`) or Music's "Music" list: what an album,
     /// or the whole library, plays from.
     var isLibrary: Bool = false
+    /// Music's own kind of list (`aePS`), 0 for the library and playlists.
+    var special: UInt64 = 0
 }
 
 /// One album's library songs by disc, then track: each one's item (`miid`)

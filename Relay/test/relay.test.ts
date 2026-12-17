@@ -358,6 +358,16 @@ describe("commands", () => {
     expect(await response.json()).toEqual({ ack: { commandID: id, accepted: true, revision: 42 } });
   });
 
+  // Continue on Mac (16 December 2026): whether the Mac started its library at the song.
+  it("passes the ack's startedAtTheSong through untouched", async () => {
+    const { mac, phoneToken, sessionID } = await playingSetup();
+    const { id, body } = commandBody(sessionID, "playStation");
+    const pending = call("POST", "/v1/commands", { token: phoneToken, body, headers: { "Idempotency-Key": id } });
+    await mac.next("command");
+    mac.send({ type: "ack", ack: { commandID: id, accepted: true, revision: 43, startedAtTheSong: true } });
+    expect(await (await pending).json()).toEqual({ ack: { commandID: id, accepted: true, revision: 43, startedAtTheSong: true } });
+  });
+
   it("forwards a value command with its value, and refuses a malformed one", async () => {
     const { mac, phoneToken, sessionID } = await playingSetup();
     const id = newCommandID();
