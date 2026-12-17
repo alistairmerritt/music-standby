@@ -34,6 +34,10 @@ public enum MacFrame: Equatable, Sendable {
     /// `library` and `remember` are as in `HandBackRequest`; the relay passes
     /// them on to the phone.
     case handBackRequest(id: UUID, library: HandBackLibraryChoice? = nil, remember: Bool? = nil)
+    /// The Mac's own updater (16 December 2026): the version of a newer Second
+    /// Chair it has found, or nil when there's none. For the phone's
+    /// "an update is available". Sent when it changes, and after `hello`.
+    case updateStatus(available: String?)
     case error(ProtocolError)
     case unknown(type: String)
 }
@@ -62,7 +66,7 @@ public enum RelayFrame: Equatable, Sendable {
 
 private enum FrameKeys: String, CodingKey {
     case type, protocolVersion, device, message, ack, artwork, reason, error, command, artworkID, phone, claimID, approved, request
-    case requestID, status, library, remember, item
+    case requestID, status, library, remember, item, available
 }
 
 private struct RawCommand: Decodable {
@@ -88,6 +92,7 @@ extension MacFrame: Codable {
             self = .handBackRequest(id: try c.decode(UUID.self, forKey: .requestID),
                                     library: try c.decodeIfPresent(HandBackLibraryChoice.self, forKey: .library),
                                     remember: try c.decodeIfPresent(Bool.self, forKey: .remember))
+        case "update-status": self = .updateStatus(available: try c.decodeIfPresent(String.self, forKey: .available))
         case "error": self = .error(try c.decode(ProtocolError.self, forKey: .error))
         default: self = .unknown(type: type)
         }
@@ -121,6 +126,9 @@ extension MacFrame: Codable {
             try c.encode(id, forKey: .requestID)
             try c.encodeIfPresent(library, forKey: .library)
             try c.encodeIfPresent(remember, forKey: .remember)
+        case .updateStatus(let available):
+            try c.encode("update-status", forKey: .type)
+            try c.encodeIfPresent(available, forKey: .available)
         case .error(let error):
             try c.encode("error", forKey: .type)
             try c.encode(error, forKey: .error)

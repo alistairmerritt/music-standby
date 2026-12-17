@@ -12,6 +12,7 @@ struct MusicStandByApp: App {
     @State private var musicRemote: MusicRemoteAccount
     @State private var launchAtLogin = LaunchAtLogin()
     @State private var listening: ListeningWindows
+    @State private var updates: Updates
 
     init() {
         if let folder = MenuRender.folder { MenuRender.run(into: folder) }
@@ -61,6 +62,11 @@ struct MusicStandByApp: App {
         _relay = State(initialValue: relay)
         _musicRemote = State(initialValue: musicRemote)
         _listening = State(initialValue: ListeningWindows(controller: listening))
+        // The app's own updates (16 December 2026). What the updater finds
+        // goes to the phone, through the relay, as "an update is available".
+        let updates = Updates()
+        updates.onFound = { [weak companion] version in companion?.reportAvailableUpdate(version) }
+        _updates = State(initialValue: updates)
     }
 
     /// ~/Library/Application Support/<bundle ID>/Listening
@@ -76,7 +82,8 @@ struct MusicStandByApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(companion: companion, relay: relay, musicRemote: musicRemote, launchAtLogin: launchAtLogin, listening: listening)
+            MenuContent(companion: companion, relay: relay, musicRemote: musicRemote, launchAtLogin: launchAtLogin, listening: listening,
+                        updates: updates)
         } label: {
             // While Continue from iPhone is under way, including while its
             // library dialog is open, so it doesn't look stuck once the

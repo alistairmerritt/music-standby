@@ -26,6 +26,7 @@ struct SettingsView: View {
     @AppStorage(LandscapeArtwork.key) private var landscapeArtwork = LandscapeArtwork.standard
 
     var body: some View {
+        ScrollViewReader { proxy in
         Form {
             Section {
                 ConnectionCard(macName: model.pairedMac?.name ?? "Your Mac", connection: model.connection, isDemo: isDemoLayout) {
@@ -37,9 +38,20 @@ struct SettingsView: View {
             lockScreenSection
             if !isDemoLayout { continueListeningSection }
             screenSection
-            macSection
+            macSection.id("mac")
             shortcutsSection
             helpSection
+        }
+        #if DEBUG
+        // Screenshots (16 December 2026): `-screenshotSettingsScroll mac` opens Settings at the Mac section.
+        .onAppear {
+            let arguments = ProcessInfo.processInfo.arguments
+            if let at = arguments.firstIndex(of: "-screenshotSettingsScroll"), arguments.count > at + 1 {
+                let section = arguments[at + 1]
+                Task { try? await Task.sleep(for: .milliseconds(400)); proxy.scrollTo(section, anchor: .top) }
+            }
+        }
+        #endif
         }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
@@ -204,7 +216,10 @@ struct SettingsView: View {
     }
 
     private var macSection: some View {
-        Section("Mac") {
+        Section {
+            if let notice = model.macCompatibility.notice {
+                MacUpdateNotice(notice: notice)
+            }
             if !isDemoLayout {
                 Button("Reconnect to Mac") {
                     Task { await model.reconnect() }
@@ -213,6 +228,8 @@ struct SettingsView: View {
                     isConfirmingUnpair = true
                 }
             }
+        } header: {
+            Text("Mac")
         }
     }
 
@@ -309,5 +326,37 @@ extension ContinueListeningStatus {
         case .needsAppleMusic:
             "Continue on \(ThisDevice.name) plays the song in Apple Music on this \(ThisDevice.name), which needs an Apple Music subscription."
         }
+    }
+}
+
+/// "Update Second Chair on your Mac" (16 December 2026): a required update
+/// leads, with its symbol in the warning colour; an available one is quieter.
+/// How to update opens in place.
+private struct MacUpdateNotice: View {
+    let notice: MacCompatibility.Notice
+    #if DEBUG
+    // Screenshots: `-screenshotHowToOpen` shows How to Update opened.
+    @State private var showsHowTo = ProcessInfo.processInfo.arguments.contains("-screenshotHowToOpen")
+    #else
+    @State private var showsHowTo = false
+    #endif
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text(notice.title).font(.headline)
+            } icon: {
+                Image(systemName: notice.isRequired ? "exclamationmark.circle.fill" : "arrow.down.circle.fill")
+                    .foregroundStyle(notice.isRequired ? Color.orange : Color.accentColor)
+            }
+            Text(notice.message).font(.subheadline)
+            Text(notice.versions).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            DisclosureGroup("How to Update", isExpanded: $showsHowTo) {
+                Text(notice.howTo).font(.footnote).foregroundStyle(.secondary).padding(.top, 2)
+            }
+            .font(.subheadline)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
     }
 }

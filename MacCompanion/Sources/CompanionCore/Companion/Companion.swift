@@ -418,7 +418,11 @@ public final class Companion {
                 connection = .failed(ProtocolError(.unsupportedProtocolVersion, message: "relay speaks \(version)"))
                 return
             }
-            await serial { [weak self] in await self?.sendCurrentState() }
+            await serial { [weak self] in
+                await self?.sendCurrentState()
+                // The updater's news, again after every reconnect, "none" included.
+                if let self, updaterReported { await send(.updateStatus(available: availableUpdate)) }
+            }
         case .command(let command):
             _ = await handle(command)
         case .unsupportedCommand(let id, let kind):
@@ -1362,6 +1366,27 @@ public final class Companion {
         }
     }
 
+    /// A newer Mac app the updater has found (16 December 2026), for the
+    /// phone's "an update is available". Nil when there's none.
+    public private(set) var availableUpdate: String?
+    /// Whether the updater has said anything since launch, so a reconnect
+    /// repeats it, and a first "none" clears what an older version reported.
+    private var updaterReported = false
+
+    /// The app's updater says what it found; the relay hears of any change.
+    /// Before the relay is connected, the welcome says it instead (seen in the
+    /// update test, 16 December 2026: the first check finishes before the
+    /// socket is up, and the send failed).
+    public func reportAvailableUpdate(_ version: String?) {
+        guard !updaterReported || version != availableUpdate else { return }
+        updaterReported = true
+        availableUpdate = version
+        guard connection.phase == .connected else { return }
+        Task { [weak self] in
+            await self?.serial { [weak self] in await self?.send(.updateStatus(available: version)) }
+        }
+    }
+
     private func send(_ frame: MacFrame) async {
         do {
             try await transport.send(frame)
@@ -1572,6 +1597,7 @@ extension MacFrame {
         case .goodbye(let reason): "goodbye \(reason)"
         case .pairDecision(_, let approved): "pair-decision \(approved)"
         case .handBackRequest(let id, let library, _): "hand-back-request \(id)\(library.map { " library \($0)" } ?? "")"
+        case .updateStatus(let available): "update-status \(available ?? "none")"
         case .error(let e): "error \(e.code)"
         case .unknown(let type): "unknown \(type)"
         }

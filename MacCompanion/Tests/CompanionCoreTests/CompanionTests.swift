@@ -562,6 +562,34 @@ import StandByProtocol
         #expect(r.music.position < 5)
     }
 
+    // MARK: The Mac app's updates (16 December 2026)
+
+    @Test func theUpdaterFindingsGoToTheRelayAndAgainAfterAReconnect() async throws {
+        let r = await rig()
+        r.companion.reportAvailableUpdate("0.6.1")
+        #expect(await eventually { await r.relay.sent.contains { $0 == .updateStatus(available: "0.6.1") } })
+        let before = await r.relay.sent.count
+        r.companion.reportAvailableUpdate("0.6.1")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await r.relay.sent.count == before, "the same news isn't sent again")
+        await r.companion.receive(.welcome(protocolVersion: StandByWire.version))
+        #expect(await eventually { await r.relay.sent.filter { $0 == .updateStatus(available: "0.6.1") }.count == 2 }, "re-sent after a reconnect")
+        r.companion.reportAvailableUpdate(nil)
+        #expect(await eventually { await r.relay.sent.contains { $0 == .updateStatus(available: nil) } })
+    }
+
+    @Test func theUpdatersFirstFindingsWaitForTheRelay() async throws {
+        let r = await rig()
+        await r.relay.simulateStatus(.disconnected)
+        #expect(await eventually { r.companion.connection.phase != .connected })
+        r.companion.reportAvailableUpdate(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await !r.relay.sent.contains { if case .updateStatus = $0 { true } else { false } }, "nothing sent while disconnected")
+        await r.companion.receive(.welcome(protocolVersion: StandByWire.version))
+        #expect(await eventually { await r.relay.sent.contains { $0 == .updateStatus(available: nil) } },
+                "the welcome says it, \"none\" included, so an older version's news is cleared")
+    }
+
     // MARK: Continue on Mac with a playlist (17 November 2026)
 
     private static let place = PlaylistPlace(name: "Road Trip", cloudID: "pl.u-Zx9yW8vU7tS6r", count: 123, index: 59)

@@ -12,6 +12,7 @@ import UIKit
 ///         com.alistairmerritt.MusicStandBy -- -screenshotDemo [-screenshotSong N] [-screenshotAt S] [-screenshotPaused] [-screenshotIntro]
 ///         [-screenshotLongNames] [-screenshotLibrary STATE] [-screenshotUpNext [-screenshotQueueLarge]]
 ///         [-screenshotMacName NAME] [-screenshotUpNextState STATE] [-screenshotConnectionCycle]
+///         [-screenshotMacVersion V [-screenshotMacUpdate W]]
 ///         [-screenshotPhone pausedOnMacSong|playsOther|pausedOther|playsMacSong] [-screenshotPhoneLeads]
 ///
 /// `N` is 1 to 6, in `MockLibrary.standard`'s order. The song starts `S` seconds in (1:12 by default)
@@ -116,6 +117,13 @@ enum ScreenshotMode {
                               trackKey: nil, position: nil, seenAt: now)
     }
 
+    /// The argument after `flag`, if any.
+    private static func text(after flag: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: flag), arguments.count > at + 1 else { return nil }
+        return arguments[at + 1]
+    }
+
     static let suite = "com.alistairmerritt.MusicStandBy.screenshots"
     /// `-screenshotMacName NAME`: another name for the Mac, such as a long one.
     private static var mac: PairedMac {
@@ -137,6 +145,10 @@ enum ScreenshotMode {
         let demo = MockTransport(library: library, mac: mac, startingAt: songIndex, elapsed: number(after: "-screenshotAt") ?? 72,
                                  isPlaying: !ProcessInfo.processInfo.arguments.contains("-screenshotPaused"),
                                  musicConnection: .connected,
+                                 // -screenshotMacVersion V [-screenshotMacUpdate W]: the Mac app's
+                                 // version and an update its updater found (16 December 2026).
+                                 macAppVersion: text(after: "-screenshotMacVersion"),
+                                 macUpdateAvailable: text(after: "-screenshotMacUpdate"),
                                  // Above any earlier launch's, so the Lock Screen takes this one.
                                  revision: UInt64(Date().timeIntervalSince1970))
         return AppModel(

@@ -44,6 +44,9 @@ struct MenuModel {
         case musicJustConnected
         case continueListeningNotSetUp
         case launchTip
+        /// The gentle reminder: Sparkle found an update at a moment it
+        /// wouldn't show its own window (16 December 2026).
+        case updateAvailable(String)
     }
 
     enum MusicLink { case connected, notConnected, connecting, forgotten, failed }
@@ -64,6 +67,9 @@ struct MenuModel {
     var version: String
     /// The Listening History item shows only while the history is on.
     var listeningHistoryOn = false
+    /// This build updates itself; Check for Updates… shows.
+    var hasUpdater = false
+    var canCheckForUpdates = false
 }
 
 /// What the panel's buttons do.
@@ -86,6 +92,8 @@ struct MenuActions {
     var dismissLaunchTip: () -> Void = {}
     var showListeningHistory: () -> Void = {}
     var showListeningSettings: () -> Void = {}
+    var checkForUpdates: () -> Void = {}
+    var dismissUpdate: () -> Void = {}
     var quit: () -> Void = {}
 }
 
@@ -517,6 +525,13 @@ private struct SetupCard: View {
                 Spacer()
                 Button("Not Now", action: actions.dismissLaunchTip).buttonStyle(.link)
             }
+        case .updateAvailable(let version):
+            title("arrow.down.circle", "Second Chair \(version) is available")
+            HStack {
+                Button("Update…", action: actions.checkForUpdates)
+                Spacer()
+                Button("Later", action: actions.dismissUpdate).buttonStyle(.link)
+            }
         }
     }
 
@@ -668,6 +683,9 @@ private struct StatusFooter: View {
             Link("Second Chair Guide", destination: URL(string: "https://madewithmerritt.com/second-chair/guide/")!)
             Link("Getting Started", destination: URL(string: "https://madewithmerritt.com/second-chair/getting-started/")!)
             Text(model.version)
+            if model.hasUpdater {
+                Button("Check for Updates…", action: actions.checkForUpdates).disabled(!model.canCheckForUpdates)
+            }
             Divider()
             Button("Quit Second Chair", action: actions.quit).keyboardShortcut("q")
         } label: {

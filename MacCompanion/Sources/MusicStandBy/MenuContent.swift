@@ -11,6 +11,7 @@ struct MenuContent: View {
     let musicRemote: MusicRemoteAccount
     let launchAtLogin: LaunchAtLogin
     let listening: ListeningWindows
+    let updates: Updates
 
     @State private var confirmingUnpair = false
     @State private var musicJustConnected = false
@@ -65,7 +66,9 @@ struct MenuContent: View {
             launchAtLogin: launchAtLogin.isEnabled,
             musicLink: musicLink,
             version: Self.version,
-            listeningHistoryOn: listening.controller.settings.historyOn
+            listeningHistoryOn: listening.controller.settings.historyOn,
+            hasUpdater: updates.isEnabled,
+            canCheckForUpdates: updates.canCheck
         )
     }
 
@@ -113,6 +116,7 @@ struct MenuContent: View {
         if musicJustConnected { return .musicJustConnected }
         if paired, musicRemote.state == .unpaired, !continueListeningDismissed { return .continueListeningNotSetUp }
         if paired, !launchAtLogin.isEnabled, launchAtLogin.message == nil, !launchTipDismissed { return .launchTip }
+        if let version = updates.reminder.available { return .updateAvailable(version) }
         return nil
     }
 
@@ -171,6 +175,8 @@ struct MenuContent: View {
             dismissLaunchTip: { launchTipDismissed = true },
             showListeningHistory: { listening.showHistory() },
             showListeningSettings: { listening.showSettings() },
+            checkForUpdates: { updates.checkForUpdates() },
+            dismissUpdate: { updates.dismissReminder() },
             quit: { NSApp.terminate(nil) }
         )
     }

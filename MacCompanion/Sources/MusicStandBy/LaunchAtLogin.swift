@@ -1,4 +1,5 @@
 import Observation
+import OSLog
 import ServiceManagement
 
 /// Launch at Login through `SMAppService.mainApp`. macOS may ask the user to
@@ -11,7 +12,19 @@ final class LaunchAtLogin {
 
     init() {
         refresh()
+        // Once per launch, for support and the update test (16 December 2026):
+        // whether an update kept the login item.
+        let status = switch SMAppService.mainApp.status {
+        case .enabled: "on"
+        case .requiresApproval: "waiting for approval"
+        case .notRegistered: "off"
+        case .notFound: "not found"
+        @unknown default: "unknown"
+        }
+        Self.log.notice("launch at login: \(status, privacy: .public)")
     }
+
+    private static let log = Logger(subsystem: "com.alistairmerritt.MusicStandBy.Mac", category: "events")
 
     func refresh() {
         switch SMAppService.mainApp.status {

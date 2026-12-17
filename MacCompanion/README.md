@@ -84,6 +84,32 @@ set up once:
    `xcrun notarytool store-credentials SecondChair --apple-id <Apple ID> --team-id <team ID>`.
    It asks for an app-specific password from account.apple.com.
 3. The **relay host**, as above.
+4. The **update signing key** (Sparkle, from 16 December 2026), made once by the owner with
+   `build/vendor/Sparkle-<version>/bin/generate_keys` (fetched by `scripts/fetch-sparkle.sh`):
+   the private half stays in the owner's login Keychain; the public half goes on the first line
+   of `~/.config/second-chair/sparkle-public-key`, and `build.sh` builds it in as `SUPublicEDKey`.
+   `release.sh` refuses a build without it.
+
+### Updates (Sparkle)
+
+The app updates itself with [Sparkle](https://sparkle-project.org), pinned in
+`scripts/sparkle.lock` (version, URL and GitHub's sha256) and embedded by `build.sh`. It checks
+once a day, installs only when the person agrees, and reminds gently from the menu bar menu.
+Betas (GitHub pre-releases) reach only Macs with `MSBBetaUpdates` on.
+
+After `release.sh`, make the feed, then publish (each step needs the owner's yes):
+
+```bash
+gh release download --pattern appcast.xml --dir build/release --clobber   # the current feed
+scripts/appcast.sh 0.6.0            # a beta: scripts/appcast.sh 0.6.1 --beta (versions stay plain numbers)
+gh release create mac-v0.6.0 build/release/Second-Chair-0.6.0.zip build/release/appcast.xml --target main
+```
+
+The feed URL is GitHub's `releases/latest/download/appcast.xml`: the newest **full** release
+carries it, so stable Mac releases are full releases, and a beta's feed is uploaded to the
+latest full release (`gh release upload <tag> build/release/appcast.xml --clobber`).
+Test builds (`MSB_UPDATE_TEST=1 scripts/build.sh`) may point at another feed through
+`MSBUpdateFeedOverride` in defaults; `release.sh` refuses them.
 
 The version comes from `CFBundleShortVersionString` in `Resources/Info.plist`; raise it and
 `CFBundleVersion` before each release. The build is arm64 only (Apple silicon), which is every
