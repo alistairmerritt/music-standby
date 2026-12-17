@@ -6,11 +6,12 @@ import StandByProtocol
 ///
 /// Connects with the Mac's bearer token, says `hello` on every connection, and
 /// reconnects after any drop with exponential backoff from 1 s to 30 s, ±20 %
-/// jitter, reset after a connection that lasted a minute. It gives up only when
-/// the relay refuses the credential, revokes the pairing, or another connection
-/// for the same pairing replaces this one. Pings every 30 s; a pong missing for
-/// 10 s counts as a drop. Resending state after a reconnect is `Companion`'s
-/// job: it does so on every `welcome`.
+/// jitter, reset only after a connection that lasted a minute
+/// (`ReconnectBackoff`). It gives up only when the relay refuses the
+/// credential, revokes the pairing, or another connection for the same pairing
+/// replaces this one. Pings every 30 s; a pong missing for 10 s counts as a
+/// drop. Resending state after a reconnect is `Companion`'s job: it does so on
+/// every `welcome`.
 public actor RelayTransport: CompanionTransport {
     public nonisolated let inbound: AsyncStream<RelayFrame>
     public nonisolated let statusUpdates: AsyncStream<ConnectionStatus>
@@ -26,7 +27,7 @@ public actor RelayTransport: CompanionTransport {
     private var socket: URLSessionWebSocketTask?
     private var isOpen = false
     private var runner: Task<Void, Never>?
-    private var failures = 0
+    private var backoff = ReconnectBackoff()
 
     public var pingInterval: Duration = .seconds(30)
     public var pongDeadline: Duration = .seconds(10)
@@ -91,9 +92,7 @@ public actor RelayTransport: CompanionTransport {
                 statusContinuation.yield(.failed(error))
                 return
             case .retry(let error):
-                if Date().timeIntervalSince(started) > 60 { failures = 0 }
-                failures += 1
-                let base = min(30.0, pow(2.0, Double(failures - 1)))
+                let base = backoff.next(afterConnectionLasting: Date().timeIntervalSince(started))
                 let delay = base * Double.random(in: 0.8...1.2)
                 statusContinuation.yield(.reconnecting(at: Date().addingTimeInterval(delay), after: error))
                 try? await Task.sleep(for: .seconds(delay))
@@ -125,7 +124,6 @@ public actor RelayTransport: CompanionTransport {
                 if !welcomed, case .welcome = frame {
                     welcomed = true
                     isOpen = true
-                    failures = 0
                     statusContinuation.yield(.connected(to: client.host, since: Date()))
                     pinger = Task { await self.keepAlive(socket) }
                 }
@@ -212,5 +210,27 @@ public actor RelayTransport: CompanionTransport {
         if let status { parts.append("HTTP \(status)") }
         if close != 0 { parts.append("close \(close)") }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// The wait before each reconnect, before jitter: 1 s, doubling to 30 s.
+///
+/// Only a connection that lasted more than a minute starts it again from 1 s.
+/// The relay's `welcome` doesn't: a relay that welcomes and then drops straight
+/// away (after a bad deploy, say) would otherwise get a reconnect about every
+/// second from every Mac, indefinitely. Counted this way, the sixth drop in a
+/// row already waits 30 s.
+struct ReconnectBackoff {
+    static let cap: TimeInterval = 30
+    /// A connection must last longer than this to reset the count.
+    static let resetAfter: TimeInterval = 60
+
+    private(set) var failures = 0
+
+    /// The base delay after a connection, welcomed or not, that lasted `lasted` seconds.
+    mutating func next(afterConnectionLasting lasted: TimeInterval) -> TimeInterval {
+        if lasted > Self.resetAfter { failures = 0 }
+        failures += 1
+        return min(Self.cap, pow(2.0, Double(failures - 1)))
     }
 }

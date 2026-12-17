@@ -152,6 +152,10 @@ extension CatalogFillingRemote: MusicRemotePlaying {
         guard let player = remote as? any MusicRemotePlaying else { return .failed("this remote can't play from the library") }
         return await player.playInLibrary(catalogID, beforeStart: beforeStart)
     }
+
+    public func persistentIDs(forCatalogID catalogID: String) async -> Set<String> {
+        await (remote as? any MusicRemotePlaying)?.persistentIDs(forCatalogID: catalogID) ?? []
+    }
 }
 
 /// The queue's controls (7 December 2026) pass through to the client too,
