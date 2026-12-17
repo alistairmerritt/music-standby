@@ -173,6 +173,13 @@ updates the session, showing the last track paused, instead of ending it.
   Absent from older relays.
 - `playback`: the Mac's last state, as sent.
 - `attributes`: exactly what a push for this session carries.
+- `macAppVersion` (16 December 2026): the Mac app's version from its last `hello`
+  (`device.appVersion`), kept while the Mac is away; dotted numbers and letters only, at
+  most 32 characters, else ignored. The phone compares it with the version its build wants
+  and asks for a Mac update in Settings › Mac. Absent from older relays.
+- `macUpdateAvailable` (16 December 2026): a newer Mac app the Mac's own updater found
+  (`update-status` frame), same rules, removed when the Mac says there's none. The phone shows it
+  as an available update, quieter than a required one. Absent when there's none.
 
 The app calls it whenever it comes to the foreground and ends any local session the relay no
 longer has (relay design §7).

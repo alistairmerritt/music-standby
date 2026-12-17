@@ -11,6 +11,7 @@ struct MenuContent: View {
     let musicRemote: MusicRemoteAccount
     let launchAtLogin: LaunchAtLogin
     let listening: ListeningWindows
+    let updates: Updates
 
     @State private var confirmingUnpair = false
     @State private var musicJustConnected = false
@@ -39,6 +40,12 @@ struct MenuContent: View {
         .onChange(of: companion.pairedPhone == nil) { _, unpaired in
             if unpaired { confirmingUnpair = false }
         }
+        .onChange(of: companion.pairRequests.isEmpty) { _, none in
+            // The relay spends a code on its first claim, so once a request
+            // arrives the code (and its QR code) can't pair anything again:
+            // take it off screen whatever the answer (16 December 2026).
+            if !none { relay?.clearPairingCode() }
+        }
     }
 
     // MARK: Model
@@ -59,7 +66,9 @@ struct MenuContent: View {
             launchAtLogin: launchAtLogin.isEnabled,
             musicLink: musicLink,
             version: Self.version,
-            listeningHistoryOn: listening.controller.settings.historyOn
+            listeningHistoryOn: listening.controller.settings.historyOn,
+            hasUpdater: updates.isEnabled,
+            canCheckForUpdates: updates.canCheck
         )
     }
 
@@ -88,10 +97,14 @@ struct MenuContent: View {
         let paired = companion.pairedPhone != nil
         if confirmingUnpair, paired { return .confirmUnpair }
         if let relay {
-            if let request = companion.pairRequests.first { return .pairRequest(phoneName: request.phone.name) }
+            if let request = companion.pairRequests.first {
+                return .pairRequest(phoneName: request.phone.name, replacing: companion.pairedPhone?.name)
+            }
             if !paired {
-                if let code = relay.pairingCode { return .pairCode(code: code.code, expiresAt: code.expiresAt) }
-                return .pairStart(enabled: relay.isRegistered && companion.connection.phase == .connected)
+                if let code = relay.pairingCode {
+                    return .pairCode(code: code.code, expiresAt: code.expiresAt, renewing: relay.isRequestingCode)
+                }
+                return .pairStart(enabled: relay.isRegistered && companion.connection.phase == .connected && !relay.isRequestingCode)
             }
         }
         switch musicRemote.state {
@@ -103,6 +116,7 @@ struct MenuContent: View {
         if musicJustConnected { return .musicJustConnected }
         if paired, musicRemote.state == .unpaired, !continueListeningDismissed { return .continueListeningNotSetUp }
         if paired, !launchAtLogin.isEnabled, launchAtLogin.message == nil, !launchTipDismissed { return .launchTip }
+        if let version = updates.reminder.available { return .updateAvailable(version) }
         return nil
     }
 
@@ -145,6 +159,7 @@ struct MenuContent: View {
             dontAllow: {
                 guard let request = companion.pairRequests.first else { return }
                 companion.decidePairing(request.claimID, approved: false)
+                relay?.clearPairingCode()
             },
             askToUnpair: { confirmingUnpair = true },
             unpair: {
@@ -160,6 +175,8 @@ struct MenuContent: View {
             dismissLaunchTip: { launchTipDismissed = true },
             showListeningHistory: { listening.showHistory() },
             showListeningSettings: { listening.showSettings() },
+            checkForUpdates: { updates.checkForUpdates() },
+            dismissUpdate: { updates.dismissReminder() },
             quit: { NSApp.terminate(nil) }
         )
     }

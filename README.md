@@ -69,8 +69,11 @@ Music.app ──Apple Events, remote protocol──▶ Mac companion ──WebSo
 A test release, used daily by its developer and not yet on the App Store.
 
 - **iPhone:** iOS 27. Distributed through TestFlight.
-- **Mac:** macOS 14 or later; developed on macOS 27. Notarised builds are published as GitHub
-  pre-releases, though the newest features are in the source first.
+- **Mac:** macOS 14 or later on Apple silicon. Tested on macOS 27 on real hardware, and on
+  macOS 14, 15 and 26 in virtual machines (December 2026), where sleep, Bluetooth and Apple
+  Account features can't be checked. Notarised builds are published as GitHub releases (betas
+  as pre-releases), and from 0.6.0 the app updates itself. The newest features are in the
+  source first.
 - **Relay:** deployed on Cloudflare's `workers.dev`.
 
 The status files record what has been verified on real devices and how, and what hasn't.

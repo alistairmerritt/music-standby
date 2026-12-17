@@ -207,7 +207,7 @@ struct MacPicture: View {
         switch part {
         case .menuBar: "Your Mac’s menu bar, with Second Chair’s music note."
         case .pairButton: "Second Chair’s menu on your Mac, with the \(MacMenuText.pairIPhone) button."
-        case .pairingCode: "Second Chair’s menu showing a six-digit code."
+        case .pairingCode: "Second Chair’s menu showing a QR code and a six-digit code."
         case .allow: "Second Chair’s menu asking to allow this iPhone, with the \(MacMenuText.allow) button."
         case .play: "Second Chair’s menu on your Mac, with the play button."
         case .connectToMusic: "Second Chair’s menu with the \(MacMenuText.connectToMusic) button."
@@ -252,9 +252,20 @@ struct MacPicture: View {
                 footer(paired: false)
             case .pairingCode:
                 card {
-                    Label("iPhone pairing code", systemImage: "iphone").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    Text("• • •  • • •").font(.system(.title2, design: .monospaced).weight(.semibold)).foregroundStyle(.secondary)
-                    Text(MacMenuText.typeThisOnIPhone).font(.caption).foregroundStyle(.secondary)
+                    Label(MacMenuText.pairingCode, systemImage: "iphone").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    HStack(alignment: .top, spacing: 8) {
+                        // A drawing of a QR code, not one that scans.
+                        Image(systemName: "qrcode")
+                            .font(.system(size: 34))
+                            .foregroundStyle(.black)
+                            .padding(5)
+                            .background(.white, in: .rect(cornerRadius: 6))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(MacMenuText.scanOrType).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("• • •  • • •").font(.system(.title3, design: .monospaced).weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 footer(paired: false)
             case .allow:

@@ -42,12 +42,15 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// The first songs of the Mac's Up Next, with the song they follow
     /// (14 December 2026, for the large size). See `WidgetUpNext`.
     public var upNext: WidgetUpNext?
+    /// When the Mac's music last moved (14 December 2026, adaptive
+    /// listening): for which session leads, the Mac's or this iPhone's.
+    public var activity: DeviceActivity?
 
     public init(macName: String, title: String? = nil, artist: String? = nil, album: String? = nil, artworkID: String? = nil,
                 macPlaying: Bool = false, onIPhone: Bool = false, updatedAt: Date = Date(), revision: UInt64? = nil,
                 elapsed: TimeInterval? = nil, capturedAt: Date? = nil, duration: TimeInterval? = nil,
                 canGoNext: Bool? = nil, canGoPrevious: Bool? = nil, macConnected: Bool? = nil, macAway: MacAway? = nil,
-                note: WidgetNote? = nil, upNext: WidgetUpNext? = nil) {
+                note: WidgetNote? = nil, upNext: WidgetUpNext? = nil, activity: DeviceActivity? = nil) {
         self.macName = macName
         self.title = title
         self.artist = artist
@@ -66,6 +69,19 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.macAway = macAway
         self.note = note
         self.upNext = upNext
+        self.activity = activity
+    }
+
+    /// The Mac's song, as `DeviceActivity` tells songs apart.
+    public static func activityKey(title: String?, artist: String?) -> String? {
+        title.map { "\($0)\u{1F}\(artist ?? "")" }
+    }
+
+    /// The Mac's activity after a state read at `capturedAt`.
+    static func macActivity(after previous: WidgetSnapshot?, playing: Bool, title: String?, artist: String?,
+                            elapsed: TimeInterval, capturedAt: Date) -> DeviceActivity {
+        DeviceActivity.mac(after: previous?.activity, playing: playing, trackKey: activityKey(title: title, artist: artist),
+                           position: elapsed, capturedAt: capturedAt)
     }
 
     /// The Continue Listening widget's kind, for reloads. Unchanged since 22
@@ -92,7 +108,9 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
                               artworkID: track?.artworkReference, macPlaying: attributes.isPlaying,
                               onIPhone: !attributes.isPlaying && sameSong && (previous?.onIPhone ?? false), updatedAt: now,
                               revision: attributes.revision, elapsed: attributes.elapsedTime, capturedAt: attributes.timestamp,
-                              duration: track.map(\.duration), canGoNext: attributes.canGoNext, canGoPrevious: attributes.canGoPrevious)
+                              duration: track.map(\.duration), canGoNext: attributes.canGoNext, canGoPrevious: attributes.canGoPrevious,
+                              activity: macActivity(after: previous, playing: attributes.isPlaying, title: track?.title, artist: track?.artist,
+                                                    elapsed: attributes.elapsedTime, capturedAt: attributes.timestamp))
             .carryingUpNext(from: previous)
     }
 
@@ -109,9 +127,11 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
                                       onIPhone: playback.state != .playing && sameSong && (previous?.onIPhone ?? false),
                                       updatedAt: now, revision: playback.revision, elapsed: playback.elapsedTime,
                                       capturedAt: playback.capturedAt, duration: track.duration,
-                                      canGoNext: playback.canGoNext, canGoPrevious: playback.canGoPrevious)
+                                      canGoNext: playback.canGoNext, canGoPrevious: playback.canGoPrevious,
+                                      activity: macActivity(after: previous, playing: playback.state == .playing, title: track.title,
+                                                            artist: track.artist, elapsed: playback.elapsedTime, capturedAt: playback.capturedAt))
         } else {
-            snapshot = WidgetSnapshot(macName: state.mac.name, updatedAt: now)
+            snapshot = WidgetSnapshot(macName: state.mac.name, updatedAt: now, activity: previous?.activity)
         }
         if let playback = state.playback, let queue = WidgetUpNext(playback), queue.follows(title: snapshot.title, artist: snapshot.artist) {
             snapshot.upNext = queue
@@ -133,6 +153,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         a.elapsed = nil; b.elapsed = nil
         a.capturedAt = nil; b.capturedAt = nil
         a.revision = nil; b.revision = nil
+        a.activity = activity?.settled(); b.activity = other.activity?.settled()
         if a != b { return true }
         guard macPlaying, let mine = expectedEnd, let theirs = other.expectedEnd else { return false }
         return abs(mine.timeIntervalSince(theirs)) > 30
@@ -206,8 +227,18 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public static func markOnIPhone(_ onIPhone: Bool, in defaults: UserDefaults = WidgetSnapshot.defaults) {
         guard var snapshot = load(from: defaults) else { return }
         snapshot.onIPhone = onIPhone
-        if onIPhone { snapshot.macPlaying = false }
-        snapshot.updatedAt = Date()
+        let now = Date()
+        if onIPhone {
+            snapshot.macPlaying = false
+            // The Mac paused for the hand-over, now.
+            if var activity = snapshot.activity, activity.wasPlaying {
+                activity.wasPlaying = false
+                activity.startedAt = nil
+                activity.lastActiveAt = now
+                snapshot.activity = activity
+            }
+        }
+        snapshot.updatedAt = now
         publish(snapshot, to: defaults)
     }
 

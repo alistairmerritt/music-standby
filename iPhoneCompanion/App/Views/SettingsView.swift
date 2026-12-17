@@ -21,8 +21,12 @@ struct SettingsView: View {
     /// Player Display (24 November 2026), kept by `LiveActivityController.setDisplay`.
     @AppStorage(PlayerDisplay.key, store: LiveActivityController.defaults) private var displayRaw = ""
     private var display: PlayerDisplay { PlayerDisplay(rawValue: displayRaw) ?? LiveActivityController.display }
+    /// Keep Screen Awake (14 December 2026), kept by `KeepsScreenAwake`.
+    @AppStorage(KeepScreenAwake.key) private var keepAwakeRaw = KeepScreenAwake.standard.rawValue
+    @AppStorage(LandscapeArtwork.key) private var landscapeArtwork = LandscapeArtwork.standard
 
     var body: some View {
+        ScrollViewReader { proxy in
         Form {
             Section {
                 ConnectionCard(macName: model.pairedMac?.name ?? "Your Mac", connection: model.connection, isDemo: isDemoLayout) {
@@ -33,9 +37,21 @@ struct SettingsView: View {
             }
             lockScreenSection
             if !isDemoLayout { continueListeningSection }
-            macSection
+            screenSection
+            macSection.id("mac")
             shortcutsSection
             helpSection
+        }
+        #if DEBUG
+        // Screenshots (16 December 2026): `-screenshotSettingsScroll mac` opens Settings at the Mac section.
+        .onAppear {
+            let arguments = ProcessInfo.processInfo.arguments
+            if let at = arguments.firstIndex(of: "-screenshotSettingsScroll"), arguments.count > at + 1 {
+                let section = arguments[at + 1]
+                Task { try? await Task.sleep(for: .milliseconds(400)); proxy.scrollTo(section, anchor: .top) }
+            }
+        }
+        #endif
         }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
@@ -173,14 +189,37 @@ struct SettingsView: View {
             Text("When Continuing on Mac")
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
-                Text("To keep your playlist or album queue when continuing from iPhone to Mac, Second Chair may need to add it to your library. Choose Ask Every Time to decide on a case-by-case basis, or play a song station.")
+                Text("To keep your playlist or album queue when continuing from \(ThisDevice.name) to Mac, Second Chair may need to add it to your library. Choose Ask Every Time to decide on a case-by-case basis, or play a song station.")
                 Text("Shortcuts and widgets use a song station when Ask Every Time is selected.")
             }
         }
     }
 
+    /// One setting for a device left out on a stand (14 December 2026):
+    /// While Charging suits a desk; Always holds it on battery too. Off by
+    /// default, so the screen locks as it always has.
+    private var screenSection: some View {
+        Section {
+            Picker("Keep Screen Awake", selection: $keepAwakeRaw) {
+                ForEach(KeepScreenAwake.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+            }
+            // Only an iPhone on its side has the choice: an iPad has room
+            // for both.
+            if ThisDevice.name == "iPhone" {
+                Toggle("Show Artwork in Landscape", isOn: $landscapeArtwork)
+            }
+        } header: {
+            Text("Display")
+        } footer: {
+            Text("Keeps the screen on while Second Chair is open and showing a song, so it can sit beside your Mac. While Charging is best for a stand or a desk.")
+        }
+    }
+
     private var macSection: some View {
-        Section("Mac") {
+        Section {
+            if let notice = model.macCompatibility.notice {
+                MacUpdateNotice(notice: notice)
+            }
             if !isDemoLayout {
                 Button("Reconnect to Mac") {
                     Task { await model.reconnect() }
@@ -189,6 +228,8 @@ struct SettingsView: View {
                     isConfirmingUnpair = true
                 }
             }
+        } header: {
+            Text("Mac")
         }
     }
 
@@ -281,9 +322,41 @@ extension ContinueListeningStatus {
         case .reconnectOnMac:
             "Music on your Mac no longer recognises Second Chair. On your Mac, click the music note and choose Connect to Music… again."
         case .allowAppleMusic:
-            "Continue Listening plays songs in Apple Music on this iPhone, which Second Chair needs your permission for."
+            "Continue Listening plays songs in Apple Music on this \(ThisDevice.name), which Second Chair needs your permission for."
         case .needsAppleMusic:
-            "Continue on iPhone plays the song in Apple Music on this iPhone, which needs an Apple Music subscription."
+            "Continue on \(ThisDevice.name) plays the song in Apple Music on this \(ThisDevice.name), which needs an Apple Music subscription."
         }
+    }
+}
+
+/// "Update Second Chair on your Mac" (16 December 2026): a required update
+/// leads, with its symbol in the warning colour; an available one is quieter.
+/// How to update opens in place.
+private struct MacUpdateNotice: View {
+    let notice: MacCompatibility.Notice
+    #if DEBUG
+    // Screenshots: `-screenshotHowToOpen` shows How to Update opened.
+    @State private var showsHowTo = ProcessInfo.processInfo.arguments.contains("-screenshotHowToOpen")
+    #else
+    @State private var showsHowTo = false
+    #endif
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text(notice.title).font(.headline)
+            } icon: {
+                Image(systemName: notice.isRequired ? "exclamationmark.circle.fill" : "arrow.down.circle.fill")
+                    .foregroundStyle(notice.isRequired ? Color.orange : Color.accentColor)
+            }
+            Text(notice.message).font(.subheadline)
+            Text(notice.versions).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            DisclosureGroup("How to Update", isExpanded: $showsHowTo) {
+                Text(notice.howTo).font(.footnote).foregroundStyle(.secondary).padding(.top, 2)
+            }
+            .font(.subheadline)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
     }
 }

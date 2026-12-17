@@ -1,0 +1,5 @@
+# The Sparkle release the Mac app embeds (16 December 2026). The sha256 is
+# GitHub's published digest for the asset, checked against the download.
+SPARKLE_VERSION=2.11.0
+SPARKLE_URL=https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-2.11.0.tar.xz
+SPARKLE_SHA256=34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e

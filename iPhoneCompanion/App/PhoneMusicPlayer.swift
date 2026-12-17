@@ -1,6 +1,7 @@
 import MediaPlayer
 import MusicKit
 import StandByKit
+import UIKit
 
 /// Apple Music on this phone for Continue on iPhone, through MediaPlayer's
 /// system player. `setQueue(with:)` takes catalogue IDs (store IDs), and
@@ -67,13 +68,50 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
     func nowPlaying() -> PhoneNowPlaying? {
         guard MPMediaLibrary.authorizationStatus() == .authorized, let item = player.nowPlayingItem else { return nil }
         let id = item.playbackStoreID
+        // The song in full, for Home's iPhone session (14 December 2026).
         return PhoneNowPlaying(catalogID: id.isEmpty || id == "0" ? nil : id, position: player.currentPlaybackTime,
-                               isPlaying: player.playbackState == .playing, title: item.title)
+                               isPlaying: player.playbackState == .playing, title: item.title, artist: item.artist,
+                               album: item.albumTitle, duration: item.playbackDuration,
+                               isStopped: player.playbackState == .stopped, lastPlayedDate: item.lastPlayedDate,
+                               isInterrupted: player.playbackState == .interrupted)
+    }
+
+    /// The playing song's cover, from the library item, when it has one: a
+    /// song played from the catalogue outside the library often doesn't
+    /// (`PhoneListening` asks Apple Music's catalogue then).
+    func artwork(side: CGFloat) -> CGImage? {
+        guard MPMediaLibrary.authorizationStatus() == .authorized, let artwork = player.nowPlayingItem?.artwork else { return nil }
+        return artwork.image(at: CGSize(width: side, height: side))?.cgImage
     }
 
     func pause() { player.pause() }
 
     func resume() { player.play() }
+
+    // MARK: Home's iPhone player (14 December 2026)
+
+    /// Apple Music's own buttons, for Home's player while this iPhone's
+    /// session leads: the system player's queue, as Music has it, untouched.
+    func control(_ kind: CommandKind) {
+        guard access == .allowed else { return }
+        switch kind {
+        case .play: player.play()
+        case .pause: player.pause()
+        case .next: player.skipToNextItem()
+        case .previous:
+            switch PhonePlayback.previous(at: player.currentPlaybackTime) {
+            case .restart: player.skipToBeginning()
+            case .songBefore: player.skipToPreviousItem()
+            }
+        default: break
+        }
+    }
+
+    /// Moves Apple Music here to this point in its song.
+    func seek(to seconds: TimeInterval) {
+        guard access == .allowed else { return }
+        player.currentPlaybackTime = max(0, seconds)
+    }
 
     /// Apple Music's own catalogue search (MusicKit), for a song the Mac has
     /// no catalogue ID for: Apple's public search, which the Mac uses,

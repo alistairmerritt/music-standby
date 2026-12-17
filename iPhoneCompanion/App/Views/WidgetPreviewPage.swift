@@ -10,7 +10,8 @@ import WidgetKit
 ///
 /// `-widgetDemo STATE:COVER` also writes a snapshot for the real widgets on
 /// the Home Screen, as the Now Playing extension would: STATE is playing,
-/// paused, lastKnown, onIPhone or asleep; COVER a demo cover, low-sun say.
+/// paused, lastKnown, onIPhone, asleep, phonePlaying or phoneMacAsleep;
+/// COVER a demo cover, low-sun say.
 ///
 /// `-widgetCompare TITLE|ARTIST|FILE` puts a song of your own on the
 /// `compare` board, with its cover from FILE in the App Group container, to
@@ -27,6 +28,9 @@ struct WidgetPreviewPage: View {
     enum Board: String {
         case continueSmall = "continue-small"
         case continueMedium = "continue-medium"
+        /// Continue Listening following either session (14 December 2026).
+        case continueAdaptive = "continue-adaptive"
+        case continueStates = "continue-states"
         case playbackSmall = "playback-small"
         case playbackMedium = "playback-medium"
         case playbackMediumNotes = "playback-medium-notes"
@@ -82,6 +86,31 @@ struct WidgetPreviewPage: View {
                 tile(.continueListening, Sample.paused("small-hours"), .systemMedium, "Paused"),
                 tile(.continueListening, Sample.lastKnown("rooftop-season"), .systemMedium, "Last played"),
                 tile(.continueListening, Sample.onIPhone("ticket-hall"), .systemMedium, "On iPhone"),
+            ]
+        case .continueAdaptive:
+            return pairs([
+                (.continueListening, Sample.macLeads("low-sun", phone: "ticket-hall"), "Mac playing, iPhone paused before"),
+                (.continueListening, Sample.phoneLeads("ticket-hall", playing: true, mac: "low-sun"), "iPhone playing"),
+                (.continueListening, Sample.phoneLeads("rooftop-season", playing: false, mac: "low-sun"), "iPhone paused last"),
+                (.continueListening, Sample.phoneLeads("rooftop-season", playing: true, mac: "low-sun", seen: 900), "iPhone, last seen 15 min ago"),
+            ], family: .systemSmall) + [
+                tile(.continueListening, Sample.phoneLeads("ticket-hall", playing: true, mac: "low-sun"), .systemMedium, "iPhone playing"),
+                tile(.continueListening, Sample.phoneLeads("rooftop-season", playing: true, mac: "low-sun", seen: 900), .systemMedium,
+                     "iPhone, last seen 15 min ago: its song should have ended"),
+            ]
+        case .continueStates:
+            // Review §10–11: freshness, an away Mac, and no song to name.
+            return pairs([
+                (.continueListening, Sample.phoneLeads("ticket-hall", playing: true, mac: "low-sun", seen: 150), "iPhone, seen 2½ min ago"),
+                (.continueListening, Sample.phoneLeads("ticket-hall", playing: true, mac: "low-sun", macAway: .asleep), "Mac asleep just now"),
+                (.continueListening, Sample.onIPhone("low-sun"), "No iPhone song to name"),
+                (.continueListening, Sample.away("tidewater", .quit), "Mac closed"),
+                (.continueListening, Sample.asleep("tidewater"), "Mac asleep: continues here"),
+                (.continueListening, Sample.phoneLeads("ticket-hall", playing: true, mac: "low-sun", macAway: .asleep, awayFor: 1_200),
+                 "Asleep 20 min ago: may be back"),
+            ], family: .systemSmall) + [
+                tile(.continueListening, Sample.phoneLeads("ticket-hall", playing: true, mac: "low-sun", macAway: .asleep), .systemMedium,
+                     "Mac asleep just now"),
             ]
         case .playbackSmall:
             return pairs([
@@ -178,7 +207,7 @@ struct WidgetPreviewPage: View {
             .frame(width: width, height: height)
             .background {
                 switch kind {
-                case .continueListening: WidgetTintBackground(tint: entry.tint)
+                case .continueListening: WidgetTintBackground(tint: entry.shownTint)
                 case .macPlayback: MacPlaybackBackground(tint: entry.tint, familyOverride: family)
                 }
             }
@@ -203,10 +232,21 @@ struct WidgetPreviewPage: View {
         case "onIPhone": Sample.onIPhone(cover)
         case "asleep": Sample.asleep(cover)
         case "nothing": Sample.nothing()
+        // This iPhone's song leading, the Mac's paused (14 December 2026).
+        case "phonePlaying": Sample.phoneLeads(cover, playing: true, mac: "low-sun")
+        case "phoneMacAsleep": Sample.phoneLeads(cover, playing: true, mac: "low-sun", macAway: .asleep)
+        // Both playing, the Mac's song newer: its Continue opens Home to ask
+        // before replacing this iPhone's (14 December 2026).
+        case "bothMacLeads": Sample.bothPlaying(cover, phone: "rooftop-season")
         default: Sample.playing(cover)
         }
         guard let snapshot = entry?.snapshot, let data = try? JSONEncoder().encode(snapshot) else { return }
         WidgetSnapshot.defaults.set(data, forKey: "widget.snapshot")
+        if let phone = entry?.phone {
+            _ = PhoneSnapshot.publish(phone, reload: false)
+        } else {
+            PhoneSnapshot.clear(reload: false)
+        }
         WidgetSnapshot.reloadWidgets()
     }
 }
@@ -260,10 +300,64 @@ private enum Sample {
         return entry(value)
     }
 
-    static func asleep(_ cover: String) -> MusicWidgetEntry {
+    /// The Mac's song, with this iPhone's paused one older, as the widget
+    /// sees them both (14 December 2026).
+    static func macLeads(_ cover: String, phone: String) -> MusicWidgetEntry {
+        var mac = snapshot(cover, playing: true)
+        mac.activity = DeviceActivity(lastActiveAt: Date(), startedAt: Date().addingTimeInterval(-60), wasPlaying: true,
+                                      trackKey: nil, position: 42, seenAt: Date())
+        return with(phone: phoneSnapshot(phone, playing: false, seen: 1_800, active: 3_600), mac: mac)
+    }
+
+    /// Both playing, the Mac's started later, so it leads.
+    static func bothPlaying(_ cover: String, phone: String) -> MusicWidgetEntry {
+        var mac = snapshot(cover, playing: true)
+        mac.activity = DeviceActivity(lastActiveAt: Date(), startedAt: Date().addingTimeInterval(-60), wasPlaying: true,
+                                      trackKey: nil, position: 42, seenAt: Date())
+        // Seen just now, playing since before the Mac's song started.
+        var here = phoneSnapshot(phone, playing: true, seen: 5, active: 600)
+        here.activity?.startedAt = Date().addingTimeInterval(-600)
+        return with(phone: here, mac: mac)
+    }
+
+    /// This iPhone's song leading: playing, or paused after the Mac's.
+    /// `seen`: seconds since Second Chair last saw it.
+    static func phoneLeads(_ cover: String, playing: Bool, mac macCover: String, seen: TimeInterval = 30,
+                           macAway: MacAway? = nil, awayFor: TimeInterval = 60) -> MusicWidgetEntry {
+        var mac = snapshot(macCover, playing: false, updated: macAway == nil ? 0 : awayFor)
+        if let macAway {
+            mac.macConnected = false
+            mac.macAway = macAway
+        }
+        mac.activity = DeviceActivity(lastActiveAt: Date().addingTimeInterval(-7_200), startedAt: nil, wasPlaying: false,
+                                      trackKey: nil, position: 42, seenAt: Date())
+        return with(phone: phoneSnapshot(cover, playing: playing, seen: seen, active: seen), mac: mac)
+    }
+
+    private static func phoneSnapshot(_ cover: String, playing: Bool, seen: TimeInterval, active: TimeInterval) -> PhoneSnapshot {
+        let song = songs[cover] ?? songs["low-sun"]!
+        let at = Date().addingTimeInterval(-seen)
+        return PhoneSnapshot(track: ListeningTrack(title: song.title, artist: song.artist, album: song.album,
+                                                   catalogID: "17999999\(cover.count)", duration: song.duration),
+                             playback: playing ? .playing : .paused, position: 42, seenAt: at,
+                             activity: DeviceActivity(lastActiveAt: Date().addingTimeInterval(-active), startedAt: playing ? at : nil,
+                                                      wasPlaying: playing, trackKey: nil, position: 42, seenAt: at),
+                             artworkID: "mock-art-\(cover)")
+    }
+
+    private static func with(phone: PhoneSnapshot, mac: WidgetSnapshot) -> MusicWidgetEntry {
+        let base = entry(mac)
+        let imagery = WidgetImagery.phone(phone)
+        return MusicWidgetEntry(date: Date(), snapshot: mac, artwork: base.artwork, tint: base.tint, phone: phone,
+                                phoneArtwork: imagery.image, phoneTint: imagery.tint, previousPrimary: nil)
+    }
+
+    static func asleep(_ cover: String) -> MusicWidgetEntry { away(cover, .asleep) }
+
+    static func away(_ cover: String, _ reason: MacAway) -> MusicWidgetEntry {
         var value = snapshot(cover, playing: false)
         value.macConnected = false
-        value.macAway = .asleep
+        value.macAway = reason
         return entry(value)
     }
 

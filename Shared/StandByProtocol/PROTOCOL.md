@@ -173,7 +173,10 @@ the next state: `volume`, `outputs` and `elapsedTime` on `PlaybackMessage`, whic
 from the same date. A Mac that doesn't report `volume` or `outputs` leaves them out, and the
 phone then offers no volume slider and no output list.
 
-`CommandAck` keeps `commandID`, `accepted`, `revision` and adds an optional `error`.
+`CommandAck` keeps `commandID`, `accepted`, `revision` and adds an optional `error`. Since 16 December 2026 a
+`playStation` ack may carry `startedAtTheSong: true`: the Mac started a library playlist, album or the library
+itself at the phone's song, so the phone counts only that song (by catalogue ID) as arrived, and never pauses
+itself for another. Absent for a station, which may start elsewhere, and from older Macs.
 `accepted: true` means Music took the command. The resulting state follows separately.
 Over the relay, a command also names its Now Playing session (`CommandRequest.sessionID`);
 see [docs/relay/API-v1.md](../../docs/relay/API-v1.md) §7.
@@ -213,6 +216,7 @@ for them; small frame-specific fields sit beside `type`.
 | `goodbye` | `reason` | [mac-goodbye](Examples/mac-goodbye.json) |
 | `pair-decision` | `claimID`, `approved` | [mac-pair-decision](Examples/mac-pair-decision.json) |
 | `hand-back-request` | `requestID` (UUID). Continue from iPhone: ask the phone to hand its music back (relay API §14) | [mac-hand-back-request](Examples/mac-hand-back-request.json) |
+| `update-status` | `available` (optional version). 16 December 2026: the Mac's own updater (Sparkle) found a newer Mac app, or none. Sent when it changes and after every `welcome`; the relay keeps it for the phone (`SessionState.macUpdateAvailable`) | |
 | `error` | `error`: `ProtocolError` | |
 
 **Relay → Mac** (`RelayFrame`)

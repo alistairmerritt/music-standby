@@ -90,6 +90,8 @@ public final class RelayAccount {
     public private(set) var credentials: RelayCredentials?
     /// The code on screen, while it is valid.
     public private(set) var pairingCode: PairingCodeResponse?
+    /// A new code has been asked for and hasn't come yet.
+    public private(set) var isRequestingCode = false
     public private(set) var lastError: String?
 
     @ObservationIgnored private let store: RelayCredentialStore
@@ -127,7 +129,9 @@ public final class RelayAccount {
     }
 
     public func requestPairingCode() async {
-        guard let credentials else { return }
+        guard let credentials, !isRequestingCode else { return }
+        isRequestingCode = true
+        defer { isRequestingCode = false }
         do {
             pairingCode = try await client.newPairingCode(macToken: credentials.macToken)
             lastError = nil

@@ -12,7 +12,8 @@ import UIKit
 ///         com.alistairmerritt.MusicStandBy -- -screenshotDemo [-screenshotSong N] [-screenshotAt S] [-screenshotPaused] [-screenshotIntro]
 ///         [-screenshotLongNames] [-screenshotLibrary STATE] [-screenshotUpNext [-screenshotQueueLarge]]
 ///         [-screenshotMacName NAME] [-screenshotUpNextState STATE] [-screenshotConnectionCycle]
-///         [-screenshotPhone pausedOnMacSong|playsOther]
+///         [-screenshotMacVersion V [-screenshotMacUpdate W]]
+///         [-screenshotPhone pausedOnMacSong|playsOther|pausedOther|playsMacSong] [-screenshotPhoneLeads]
 ///
 /// `N` is 1 to 6, in `MockLibrary.standard`'s order. The song starts `S` seconds in (1:12 by default)
 /// and shows in Now Playing straight away. The interface stays portrait,
@@ -45,24 +46,82 @@ enum ScreenshotMode {
         return arguments[at + 1]
     }
 
-    /// `-screenshotPhone pausedOnMacSong|playsOther`: Apple Music here as
-    /// Home reads it, since the simulator has none (8 December 2026): paused
-    /// on the Mac's song, as when both Continue buttons show; or playing
-    /// another song, "Morning Ferry" (a long name with `-screenshotLongNames`).
-    /// Home's own rules take it from there.
-    static func stagedPhone(macCatalogID: String?) -> PhoneNowPlaying? {
-        let arguments = ProcessInfo.processInfo.arguments
-        guard let at = arguments.firstIndex(of: "-screenshotPhone"), arguments.count > at + 1 else { return nil }
-        switch arguments[at + 1] {
-        case "pausedOnMacSong":
-            return macCatalogID.map { PhoneNowPlaying(catalogID: $0, position: 72, isPlaying: false) }
-        case "playsOther":
-            let title = arguments.contains("-screenshotLongNames")
-                ? "Morning Ferry to the Outer Islands (Slow Crossing, Live at the Harbour Hall)" : "Morning Ferry"
-            return PhoneNowPlaying(catalogID: "1799999999", position: 40, isPlaying: true, title: title)
+    /// `-screenshotPhone pausedOnMacSong|playsOther|pausedOther|playsMacSong`:
+    /// Apple Music here as Home reads it, since the simulator has none (8
+    /// December 2026; 14 December, adaptive listening): paused on the Mac's
+    /// song; playing or paused on another of the demo's songs, two along
+    /// (a long invented name with `-screenshotLongNames`); or playing the
+    /// Mac's. `-screenshotOnIPhone` and the demo's hand-overs stage the
+    /// Mac's song too. Home's own rules take it from there.
+    static func stagedPhone(mac: TrackMetadata?) -> PhoneNowPlaying? {
+        let handover = DemoHandover.shared
+        if let held = handover.phoneHeld { return held }
+        if handover.phonePlaying || handover.phoneHasMacSong, let mac {
+            return song(mac, position: mac.duration > 0 ? handover.macSongPosition : 0, playing: handover.phonePlaying)
+        }
+        // Not before the demo Mac's song is in: the song staged depends on
+        // it, and one changing while paused reads as activity here.
+        guard let mac else { return nil }
+        switch phoneArgument {
+        case "pausedOnMacSong": return song(mac, position: 72, playing: false)
+        case "playsMacSong": return song(mac, position: 72, playing: true)
+        case "playsOther", "pausedOther":
+            let playing = phoneArgument == "playsOther"
+            let library = MockLibrary.standard.tracks
+            let index = library.firstIndex { $0.title == mac.title }.map { ($0 + 2) % library.count } ?? 3
+            let other = library[index]
+            // One invented catalogue ID per song, as the catalogue has.
+            let catalogID = String(1_799_999_990 + index)
+            if ProcessInfo.processInfo.arguments.contains("-screenshotLongNames") {
+                return PhoneNowPlaying(catalogID: catalogID, position: 40, isPlaying: playing,
+                                       title: "Morning Ferry to the Outer Islands (Slow Crossing, Live at the Harbour Hall)",
+                                       artist: other.artist, album: other.album, duration: other.duration,
+                                       lastPlayedDate: Date().addingTimeInterval(-3 * 3600))
+            }
+            return PhoneNowPlaying(catalogID: catalogID, position: 40, isPlaying: playing, title: other.title,
+                                   artist: other.artist, album: other.album, duration: other.duration,
+                                   lastPlayedDate: Date().addingTimeInterval(-3 * 3600))
         default:
             return nil
         }
+    }
+
+    private static func song(_ track: TrackMetadata, position: TimeInterval, playing: Bool) -> PhoneNowPlaying {
+        PhoneNowPlaying(catalogID: track.catalogID, position: position, isPlaying: playing, title: track.title,
+                        artist: track.artist, album: track.album, duration: track.duration,
+                        lastPlayedDate: Date().addingTimeInterval(-3 * 3600))
+    }
+
+    private static var phoneArgument: String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: "-screenshotPhone"), arguments.count > at + 1 else { return nil }
+        return arguments[at + 1]
+    }
+
+    /// Home reads a staged phone rather than Apple Music.
+    static var stagesPhone: Bool { phoneArgument != nil || isOn }
+
+    /// `-screenshotPhoneLeads`: the iPhone's music moved last, so it leads
+    /// when neither or both play; otherwise the Mac's did. Staged here
+    /// because the demo Mac's times are its launch's.
+    static func stagedPhoneActivity(playing: Bool, at now: Date) -> DeviceActivity? {
+        guard stagesPhone else { return nil }
+        guard ProcessInfo.processInfo.arguments.contains("-screenshotPhoneLeads") else {
+            // No times of its own, as the Mac's first paused state has none
+            // (14 December 2026): neither can be told apart, so the Mac leads.
+            return DeviceActivity(lastActiveAt: nil, startedAt: nil, wasPlaying: playing, trackKey: nil, position: nil,
+                                  seenAt: now, playingBy: playing ? now : nil)
+        }
+        let later = now.addingTimeInterval(60)
+        return DeviceActivity(lastActiveAt: later, startedAt: playing ? later : nil, wasPlaying: playing,
+                              trackKey: nil, position: nil, seenAt: now)
+    }
+
+    /// The argument after `flag`, if any.
+    private static func text(after flag: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: flag), arguments.count > at + 1 else { return nil }
+        return arguments[at + 1]
     }
 
     static let suite = "com.alistairmerritt.MusicStandBy.screenshots"
@@ -86,6 +145,10 @@ enum ScreenshotMode {
         let demo = MockTransport(library: library, mac: mac, startingAt: songIndex, elapsed: number(after: "-screenshotAt") ?? 72,
                                  isPlaying: !ProcessInfo.processInfo.arguments.contains("-screenshotPaused"),
                                  musicConnection: .connected,
+                                 // -screenshotMacVersion V [-screenshotMacUpdate W]: the Mac app's
+                                 // version and an update its updater found (16 December 2026).
+                                 macAppVersion: text(after: "-screenshotMacVersion"),
+                                 macUpdateAvailable: text(after: "-screenshotMacUpdate"),
                                  // Above any earlier launch's, so the Lock Screen takes this one.
                                  revision: UInt64(Date().timeIntervalSince1970))
         return AppModel(
@@ -154,6 +217,13 @@ final class DemoHandover {
     static let shared = DemoHandover()
 
     var phonePlaying = ProcessInfo.processInfo.arguments.contains("-screenshotOnIPhone")
+    /// The demo's song went to the iPhone and back: Apple Music here is
+    /// paused on it, as a real hand-over leaves it.
+    private(set) var phoneHasMacSong = false
+    /// Where Apple Music here is on the Mac's song, after a hand-over.
+    private(set) var macSongPosition: TimeInterval = 72
+    /// Apple Music here while the demo Mac skips to its song.
+    private(set) var phoneHeld: PhoneNowPlaying?
     /// Goes up for each automatic hand-over; `autoDirection` says which way.
     private(set) var autoRuns = 0
     private(set) var autoDirection: HandoffDirection = .toPhone
@@ -170,8 +240,29 @@ final class DemoHandover {
             phonePlaying = true
             await model.send(.pause)
         case .toMac:
+            // The iPhone's song, when it's another: the demo Mac can only
+            // skip, so it skips to it, then picks up where the iPhone was
+            // (14 December 2026, for the iPhone's own card).
+            // Apple Music here stays on it meanwhile, paused.
+            let here = ScreenshotMode.stagedPhone(mac: model.macTrack)
+            if let here, let mac = model.macTrack, here.title != mac.title {
+                var paused = here
+                paused.isPlaying = false
+                phoneHeld = paused
+                for _ in MockLibrary.standard.tracks.indices {
+                    guard model.macTrack?.title != here.title else { break }
+                    let before = model.macTrack?.id
+                    await model.send(.next)
+                    // Its next song arrives a moment later.
+                    for _ in 0..<40 where model.macTrack?.id == before { try? await Task.sleep(for: .milliseconds(50)) }
+                }
+                await model.seek(to: here.position)
+            }
             await model.send(.play)
             phonePlaying = false
+            phoneHasMacSong = true
+            phoneHeld = nil
+            if let here { macSongPosition = here.position }
         }
         try? await Task.sleep(for: .seconds(0.8))
         return nil

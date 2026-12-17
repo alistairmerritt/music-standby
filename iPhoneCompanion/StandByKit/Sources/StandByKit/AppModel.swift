@@ -27,6 +27,14 @@ public final class AppModel {
     /// state, with or without a session. Nil until a Mac that says has sent
     /// a state (16 November 2026).
     public private(set) var macMusicConnection: MusicConnection?
+    /// The Mac app's version, from the relay (16 December 2026). Nil until
+    /// it says.
+    public private(set) var macAppVersion: String?
+    /// A newer Mac app its own updater found, from the relay.
+    public private(set) var macUpdateAvailable: String?
+    /// Whether the Mac app is new enough for this build, or has an update
+    /// waiting, for Settings › Mac.
+    public var macCompatibility: MacCompatibility { .assess(installed: macAppVersion, available: macUpdateAvailable) }
     /// The Mac has a song, but no Apple Music catalogue ID for it: Continue
     /// on iPhone looks it up in the phone's Apple Music first (16 November
     /// 2026).
@@ -53,6 +61,10 @@ public final class AppModel {
     /// This Mac has sent its Up Next at least once. Macs from before Up Next
     /// never do, so Home's row stops waiting for theirs.
     public private(set) var macSendsUpNext = false
+    /// When the Mac's music last moved, from the Mac's own times (14
+    /// December 2026, adaptive listening): for which session Home leads
+    /// with, the Mac's or this iPhone's. See `DeviceActivity.mac`.
+    public private(set) var macActivity: DeviceActivity?
     /// The queue's controls sent but not yet seen in the Mac's state
     /// (7 December 2026). The queue shows them done at once.
     private var pendingQueue: [PendingQueueAction] = []
@@ -114,6 +126,9 @@ public final class AppModel {
         commandsFromSystem = existingCommands
         handledCommandIDs = Set(existingCommands.map(\.id))
         pushTokens = registrar.current()
+        // What the app and the Now Playing extension last worked out, so a
+        // relaunch keeps it. The demo's invented Mac starts afresh.
+        if !isDemo { macActivity = WidgetSnapshot.load()?.activity }
     }
 
     /// Drains the transport until cancelled. Safe to call again afterwards: each
@@ -152,7 +167,8 @@ public final class AppModel {
         /// Asked iOS to make the Mac's player the main one; `refused` is iOS's
         /// reason when it said no.
         case requested(refused: String?)
-        /// Apple Music on this iPhone was playing and the Mac wasn't: nothing asked.
+        /// This iPhone's session leads, or Apple Music here plays and the Mac
+        /// doesn't: nothing asked, so the volume buttons stay with this iPhone.
         case deferredToPhone
         /// The player is turned off (first run, or Stop Showing): nothing asked.
         case notShowing
@@ -164,6 +180,7 @@ public final class AppModel {
 
     @discardableResult
     public func sceneDidBecomeActive() async -> ForegroundOutcome {
+        isInFront = true
         if pairedMac != nil { await transport.connect() }
         pushTokens = registrar.current()
         await uploadTokens()
@@ -175,7 +192,10 @@ public final class AppModel {
         // iPhone, the phone's music keeps the system player: asking here put
         // the Mac's paused song in Control Centre whenever Second Chair was
         // open (17 November 2026). StandBy already preferred the phone's.
-        let deferToPhone = phonePlaysMusic() && attributes?.isPlaying != true
+        // The same while this iPhone's session leads, paused or playing: the
+        // system's player owns the volume buttons, and asking for the Mac's
+        // sent them to the Mac (14 December 2026).
+        let deferToPhone = !asksForTheMac
         guard isNowPlayingEnabled else { return .notShowing }
         guard usesNowPlaying() else { return .liveActivity }
         if shouldShowSession, let attributes {
@@ -193,6 +213,36 @@ public final class AppModel {
     /// while the Mac is paused (17 November 2026).
     @ObservationIgnored public var phonePlaysMusic: @MainActor () -> Bool = { false }
 
+    /// The session Home shows first, as Home last said (`listeningLeadChanged`).
+    /// Nil until Home has said, as before Home shows.
+    @ObservationIgnored public private(set) var listeningLead: ListeningDevice?
+    /// Between the scene's becoming active and its going to the background:
+    /// the only time iOS honours a request for the system's player.
+    @ObservationIgnored private var isInFront = false
+
+    /// Whether to ask for the system's player for the Mac now
+    /// (`SystemPlayerClaim`): only while the Mac's session leads.
+    private var asksForTheMac: Bool {
+        SystemPlayerClaim.asksForTheMac(lead: listeningLead, phonePlays: phonePlaysMusic(),
+                                        macPlays: attributes?.isPlaying == true)
+    }
+
+    /// Home's first session changed (14 December 2026, from review). When
+    /// the Mac's takes the lead from this iPhone's while Second Chair is in
+    /// front, as after Continue on Mac, Second Chair asks for the system's
+    /// player again, so the volume buttons go back to the Mac. When this
+    /// iPhone's takes it, nothing is asked: iOS gives the player to Apple
+    /// Music when its music starts, and has no way to hand it back.
+    /// Nothing plays, pauses or moves here.
+    public func listeningLeadChanged(to lead: ListeningDevice?) async {
+        let previous = listeningLead
+        listeningLead = lead
+        guard lead == .mac, previous == .iPhone, isInFront, asksForTheMac,
+              isNowPlayingEnabled, usesNowPlaying(), sessionController.isActive else { return }
+        await sessionController.requestPrimary()
+        record("The Mac's session leads again; asked iOS for its player")
+    }
+
     /// Whether Player Display uses Now Playing. The app sets it; with Live
     /// Activity chosen, nothing here starts the Mac's player or asks iOS to
     /// show it (24 November 2026).
@@ -208,6 +258,7 @@ public final class AppModel {
     /// Time in the background is not a lost connection. Stop reading the Mac
     /// and drop any countdown; the next foreground reads afresh and reconciles.
     public func sceneDidEnterBackground() async {
+        isInFront = false
         cancelGrace()
         await transport.suspend()
     }
@@ -293,6 +344,8 @@ public final class AppModel {
         pendingQueue = []
         assignedSessionID = nil
         macMusicConnection = nil
+        macAppVersion = nil
+        macUpdateAvailable = nil
         macSongHasNoCatalogID = false
         setNowPlayingEnabled(false)
     }
@@ -374,8 +427,10 @@ public final class AppModel {
     public func continueOnPhone(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                                 within: TimeInterval? = nil,
                                 from source: HandoverSource = .app,
+                                expecting expected: ListeningTrack? = nil,
                                 arrived: (@MainActor () -> Void)? = nil) async -> ContinueOutcome {
-        await handover.continueOnPhone(with: player, timeout: timeout, within: within, from: source, arrived: arrived)
+        await handover.continueOnPhone(with: player, timeout: timeout, within: within, from: source,
+                                       expecting: expected, arrived: arrived)
     }
 
     /// How many songs ahead in the Mac's queue this catalogue ID is: 0 for
@@ -392,10 +447,15 @@ public final class AppModel {
     /// the library (`LibraryChoice.swift`).
     public func sendBackToMac(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                               from source: HandoverSource = .app,
+                              expecting expected: ListeningTrack? = nil,
                               askLibrary: LibraryAsker? = nil,
                               arrived: (@MainActor () -> Void)? = nil) async -> SendBackOutcome {
-        await handover.sendBackToMac(with: player, timeout: timeout, from: source, askLibrary: askLibrary, arrived: arrived)
+        await handover.sendBackToMac(with: player, timeout: timeout, from: source, expecting: expected,
+                                     askLibrary: askLibrary, arrived: arrived)
     }
+
+    /// One hand-over at a time: the app's, unless a test gives its own.
+    @ObservationIgnored public var handoverGate: HandoverGate = .shared
 
     /// The handover steps, reading the Mac through this model's transport.
     private var handover: Handover {
@@ -408,6 +468,7 @@ public final class AppModel {
             sleep: sleep,
             memory: .defaults(defaults)
         )
+        handover.gate = handoverGate
         handover.macAway = { [weak self] in
             guard case .macOffline(_, let away) = self?.connection else { return nil }
             return away ?? .lost
@@ -506,6 +567,9 @@ public final class AppModel {
             await apply(connection: state)
         case .playback(let message):
             await apply(playback: message)
+        case .macApp(let version, let update):
+            macAppVersion = version
+            macUpdateAvailable = update
         case .sessionAssigned(let id):
             if id != assignedSessionID {
                 if sessionController.isActive, sessionController.sessionID != id {
@@ -579,6 +643,9 @@ public final class AppModel {
         latestMessage = message
         macTrack = message.track
         macIsPlaying = message.state == .playing
+        macActivity = DeviceActivity.mac(after: macActivity, playing: macIsPlaying,
+                                         trackKey: WidgetSnapshot.activityKey(title: message.track?.title, artist: message.track?.artist),
+                                         position: message.elapsedTime, capturedAt: message.capturedAt)
         updateUpNext(from: message)
         macMusicConnection = message.musicConnection
         outputs = message.outputs ?? []
@@ -609,7 +676,9 @@ public final class AppModel {
         }
         if isNowPlayingEnabled, usesNowPlaying(), !sessionController.isActive, updated.track != nil {
             // Includes a previous activation that failed: every update retries it.
-            await activate(with: updated)
+            // The system's player only while the Mac's session leads, as on
+            // coming to the front (14 December 2026).
+            await activate(with: updated, requestingPrimary: asksForTheMac)
         } else {
             await sessionController.publish(updated)
         }

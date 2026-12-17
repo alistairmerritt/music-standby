@@ -31,14 +31,20 @@ struct MusicWidgetProvider: TimelineProvider {
 
     func placeholder(in context: Context) -> MusicWidgetEntry { .placeholder }
 
+    /// Continue Listening follows either session (14 December 2026); Mac
+    /// Playback is always the Mac's.
+    private var includesPhone: Bool { kind == WidgetSnapshot.kind }
+
     func getSnapshot(in context: Context, completion: @escaping @Sendable (MusicWidgetEntry) -> Void) {
         let snapshot = WidgetSnapshot.load()
         let upNext = kind == WidgetSnapshot.playbackKind && context.family == .systemLarge
-        completion(context.isPreview && snapshot?.title == nil ? .placeholder : MusicWidgetEntry(date: Date(), snapshot: snapshot, upNext: upNext))
+        let entry = MusicWidgetEntry(date: Date(), snapshot: snapshot, upNext: upNext, includesPhone: includesPhone)
+        completion(context.isPreview && !entry.hasSong ? .placeholder : entry)
     }
 
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<MusicWidgetEntry>) -> Void) {
         let kind = kind
+        let includesPhone = includesPhone
         let upNext = kind == WidgetSnapshot.playbackKind && context.family == .systemLarge
         Task {
             let now = Date()
@@ -58,16 +64,18 @@ struct MusicWidgetProvider: TimelineProvider {
                 let ids = queue.songs.compactMap(\.catalogID)
                 await QueueArtwork(container: .appGroup(), http: URLSessionHTTP(reuseConnections: false)).fetchMissing(ids)
             }
-            completion(Self.timeline(for: snapshot, from: now, upNext: upNext))
+            completion(Self.timeline(for: snapshot, from: now, upNext: upNext, includesPhone: includesPhone))
         }
     }
 
-    static func timeline(for snapshot: WidgetSnapshot?, from now: Date, upNext: Bool = false) -> Timeline<MusicWidgetEntry> {
+    static func timeline(for snapshot: WidgetSnapshot?, from now: Date, upNext: Bool = false,
+                         includesPhone: Bool = false) -> Timeline<MusicWidgetEntry> {
         // The covers are read once and shared by every entry.
-        let first = MusicWidgetEntry(date: now, snapshot: snapshot, upNext: upNext)
-        let later = (snapshot?.changeDates(after: now) ?? []).prefix(4).map {
-            MusicWidgetEntry(date: $0, snapshot: snapshot, artwork: first.artwork, tint: first.tint, queueCovers: first.queueCovers)
-        }
+        let first = MusicWidgetEntry(date: now, snapshot: snapshot, upNext: upNext, includesPhone: includesPhone)
+        // Each moment either session's picture ages: the iPhone's too, which
+        // no one else will reload the widget for.
+        let dates = Set((snapshot?.changeDates(after: now) ?? []) + (first.phone?.changeDates(after: now) ?? []))
+        let later = dates.sorted().prefix(4).map { first.at($0) }
         return Timeline(entries: [first] + later, policy: .never)
     }
 

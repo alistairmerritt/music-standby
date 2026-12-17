@@ -7,6 +7,9 @@ struct MusicStandByApp: App {
     @Environment(\.scenePhase) private var scenePhase
     private var model: AppModel { appDelegate.model }
 
+    /// "iPhone" or "iPad" in Second Chair's words (14 December 2026).
+    init() { ThisDevice.adopt(model: UIDevice.current.model) }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -28,7 +31,7 @@ struct MusicStandByApp: App {
                         let what = switch outcome {
                         case .requested(refused: nil): "asked iOS for the Mac’s player; iOS didn’t refuse"
                         case .requested(refused: let reason?): "asked iOS for the Mac’s player; iOS refused (\(reason))"
-                        case .deferredToPhone: "Apple Music here was playing, so nothing was asked"
+                        case .deferredToPhone: "this iPhone’s music leads, so nothing was asked"
                         case .notShowing: "showing is off, so nothing was asked"
                         case .nothingToShow: "no song from the Mac yet, so nothing was asked"
                         case .liveActivity: "Player Display is Live Activity, so Now Playing wasn’t asked for"
@@ -76,6 +79,28 @@ struct RootView: View {
         }
         .animation(.smooth, value: onboarding.route == nil)
         .animation(.smooth, value: model.isDemo)
+        // The Mac's pairing QR code, opened by the Camera (16 December 2026).
+        // Here at the root, so it works from Home and from the first run alike;
+        // Home's own handler takes the widgets' links.
+        .onOpenURL { url in onboarding.open(url, model) }
+        .alert(onboarding.linkAlert?.title ?? "", isPresented: Binding(
+            get: { onboarding.linkAlert != nil },
+            set: { if !$0 { onboarding.linkAlert = nil } }
+        ), presenting: onboarding.linkAlert) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { alert in
+            Text(alert.message)
+        }
+        #if DEBUG
+        // `-openLink <url>`: as if the Camera had opened it, for the Simulator.
+        .task {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let at = arguments.firstIndex(of: "-openLink"), arguments.indices.contains(at + 1),
+                  let url = URL(string: arguments[at + 1]) else { return }
+            try? await Task.sleep(for: .seconds(1))
+            onboarding.open(url, model)
+        }
+        #endif
         // Unpaired, or out of the demo: setup again, from wherever fits.
         .onChange(of: model.pairedMac) { old, new in
             if old != nil, new == nil, !model.isDemo { onboarding.restart(model) }

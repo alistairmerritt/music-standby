@@ -5,25 +5,67 @@ import SwiftUI
 private let seekLog = Logger(subsystem: "com.alistairmerritt.MusicStandBy", category: "seekbar")
 
 /// Where the Mac's song stands, for the panel's top label and its controls.
+///
+/// 14 December 2026 (adaptive listening): the iPhone's own states went.
+/// While this iPhone's session leads, Home shows its song instead, and the
+/// Mac's panel opens from a row below it, as it is: never greyed.
 enum NowPlayingMode: Equatable {
     /// The Mac's state is live: the full remote.
     case live
-    /// Apple Music on this iPhone plays the Mac's song, as after Continue on
-    /// iPhone. The Mac is paused, so its controls would mislead: hidden.
-    case onIPhone
-    /// Apple Music on this iPhone plays a different song. The Mac's song,
-    /// paused, with the remote as usual.
-    case iPhonePlaysOther(String?)
     /// The Mac can't be reached: the last song, without controls.
     case lastKnown
 }
 
-/// The Mac's song and the remote, on Home. No card: the artwork gives it a
-/// shape (21 November 2026 redesign).
+/// The panel as a column of Home's wider layouts (14 December 2026): its
+/// type a step or two larger than the portrait panel's, as the song is read
+/// from further away.
+struct WidePlayer: Equatable {
+    enum Scale: Equatable {
+        /// An iPhone on its side.
+        case landscape
+        /// An iPad, an open iPhone Duo, a large window.
+        case expanded
+    }
+
+    var scale: Scale
+    /// The volume row; left out on an iPhone on its side.
+    var volume: Bool
+    /// The Mac's Up Next line; on a short screen, a button in the label's row instead.
+    var upNext: Bool
+    /// An iPhone on its side, with the artwork beside the song: the song a
+    /// little smaller to fit beside it.
+    var besideArtwork = false
+
+    var titleFont: Font { scale == .landscape ? .title.weight(.semibold) : .largeTitle.weight(.semibold) }
+    var artistFont: Font { scale == .landscape ? .title2 : .title }
+    var albumFont: Font { scale == .landscape ? .title3 : .title2 }
+    var titleLines: Int { scale == .landscape ? 1 : 2 }
+    var labelToTitle: CGFloat { scale == .landscape ? 0 : 6 }
+    var songToControls: CGFloat { scale == .landscape ? 14 : 28 }
+}
+
+/// This iPhone's Apple Music, when the panel stands for it (14 December
+/// 2026): its cover and where it plays, and Apple Music's own player behind
+/// the controls.
+struct PhonePanel {
+    let artwork: CGImage?
+    /// Above the title, as the Mac's: "Playing on iPhone" or "Paused on iPhone".
+    let label: String
+    let seek: (TimeInterval) -> Void
+    let transport: (CommandKind) -> Void
+}
+
+/// The song and the remote, on Home. No card: the artwork gives it a shape
+/// (21 November 2026 redesign).
+///
+/// 14 December 2026: one player for both devices. It's the Mac's unless
+/// `phone` is given; then the same panel, controls and all, plays Apple
+/// Music on this iPhone. What the iPhone can't do is left out: Up Next
+/// (iOS doesn't let an app read Music's queue), and the volume is the
+/// system's own slider.
 struct NowPlayingPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.openURL) private var openURL
     @Environment(\.compactHome) private var compact
     @Environment(\.homeSpacing) private var homeSpacing
     let attributes: MacPlaybackAttributes?
@@ -39,44 +81,44 @@ struct NowPlayingPanel: View {
     /// What the label above the title says while the Mac's session is live:
     /// "Playing on Mac" or "Paused on Mac" only from a current state.
     var liveWording: MacSessionWording = .unconfirmed
+    /// With nothing anywhere, whether to say a song on this iPhone would show
+    /// too: only once Apple Music here can be read.
+    var emptyMentionsPhone = false
+    /// Told of each tap on the transport, before it's sent: the Mac's sheet
+    /// closes after its own Play, and only then (14 December 2026).
+    var onTransport: ((CommandKind) -> Void)? = nil
+    /// This iPhone's player, in place of the Mac's.
+    var phone: PhonePanel? = nil
+    /// Home's wider layouts (14 December 2026): the song and its controls
+    /// as a column beside or below the artwork, which Home draws.
+    var wide: WidePlayer? = nil
+    /// On a wide layout, at the end of the label's row: Home's own buttons.
+    var labelAccessory: AnyView? = nil
+    /// An iPhone on its side: Home's row below the controls, spaced with
+    /// the rest (Continue Listening's).
+    var footer: AnyView? = nil
+    /// An iPhone on its side: the song large, as StandBy's (alone, 36: two
+    /// tenths down from 44, from review on an iPhone, 14 December 2026).
+    @ScaledMetric(relativeTo: .largeTitle) private var standTitle: CGFloat = 36
+    @ScaledMetric(relativeTo: .title2) private var standArtist: CGFloat = 26
+    @ScaledMetric(relativeTo: .largeTitle) private var besideTitle: CGFloat = 33
+    @ScaledMetric(relativeTo: .title2) private var besideArtist: CGFloat = 21
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
-    /// The label above the title ("Playing on Mac"), as laid out.
-    @State private var labelHeight: CGFloat = 24
+    /// On its side, how far below the screen's top the column starts.
+    @State private var columnTop: CGFloat = 0
 
     var body: some View {
-        if let attributes, let track = attributes.track {
+        if let wide, let attributes, let track = attributes.track {
+            wideColumn(attributes: attributes, track: track, wide: wide)
+        } else if let attributes, let track = attributes.track {
             VStack(alignment: .leading, spacing: spacing.songToControls) {
                 header(track: track)
                 switch mode {
-                case .live, .iPhonePlaysOther:
+                case .live:
                     controls(attributes: attributes, track: track)
-                    // The Mac's paused song while the iPhone plays another: its
-                    // controls aren't what's playing, so they step back (as
-                    // before the redesign, 17 November 2026).
-                    .disabled(dimsMacSong)
-                    .opacity(dimsMacSong ? 0.4 : 1)
-                    .transition(.blurReplace)
-                case .onIPhone:
-                    // The song's controls are in Apple Music now, so the way
-                    // there takes the remote's place, as Home's one accent;
-                    // Continue on Mac steps back (Alistair, 23 November 2026).
-                    VStack(spacing: 10) {
-                        Button {
-                            openURL(SystemMusicPhonePlayer.appURL)
-                        } label: {
-                            Label("Open Apple Music", systemImage: "arrow.up.forward.app")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        Text("Paused on Mac at \(Duration.seconds(attributes.elapsed(at: Date())), format: .time(pattern: .minuteSecond))")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .transition(.blurReplace)
+                        .transition(.blurReplace)
                 case .lastKnown:
                     if let attentionCard {
                         attentionCard.transition(.opacity)
@@ -91,8 +133,8 @@ struct NowPlayingPanel: View {
     /// Home's spacing, with its extra only while the controls show.
     private var spacing: HomeSpacing {
         switch mode {
-        case .live, .iPhonePlaysOther: homeSpacing
-        case .onIPhone, .lastKnown: homeSpacing.plain
+        case .live: homeSpacing
+        case .lastKnown: homeSpacing.plain
         }
     }
 
@@ -107,7 +149,7 @@ struct NowPlayingPanel: View {
     @ViewBuilder private func header(track: SessionTrack) -> some View {
         let stacked = typeSize.isAccessibilitySize
         HStack(alignment: stacked ? .top : .center, spacing: textToLibrary) {
-            song(track: track, stacked: stacked)
+            song(track: track)
             // Where Apple Music has its own song action, the star. Not for
             // the last song of a Mac that can't be reached.
             if let songActions, mode != .lastKnown {
@@ -131,18 +173,22 @@ struct NowPlayingPanel: View {
     ///
     /// 8 December 2026: wider gaps (`HomeSpacing`), with a little more on a
     /// tall screen.
-    private func controls(attributes: MacPlaybackAttributes, track: SessionTrack) -> some View {
+    private func controls(attributes: MacPlaybackAttributes, track: SessionTrack, volume showsVolume: Bool = true,
+                          upNext showsUpNextLine: Bool = true) -> some View {
         let transportGap = spacing.transportGap
         return VStack(spacing: 0) {
-            SeekBar(attributes: attributes, duration: track.duration) { seconds in
-                Task { await model.seek(to: seconds) }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seekBarHeight = $0 }
-            TransportControls(isPlaying: attributes.isPlaying, compact: compact) { kind in
-                Task { await model.send(kind) }
-            }
-            .padding(.top, transportGap)
-            if let volume = attributes.volume {
+            seekBar(attributes: attributes, track: track)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seekBarHeight = $0 }
+            transport(attributes: attributes)
+                .padding(.top, transportGap)
+            if !showsVolume {
+                // An iPhone on its side: the side buttons are the volume, and
+                // the room goes to the song.
+            } else if phone != nil {
+                // The system's own volume, which an app may only offer, never set.
+                SystemVolumeRow()
+                    .padding(.top, max(0, seekBarHeight - 12 + transportGap - 16))
+            } else if let volume = attributes.volume {
                 VolumeRow(level: volume) { level in
                     Task { await model.setVolume(level) }
                 }
@@ -152,70 +198,187 @@ struct NowPlayingPanel: View {
                 // 16 into its 32. Measured, so it holds at every text size.
                 .padding(.top, max(0, seekBarHeight - 12 + transportGap - 16))
             }
-            if let showUpNext {
+            if let showUpNext, showsUpNextLine {
                 // Clear of the volume's touch, which ends 6 points past its 32.
                 // Without a volume, its share of the extra goes here.
                 UpNextLine(action: showUpNext)
-                    .padding(.top, spacing.volumeToUpNext + (attributes.volume == nil ? spacing.extra * 0.15 : 0))
+                    .padding(.top, spacing.volumeToUpNext + (attributes.volume == nil && phone == nil ? spacing.extra * 0.15 : 0))
             }
         }
     }
 
-    @ViewBuilder private func song(track: SessionTrack, stacked: Bool) -> some View {
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-                             : AnyLayout(HStackLayout(alignment: .songMiddle, spacing: 16))
-        let artworkSize = stacked ? 180 : spacing.artwork
-        layout {
-            HandoffArtwork {
-                Artwork(image: model.artwork, size: artworkSize)
-            }
-                // Greyed while the iPhone plays and the Mac is paused: this is
-                // the Mac's song, not what's playing (Alistair, 21 November 2026).
-                .saturation(dimsMacSong ? 0 : 1)
-                .opacity(dimsMacSong ? 0.5 : 1)
-            VStack(alignment: .leading, spacing: SongLabelPlacement.gap) {
-                if let label {
-                    label.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
-                        .padding(.trailing, -labelOverhang)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { labelHeight = $0 }
-                }
-                // Apple Music's player: the title and artist the same size,
-                // the title semibold, set line on line. The album, which
-                // Apple Music doesn't show, is a quieter third line
-                // (measured against Apple Music, 7 December 2026).
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(track.title)
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(2)
-                        // A title that nearly fits one line otherwise
-                        // truncates at large text sizes instead of wrapping.
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(track.artist)
-                        .font(.title3)
-                        .lineLimit(1)
-                    // Up to two lines in every state (8 December 2026): title 2,
-                    // artist 1 and album 2 stay within the artwork's height.
-                    Text(track.album)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 3)
-                }
-                .opacity(dimsMacSong ? 0.45 : 1)
-                // The title, artist and album keep their middle on the
-                // artwork's, with the label above them. The label never
-                // starts above the artwork's top (9 December 2026): when
-                // there isn't room, the text goes down instead.
-                .alignmentGuide(.songMiddle) { block in
-                    guard label != nil else { return block.height / 2 }
-                    return SongLabelPlacement.textMiddle(textHeight: block.height, labelHeight: labelHeight, artwork: artworkSize)
-                }
-            }
-            .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private func song(track: SessionTrack) -> some View {
+        SongBlock(artwork: cover, artworkSize: spacing.artwork, title: track.title, artist: track.artist,
+                  album: track.album, label: label, labelOverhang: labelOverhang, quiet: mode == .lastKnown)
+    }
+
+    // MARK: Wide layouts (14 December 2026)
+
+    /// The label, the song in larger type for reading across a room, then
+    /// the same controls as the column's. The artwork is Home's to place.
+    @ViewBuilder
+    private func wideColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
+        if wide.scale == .landscape {
+            centredColumn(attributes: attributes, track: track, wide: wide)
+        } else {
+            sideColumn(attributes: attributes, track: track, wide: wide)
         }
-        .accessibilityElement(children: .combine)
+    }
+
+    private func seekBar(attributes: MacPlaybackAttributes, track: SessionTrack) -> some View {
+        SeekBar(attributes: attributes, duration: track.duration) { seconds in
+            if let phone { return phone.seek(seconds) }
+            Task { await model.seek(to: seconds) }
+        }
+    }
+
+    private func transport(attributes: MacPlaybackAttributes, sideways: Bool = false) -> some View {
+        TransportControls(isPlaying: attributes.isPlaying, compact: compact, sideways: sideways) { kind in
+            if let phone { return phone.transport(kind) }
+            onTransport?(kind)
+            Task { await model.send(kind) }
+        }
+    }
+
+    /// More shares of a column's spare height: SwiftUI shares it equally
+    /// between its spacers.
+    @ViewBuilder private static func shares(_ count: Int) -> some View {
+        ForEach(0..<count, id: \.self) { _ in Spacer(minLength: 0) }
+    }
+
+    /// An iPhone on its side (14 December 2026, from review): the title and
+    /// artist large and centred, as StandBy shows a song, with room around
+    /// them; then the position and the transport. Beside the artwork, or
+    /// alone with the artwork colouring the background (a setting). The
+    /// spare height is shared out evenly, so Home must give the panel a
+    /// height.
+    private func centredColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
+        // Evenly spaced (14 December 2026, from review): the scrubber, the
+        // transport and Continue's row as far apart as the song is from the
+        // top and from the scrubber, and the song centred between the
+        // screen's top and the scrubber, a little above the column's
+        // middle. As little as possible on its side: no "Playing on" words,
+        // Settings or the other session, which are all upright; Full
+        // Screen's arrows, when Home gives them, float in the corner.
+        VStack(spacing: 0) {
+            Spacer(minLength: 4)
+            VStack(spacing: 6) {
+                Text(track.title)
+                    .font(.system(size: wide.besideArtwork ? besideTitle : standTitle, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(track.artist)
+                    .font(.system(size: wide.besideArtwork ? besideArtist : standArtist))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            // Clear of the arrows in the corner.
+            .padding(.horizontal, labelAccessory == nil ? 24 : 56)
+            .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+            .accessibilityElement(children: .combine)
+            // Centred between the screen's top and the scrubber, then a
+            // touch lower (14 December 2026, from review).
+            .offset(y: 8 - columnTop / 2)
+            Spacer(minLength: 4)
+            switch mode {
+            case .live:
+                seekBar(attributes: attributes, track: track)
+                    .frame(maxWidth: 560)
+                    .transition(.blurReplace)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seekBarHeight = $0 }
+                Spacer(minLength: 4)
+                // Midway between the bar itself and the row's buttons, as
+                // seen: up by half of what's below the bar (its times; the
+                // line ends 15.5 points down), less the row's 4 points of
+                // touch area above its buttons (14 December 2026, from review).
+                transport(attributes: attributes, sideways: true)
+                    .frame(maxWidth: 560)
+                    .offset(y: -max(0, seekBarHeight - 15.5 - 4) / 2)
+                    .transition(.blurReplace)
+            case .lastKnown:
+                if let attentionCard {
+                    attentionCard.frame(maxWidth: 560).transition(.opacity)
+                }
+            }
+            if let footer {
+                Spacer(minLength: 4)
+                // The row's buttons are 36 to the eye in 44 to the finger:
+                // down by the difference, so what's seen ends level with
+                // the artwork's bottom.
+                footer
+                    .padding(.bottom, wide.besideArtwork ? -4 : 0)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let labelAccessory { labelAccessory.padding(.top, -4) }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { columnTop = max(0, $0) }
+    }
+
+    private func sideColumn(attributes: MacPlaybackAttributes, track: SessionTrack, wide: WidePlayer) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                // The label gives way to the buttons beside it: it wraps,
+                // as the column's does.
+                if let wideLabel { wideLabel.layoutPriority(-1) }
+                Spacer(minLength: 0)
+                if let labelAccessory { labelAccessory }
+            }
+            .frame(minHeight: 44)
+            // The buttons are 36 points to the eye in 44 to the finger: up
+            // by the difference, so what's seen starts level with the
+            // artwork's top.
+            .padding(.top, -4)
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title)
+                        .font(wide.titleFont)
+                        .lineLimit(wide.titleLines)
+                        .minimumScaleFactor(0.85)
+                    Text(track.artist)
+                        .font(wide.artistFont)
+                        .lineLimit(1)
+                    if !track.album.isEmpty {
+                        Text(track.album)
+                            .font(wide.albumFont)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .padding(.top, 2)
+                    }
+                }
+                .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                if let songActions, mode != .lastKnown {
+                    LibraryButton(state: songActions.libraryControl(for: track.id)) { [trackID = track.id] in
+                        Task { await songActions.addToLibrary(expecting: trackID) }
+                    }
+                }
+            }
+            .padding(.top, wide.labelToTitle)
+            switch mode {
+            case .live:
+                controls(attributes: attributes, track: track, volume: wide.volume, upNext: wide.upNext)
+                    .padding(.top, wide.songToControls)
+                    .transition(.blurReplace)
+            case .lastKnown:
+                if let attentionCard {
+                    attentionCard
+                        .padding(.top, wide.songToControls)
+                        .transition(.opacity)
+                }
+            }
+        }
+    }
+
+    /// The cover of the device the panel stands for: never the Mac's for
+    /// this iPhone's song, even while its own is still being found.
+    private var cover: CGImage? {
+        if let phone { return phone.artwork }
+        return model.artwork
     }
 
     /// How far the label above the title may run past the text column: over
@@ -227,44 +390,40 @@ struct NowPlayingPanel: View {
         return textToLibrary + 22 + LibraryButton.glyph / 2
     }
 
-    /// The iPhone plays while the Mac is paused: the Mac's song greys out.
-    private var dimsMacSong: Bool {
-        switch mode {
-        case .onIPhone, .iPhonePlaysOther: true
-        case .live, .lastKnown: false
-        }
-    }
-
     /// Above the title, where the music is, in every state (8 December 2026,
     /// direction R of the playback-source review). The Mac's own session in
-    /// plain words beside the Mac's symbol; a capsule when the music isn't
-    /// where it usually is. The same height either way, so nothing moves.
+    /// plain words beside the Mac's symbol; a capsule when it's the last
+    /// song of a Mac that can't be reached. The same height as every other
+    /// session's words, so nothing moves (`SongBlock.sessionWords`).
     private var label: StatusCapsule? {
-        switch mode {
+        if let phone {
+            return StatusCapsule(symbol: ThisDevice.symbol, text: phone.label, style: .plain, heightOf: SongBlock.sessionWords)
+        }
+        return switch mode {
         case .live:
-            StatusCapsule(symbol: "laptopcomputer", text: liveWording.text, style: .plain, heightOf: Self.handOverWords)
-        case .onIPhone: StatusCapsule(symbol: "iphone", text: "Playing on iPhone", heightOf: Self.handOverWords)
-        case .iPhonePlaysOther(let title):
-            StatusCapsule(symbol: "iphone", text: title.map { "iPhone is playing “\($0)”" } ?? "iPhone is playing")
+            StatusCapsule(symbol: "laptopcomputer", text: liveWording.text, style: .plain, heightOf: SongBlock.sessionWords)
         case .lastKnown: StatusCapsule(symbol: "clock", text: "Last played on Mac")
         }
     }
 
-    /// What the label says as the Mac plays, pauses and hands over, each
-    /// as it shows. They share one height, so none of those moves the song:
-    /// at the larger accessibility sizes the capsule's "Playing on iPhone"
-    /// takes two lines where "Playing on Mac" takes one (9 December 2026).
-    private static let handOverWords: [StatusCapsule.Words] =
-        MacSessionWording.allCases.map { StatusCapsule.Words(symbol: "laptopcomputer", text: $0.text, style: .plain) }
-            + [StatusCapsule.Words(symbol: "iphone", text: "Playing on iPhone", style: .capsule)]
+    /// The label on the wider layouts' top row, whose buttons set its
+    /// height: it keeps none of its own for other words, so it sits on
+    /// their middle.
+    private var wideLabel: StatusCapsule? {
+        guard var label else { return nil }
+        label.heightOf = []
+        return label
+    }
 
     private var emptyState: some View {
         HStack(alignment: .center, spacing: 16) {
             Artwork(image: nil, size: spacing.artwork)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Nothing playing on your Mac.")
+                // Either device's music shows here (14 December 2026).
+                Text(emptyMentionsPhone ? "Nothing playing." : "Nothing playing on your Mac.")
                     .font(.title3.weight(.semibold))
-                Text("Play something in Music and it’ll appear here.")
+                Text(emptyMentionsPhone ? "Play something in Music on your Mac or this \(ThisDevice.name), and it’ll appear here."
+                                        : "Play something in Music and it’ll appear here.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -344,9 +503,96 @@ struct StatusCapsule: View {
     }
 }
 
-private struct Artwork: View {
+/// A song beside its artwork, with where it's playing above the title: the
+/// Mac's on Home, and since 14 December 2026 this iPhone's, the same size in
+/// the same place, so the music moving between them moves nothing else.
+struct SongBlock: View {
+    let artwork: CGImage?
+    let artworkSize: CGFloat
+    let title: String
+    let artist: String
+    let album: String
+    let label: StatusCapsule?
+    /// How far the label may run past the text column (the +'s column).
+    var labelOverhang: CGFloat = 0
+    /// The last song of a Mac that can't be reached: secondary text.
+    var quiet = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The label above the title, as laid out.
+    @State private var labelHeight: CGFloat = 24
+
+    /// Every session's words above the title, at one height: the Mac's
+    /// playing, paused or unconfirmed, and this iPhone's. At the larger
+    /// accessibility sizes one may take two lines where another takes one,
+    /// so the tallest sets it (9 December 2026).
+    static var sessionWords: [StatusCapsule.Words] {
+        MacSessionWording.allCases.map { StatusCapsule.Words(symbol: "laptopcomputer", text: $0.text, style: .plain) }
+            + ["Playing on \(ThisDevice.name)", "Paused on \(ThisDevice.name)", "Last played on \(ThisDevice.name)"].map {
+                StatusCapsule.Words(symbol: ThisDevice.symbol, text: $0, style: .plain)
+            }
+    }
+
+    var body: some View {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+                             : AnyLayout(HStackLayout(alignment: .songMiddle, spacing: 16))
+        let size = stacked ? 180 : artworkSize
+        layout {
+            HandoffArtwork {
+                Artwork(image: artwork, size: size)
+            }
+            VStack(alignment: .leading, spacing: SongLabelPlacement.gap) {
+                if let label {
+                    label.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                        .padding(.trailing, -labelOverhang)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { labelHeight = $0 }
+                }
+                // Apple Music's player: the title and artist the same size,
+                // the title semibold, set line on line. The album, which
+                // Apple Music doesn't show, is a quieter third line
+                // (measured against Apple Music, 7 December 2026).
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(2)
+                        // A title that nearly fits one line otherwise
+                        // truncates at large text sizes instead of wrapping.
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(artist)
+                        .font(.title3)
+                        .lineLimit(1)
+                    // Up to two lines in every state (8 December 2026): title 2,
+                    // artist 1 and album 2 stay within the artwork's height.
+                    if !album.isEmpty {
+                        Text(album)
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 3)
+                    }
+                }
+                // The title, artist and album keep their middle on the
+                // artwork's, with the label above them. The label never
+                // starts above the artwork's top (9 December 2026): when
+                // there isn't room, the text goes down instead.
+                .alignmentGuide(.songMiddle) { block in
+                    guard label != nil else { return block.height / 2 }
+                    return SongLabelPlacement.textMiddle(textHeight: block.height, labelHeight: labelHeight, artwork: size)
+                }
+            }
+            .foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct Artwork: View {
     let image: CGImage?
     let size: CGFloat
+    /// Larger artwork, on the wider layouts, takes rounder corners.
+    var cornerRadius: CGFloat = 10
 
     var body: some View {
         Group {
@@ -362,9 +608,9 @@ private struct Artwork: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(.rect(cornerRadius: 10))
+        .clipShape(.rect(cornerRadius: cornerRadius))
         // A hairline, so dark artwork keeps its edge on a dark background.
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator, lineWidth: 0.5) }
+        .overlay { RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(.separator, lineWidth: 0.5) }
         .accessibilityHidden(true)
     }
 }
@@ -606,15 +852,18 @@ struct TransportControls: View {
     let isPlaying: Bool
     /// Home on a short screen: a little less height for each.
     var compact = false
+    /// An iPhone on its side, sized with the rest of it (14 December 2026,
+    /// from review).
+    var sideways = false
     let action: (CommandKind) -> Void
     /// Each control's column: previous and next sit about where Apple Music's do.
     static let column: CGFloat = 107
 
     var body: some View {
         HStack(spacing: 0) {
-            button("backward.fill", "Previous", .previous, size: 30)
-            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: 43)
-            button("forward.fill", "Next", .next, size: 30)
+            button("backward.fill", "Previous", .previous, size: sideways ? 29 : 30)
+            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: sideways ? 42 : 43)
+            button("forward.fill", "Next", .next, size: sideways ? 29 : 30)
         }
         .frame(maxWidth: .infinity)
         .foregroundStyle(.primary)
@@ -627,7 +876,7 @@ struct TransportControls: View {
             Image(systemName: symbol)
                 .font(.system(size: size))
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: Self.column, height: compact ? 48 : 56)
+                .frame(width: Self.column, height: compact || sideways ? 48 : 56)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

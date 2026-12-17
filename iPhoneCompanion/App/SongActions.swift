@@ -7,7 +7,8 @@ import StandByKit
 private let libraryLog = Logger(subsystem: "com.alistairmerritt.MusicStandBy", category: "library")
 
 /// Add to Library for the Mac's song, the + beside it on Home (7 December
-/// 2026; until then an item in the song's ••• menu). All on the phone,
+/// 2026; until then an item in the song's ••• menu). Since 14 December 2026
+/// a second one serves this iPhone's song, in the same player, the same way. All on the phone,
 /// through MusicKit: the library is the account's, so the Mac sees an added
 /// song once Sync Library brings it there. Nothing is ever removed from the
 /// library: a song already in it shows a checkmark that does nothing.

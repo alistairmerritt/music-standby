@@ -192,12 +192,46 @@ public struct PhoneNowPlaying: Equatable, Sendable {
     public var isPlaying: Bool
     /// For telling the song apart on the Mac before its catalogue ID is in.
     public var title: String?
+    // For showing the iPhone's own song (14 December 2026, adaptive listening).
+    public var artist: String?
+    public var album: String?
+    public var duration: TimeInterval?
+    /// Apple Music stopped at the end of its queue, rather than paused.
+    public var isStopped: Bool
+    /// The song's last played date in the library, when it has one.
+    public var lastPlayedDate: Date?
+    /// Stopped for a moment by the system (a call, an alarm, Siri), and
+    /// resuming by itself (14 December 2026).
+    public var isInterrupted: Bool
 
-    public init(catalogID: String?, position: TimeInterval, isPlaying: Bool, title: String? = nil) {
+    public init(catalogID: String?, position: TimeInterval, isPlaying: Bool, title: String? = nil, artist: String? = nil,
+                album: String? = nil, duration: TimeInterval? = nil, isStopped: Bool = false, lastPlayedDate: Date? = nil,
+                isInterrupted: Bool = false) {
+        self.isInterrupted = isInterrupted
         self.catalogID = catalogID
         self.position = position
         self.isPlaying = isPlaying
         self.title = title
+        self.artist = artist
+        self.album = album
+        self.duration = duration
+        self.isStopped = isStopped
+        self.lastPlayedDate = lastPlayedDate
+    }
+
+    /// The song as the listening state shows it; nil without a title.
+    public var track: ListeningTrack? {
+        guard let title, !title.isEmpty else { return nil }
+        return ListeningTrack(title: title, artist: artist ?? "", album: album ?? "", catalogID: catalogID,
+                              duration: duration.flatMap { $0 > 0 ? $0 : nil })
+    }
+
+    public var playback: DevicePlayback { isPlaying ? .playing : isStopped ? .stopped : .paused }
+
+    /// Whether this is still the song `track` names: what a hand-over or a
+    /// widget's button checks before it acts on the song it showed.
+    public func isSong(_ track: ListeningTrack) -> Bool {
+        self.track.map { $0.isSameSong(as: track) } ?? false
     }
 }
 
@@ -222,6 +256,22 @@ public enum SendBackOutcome: Equatable, Sendable {
     /// Adding the playlist or album to the library failed, and the Mac's
     /// Continue from iPhone has to ask what next. Nothing moved.
     case libraryAddFailed
+    /// Another hand-over was running (`HandoverGate`). Nothing moved.
+    case busy
+    /// Apple Music here no longer has the song the person was shown
+    /// (`expecting`). Nothing moved.
+    case songChanged
+    /// Playing on the Mac (the song, or with `asStation` its station), but
+    /// Apple Music here had moved on to another song of the person's own by
+    /// then, so it wasn't paused (14 December 2026).
+    case sentKeptHere(asStation: Bool)
+    /// The Mac plays a song that is neither this one nor its station, as
+    /// when its own queue moved on: not what was asked. Apple Music here
+    /// carries on (14 December 2026).
+    case macPlaysOther
+    /// The Mac plays a different song, and nobody could be asked before
+    /// replacing it (a widget). Nothing moved (14 December 2026).
+    case wouldReplace
 }
 
 public enum ContinueOutcome: Equatable, Sendable {
@@ -246,9 +296,32 @@ public enum ContinueOutcome: Equatable, Sendable {
     /// song plays here from where it stopped, and the Mac wasn't asked to
     /// pause (25 November 2026: a laptop in a bag on the drive to work).
     case continuedWithoutMac(MacAway)
+    /// Another hand-over was running (`HandoverGate`). Nothing moved.
+    case busy
+    /// The Mac no longer has the song the person was shown (`expecting`).
+    /// Nothing moved.
+    case songChanged
+    /// Playing here, but the Mac had moved on to another song by then, so
+    /// it wasn't paused: that song is the person's own (14 December 2026).
+    case continuedMacMovedOn
+    /// This iPhone plays a different song, and nobody could be asked before
+    /// replacing it (a widget or control). Nothing moved (14 December 2026).
+    case wouldReplace
+}
+
+extension SendBackOutcome {
+    /// The Mac plays the music, and Apple Music here plays on with the
+    /// person's own song (14 December 2026).
+    public static var keptHereMessage: String { "Playing on your Mac. Your \(ThisDevice.name) moved on to another song, so it kept playing." }
+    /// The Mac plays something that isn't this song or its station.
+    public static let macPlaysOtherMessage = "Your Mac is playing something else, not this song."
 }
 
 extension ContinueOutcome {
+    /// The song plays here, and the Mac plays on with the person's own
+    /// song (14 December 2026).
+    public static var macMovedOnMessage: String { "Playing on your \(ThisDevice.name). Your Mac moved on to another song, so it kept playing." }
+
     /// What to say when the song plays here without the Mac (25 November 2026).
     public static func withoutMacMessage(_ away: MacAway, title: String?) -> String {
         let song = title.map { "“\($0)”" } ?? "your Mac’s song"
@@ -267,9 +340,9 @@ extension ContinueOutcome {
     /// here, so it's as it was either way.
     public static func didNotStartMessage(here: PhoneNowPlaying?) -> String {
         guard let here, here.isPlaying else {
-            return "Apple Music on your iPhone didn’t start this song. Nothing changed on your Mac."
+            return "Apple Music on your \(ThisDevice.name) didn’t start this song. Nothing changed on your Mac."
         }
         let playing = here.title.map { "“\($0)”" } ?? "its own music"
-        return "Apple Music on your iPhone didn’t switch to this song, so it’s still playing \(playing). Nothing changed on your Mac."
+        return "Apple Music on your \(ThisDevice.name) didn’t switch to this song, so it’s still playing \(playing). Nothing changed on your Mac."
     }
 }

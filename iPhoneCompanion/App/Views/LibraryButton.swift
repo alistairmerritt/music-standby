@@ -32,6 +32,10 @@ enum LibraryControlState: Equatable {
 struct LibraryButton: View {
     let state: LibraryControlState
     let action: () -> Void
+    /// In a glass circle this wide, centred, with the same glyph as its
+    /// round neighbours: an iPhone on its side (14 December 2026). Without
+    /// one, the glyph sits at the trailing edge, as in the song's row.
+    var circle: CGFloat? = nil
     /// The glyph at the usual text size.
     static let glyph: CGFloat = 21
     @ScaledMetric(relativeTo: .title3) private var scaledGlyph: CGFloat = LibraryButton.glyph
@@ -53,7 +57,7 @@ struct LibraryButton: View {
         }
         .foregroundStyle(.primary)
         .animation(.smooth(duration: 0.25), value: state)
-        .padding(.trailing, -(22 - glyphSize / 2))
+        .padding(.trailing, circle == nil ? -(22 - glyphSize / 2) : 0)
     }
 
     private var mark: some View {
@@ -69,14 +73,18 @@ struct LibraryButton: View {
                     .transition(.opacity)
             } else {
                 Image(systemName: state.isInLibrary ? "checkmark" : "plus")
-                    .font(.system(size: glyphSize, weight: .medium))
+                    .font(circle == nil ? .system(size: glyphSize, weight: .medium) : .body.weight(.semibold))
                     .contentTransition(.symbolEffect(.replace))
                     // Checking, or unavailable: there, but it can't be tapped.
                     .opacity(state == .checking || state == .unavailable ? 0.3 : 0.92)
                     .transition(.opacity)
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: circle ?? 44, height: circle ?? 44)
+        .background {
+            if circle != nil { Circle().fill(.clear).glassEffect(.regular, in: .circle) }
+        }
+        .frame(minWidth: 44, minHeight: 44)
         .contentShape(.rect)
     }
 }

@@ -571,9 +571,15 @@ private enum Albums {
     }.reduce(Data(), +)))
     static func music(cue status: Int = 204) -> FakeDACP {
         FakeDACP([("/login", 200, Fake.login),
-                  ("/databases/61/items?type=music&query=", 200, songs),
+                  ("/databases/61/containers/50500/items?type=music&query=", 200, songs),
+                  ("/databases/61/containers", 200, Lists.playlists),
                   ("/databases/61/items", 200, library), ("/databases", 200, Fake.databases),
                   ("/ctrl-int/1/cue", status, Data())])
+    }
+    static func node(_ rows: [(UInt32, UInt32, UInt32)]) -> Data {
+        Fake.node("adbs", Fake.u32("mstt", 200), Fake.node("mlcl", rows.map { disc, track, catalog in
+            Fake.node("mlit", Fake.u32("asdn", disc), Fake.u32("astn", track), Fake.text("minm", "Song \(catalog)"), Fake.u32("aeSI", catalog))
+        }.reduce(Data(), +)))
     }
 }
 
@@ -592,7 +598,49 @@ private actor Calls {
         let asked = music.asked.withLock { $0 }.filter { $0.hasPrefix("/ctrl-int/1/cue") }
         #expect(asked == ["/ctrl-int/1/cue?command=clear&session-id=850003812",
                           "/ctrl-int/1/cue?command=play&query='daap.songalbumid:\(Albums.album)'&index=3&sort=album&session-id=850003812"])
-        #expect(music.asked.withLock { $0 }.contains { $0.contains("query='daap.songalbumid:\(Albums.album)'&meta=") })
+        #expect(music.asked.withLock { $0 }.contains {
+            $0.hasPrefix("/databases/61/containers/50500/items?type=music&query='daap.songalbumid:\(Albums.album)'&meta=")
+        }, "the album's songs come from the library's own list")
+    }
+
+    /// 16 December 2026: Music's database also holds Apple Music songs that
+    /// aren't in the library, some on the library's albums, and `cue` counts
+    /// only the library's. Counted over the database, Continue on Mac started
+    /// the album on a neighbour, twice, on a real Mac.
+    @Test func countsOnlyTheLibrarysSongsAsCueDoes() async throws {
+        let music = Albums.music()
+        // The database has 1-3 too, a song that isn't in the library.
+        music.setAnswer("/databases/61/items?type=music&query=", 200, Albums.node([(1, 1, 11), (1, 2, 12), (1, 3, 13), (2, 1, 21)]))
+        music.setAnswer("/databases/61/containers/50500/items?type=music&query=", 200, Albums.node([(1, 1, 11), (1, 2, 12), (2, 1, 21)]))
+        let outcome = await client(music).playAlbum("21", in: AlbumPlace(title: "A", count: 3, index: 2), beforeStart: {})
+        #expect(outcome == .played(index: 2), "the third of the library's songs, not the database's fourth")
+        #expect(music.asked.withLock { $0 }.filter { $0.hasPrefix("/ctrl-int/1/cue?command=play") }.first?.contains("&index=2&") == true)
+        #expect(!music.asked.withLock { $0 }.contains { $0.hasPrefix("/databases/61/items?type=music&query=") }, "the database isn't asked")
+    }
+
+    /// A song the database has on the album but the library doesn't: Music
+    /// can't cue it from the album, so it's the station, not a neighbour.
+    @Test func aSongOnlyInTheDatabaseIsNotHere() async throws {
+        let music = Albums.music()
+        music.setAnswer("/databases/61/containers/50500/items?type=music&query=", 200, Albums.node([(1, 1, 11), (1, 2, 12)]))
+        #expect(await client(music).playAlbum("21", in: AlbumPlace(title: "A", count: 2, index: 1), beforeStart: {}) == .notHere)
+        #expect(music.count("/ctrl-int/1/cue") == 0)
+    }
+
+    @Test func withoutTheLibrarysListsTheDatabaseIsWhereToLook() async throws {
+        let music = Albums.music()
+        let ownOnly = Fake.node("aply", Fake.u32("mstt", 200), Fake.node("mlcl",
+            Fake.node("mlit", Fake.u32("miid", 52001), Fake.u64("mper", 0x2A3B), Fake.text("minm", "Road Trip"), Fake.u32("mimc", 5))))
+        music.setAnswer("/databases/61/containers", 200, ownOnly)
+        music.setAnswer("/databases/61/items?type=music&query=", 200, Albums.songs)
+        #expect(await client(music).playAlbum("21", in: AlbumPlace(title: "A", count: 5, index: 3), beforeStart: {}) == .played(index: 3))
+    }
+
+    @Test func persistentIDsComeFromMusicsTable() async throws {
+        let remote = client(Albums.music())
+        _ = await remote.playAlbum("21", in: AlbumPlace(title: "A", count: 5, index: 3), beforeStart: {})
+        #expect(await remote.persistentIDs(forCatalogID: "21") == ["000000000000000A"])
+        #expect(await remote.persistentIDs(forCatalogID: "999").isEmpty)
     }
 
     @Test func aSongNotOnALibraryAlbumIsNotHereAndNothingChanges() async throws {
@@ -642,7 +690,7 @@ private enum Sources {
     static func music(upNext: Data, shuffle: UInt32, repeat mode: UInt32 = 0) -> FakeDACP {
         FakeDACP([("/login", 200, Fake.login),
                   ("/ctrl-int/1/playstatusupdate", 200, modes(shuffle: shuffle, repeat: mode)),
-                  ("/databases/61/items?type=music&query=", 200, albumSongs),
+                  ("/databases/61/containers/50500/items?type=music&query=", 200, albumSongs),
                   ("/databases/61/containers", 200, Lists.playlists),
                   ("/databases/61/items", 200, library), ("/databases", 200, Fake.databases),
                   ("/ctrl-int/1/playqueue-contents", 200, upNext),

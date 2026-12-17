@@ -354,3 +354,18 @@ private func message(revision: UInt64 = 1, state: PlaybackState = .playing, elap
         #expect(ConnectionStatus.Phase.allCases.count == 5)
     }
 }
+
+/// 16 December 2026: Continue on Mac's ack says whether the Mac started its library at the phone's song.
+@Suite struct StartedAtTheSongTests {
+    @Test func theAckCarriesItAndOlderAcksStillDecode() throws {
+        let id = UUID()
+        var ack = CommandAck.accepted(id, revision: 7)
+        ack.startedAtTheSong = true
+        let data = try StandByWire.makeEncoder().encode(ack)
+        #expect(try StandByWire.makeDecoder().decode(CommandAck.self, from: data).startedAtTheSong == true)
+        let older = Data(#"{"commandID":"\#(id.uuidString)","accepted":true,"revision":7}"#.utf8)
+        #expect(try StandByWire.makeDecoder().decode(CommandAck.self, from: older).startedAtTheSong == nil)
+        #expect(!String(decoding: try StandByWire.makeEncoder().encode(CommandAck.accepted(id, revision: 7)), as: UTF8.self).contains("startedAtTheSong"),
+                "left out when absent")
+    }
+}

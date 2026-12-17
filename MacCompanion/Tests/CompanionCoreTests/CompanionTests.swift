@@ -562,6 +562,34 @@ import StandByProtocol
         #expect(r.music.position < 5)
     }
 
+    // MARK: The Mac app's updates (16 December 2026)
+
+    @Test func theUpdaterFindingsGoToTheRelayAndAgainAfterAReconnect() async throws {
+        let r = await rig()
+        r.companion.reportAvailableUpdate("0.6.1")
+        #expect(await eventually { await r.relay.sent.contains { $0 == .updateStatus(available: "0.6.1") } })
+        let before = await r.relay.sent.count
+        r.companion.reportAvailableUpdate("0.6.1")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await r.relay.sent.count == before, "the same news isn't sent again")
+        await r.companion.receive(.welcome(protocolVersion: StandByWire.version))
+        #expect(await eventually { await r.relay.sent.filter { $0 == .updateStatus(available: "0.6.1") }.count == 2 }, "re-sent after a reconnect")
+        r.companion.reportAvailableUpdate(nil)
+        #expect(await eventually { await r.relay.sent.contains { $0 == .updateStatus(available: nil) } })
+    }
+
+    @Test func theUpdatersFirstFindingsWaitForTheRelay() async throws {
+        let r = await rig()
+        await r.relay.simulateStatus(.disconnected)
+        #expect(await eventually { r.companion.connection.phase != .connected })
+        r.companion.reportAvailableUpdate(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await !r.relay.sent.contains { if case .updateStatus = $0 { true } else { false } }, "nothing sent while disconnected")
+        await r.companion.receive(.welcome(protocolVersion: StandByWire.version))
+        #expect(await eventually { await r.relay.sent.contains { $0 == .updateStatus(available: nil) } },
+                "the welcome says it, \"none\" included, so an older version's news is cleared")
+    }
+
     // MARK: Continue on Mac with a playlist (17 November 2026)
 
     private static let place = PlaylistPlace(name: "Road Trip", cloudID: "pl.u-Zx9yW8vU7tS6r", count: 123, index: 59)
@@ -576,11 +604,15 @@ import StandByProtocol
         var asked: [(String, PlaylistPlace)] { lock.withLock { _asked } }
         /// Answers `.notHere` this many times first, as for a playlist still on its way.
         private var notHereFirst: Int
-        init(_ outcome: PlaylistPlayOutcome, music: FakeMusic, notHereFirst: Int = 0) {
+        /// The library's persistent IDs for the asked-for song; empty when unknown.
+        let ids: Set<String>
+        init(_ outcome: PlaylistPlayOutcome, music: FakeMusic, notHereFirst: Int = 0, ids: Set<String> = []) {
             self.outcome = outcome
             self.music = music
             self.notHereFirst = notHereFirst
+            self.ids = ids
         }
+        func persistentIDs(forCatalogID catalogID: String) async -> Set<String> { ids }
         private func answer() -> PlaylistPlayOutcome {
             lock.withLock {
                 guard notHereFirst > 0 else { return outcome }
@@ -627,12 +659,37 @@ import StandByProtocol
         let id = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", album: Self.album, issuedAt: Date()))
         await eventually { await r.relay.ack(for: id) != nil }
         #expect(await r.relay.ack(for: id)?.accepted == true)
+        #expect(await r.relay.ack(for: id)?.startedAtTheSong == true, "only the phone's song counts as arrived")
         #expect(remote.albums.map(\.0) == ["1000017069"])
         #expect(remote.asked.isEmpty, "not a playlist")
         #expect(r.music.openedLocations.isEmpty, "no station")
         #expect(!r.music.shuffle, "Music can't shuffle within an album, so it plays in order")
         #expect(await eventually { r.music.position > 60 })
         #expect(!r.companion.events.contains { $0.text.contains("Made-Up") })
+    }
+
+    /// 16 December 2026: an album's index counted songs outside the library,
+    /// and Music started a neighbour. The song that starts is checked by its
+    /// persistent ID, so a song that only shares the title isn't taken for
+    /// it, and the right song is found whatever its title says.
+    @Test func anAlbumThatStartsOnAnotherSongIsNotTakenForTheSong() async throws {
+        let r = await rig(state: "paused")   // the next song is "Notquiteyet", 542CEB17C137B3A5
+        r.companion.remote = PlaylistRemote(.played(index: 9), music: r.music, ids: ["00000000000000AB"])
+        let id = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", album: Self.album,
+                                                     issuedAt: Date()))
+        await eventually { await r.relay.ack(for: id)?.accepted == true }
+        #expect(await eventually { r.companion.events.contains { $0.text.contains("started another song, not the one asked for") } })
+        #expect(r.music.position < 5, "no seek into a song that only shares the title")
+    }
+
+    @Test func anAlbumThatStartsOnTheSongIsKnownByItsPersistentID() async throws {
+        let r = await rig(state: "paused")
+        r.companion.remote = PlaylistRemote(.played(index: 9), music: r.music, ids: ["542CEB17C137B3A5", "00000000000000AB"])
+        let id = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Not Quite Yet (Live)", album: Self.album,
+                                                     issuedAt: Date()))
+        await eventually { await r.relay.ack(for: id)?.accepted == true }
+        #expect(await eventually { r.music.position > 60 }, "seeked: the persistent ID says it's the song, whatever its title")
+        #expect(!r.companion.events.contains { $0.text.contains("another song") })
     }
 
     @Test func aPlaylistWinsOverAnAlbumAndANoShowAlbumIsTheStation() async throws {
@@ -649,6 +706,7 @@ import StandByProtocol
         r2.companion.remote = missing
         let id = await r2.relay.simulate(.playStation(seededBy: "1000017069", album: Self.album, issuedAt: Date()))
         await eventually { await r2.relay.ack(for: id)?.accepted == true }
+        #expect(await r2.relay.ack(for: id)?.startedAtTheSong == nil, "a station may start elsewhere")
         #expect(missing.albums.count == 1)
         #expect(r2.music.openedLocations.first?.hasSuffix("/station/ra.1000017069") == true)
     }
@@ -661,6 +719,7 @@ import StandByProtocol
                                                      issuedAt: Date()))
         await eventually { await r.relay.ack(for: id) != nil }
         #expect(await r.relay.ack(for: id)?.accepted == true)
+        #expect(await r.relay.ack(for: id)?.startedAtTheSong == true, "a playlist from the song: only that song counts")
         #expect(remote.asked.map(\.0) == ["1000017069"])
         #expect(remote.asked.first?.1 == Self.place)
         #expect(r.music.openedLocations.isEmpty, "no station")
@@ -691,6 +750,7 @@ import StandByProtocol
         let id = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", shuffledLibrary: true,
                                                      repeatMode: .all, issuedAt: Date()))
         await eventually { await r.relay.ack(for: id)?.accepted == true }
+        #expect(await r.relay.ack(for: id)?.startedAtTheSong == true, "the library from the song: only that song counts")
         #expect(remote.library == ["1000017069"])
         #expect(r.music.openedLocations.isEmpty, "no station")
         #expect(await eventually { r.music.position > 60 })
@@ -704,6 +764,7 @@ import StandByProtocol
         r.companion.remote = remote
         let id = await r.relay.simulate(.playStation(seededBy: "1000017069", shuffledLibrary: true, issuedAt: Date()))
         await eventually { await r.relay.ack(for: id)?.accepted == true }
+        #expect(await r.relay.ack(for: id)?.startedAtTheSong == nil, "a station may start elsewhere")
         #expect(r.music.openedLocations.first?.hasSuffix("/station/ra.1000017069") == true)
     }
 
@@ -733,6 +794,7 @@ import StandByProtocol
                                                      repeatMode: .one, issuedAt: Date()))
         await eventually { await r.relay.ack(for: id) != nil }
         #expect(await r.relay.ack(for: id)?.accepted == true, "answered at once; the wait goes on afterwards")
+        #expect(await r.relay.ack(for: id)?.startedAtTheSong == nil, "nothing has started yet, so the phone's own checks decide")
         #expect(await eventually { remote.asked.count == 4 })
         #expect(await eventually { r.music.position > 60 }, "seeked to where the phone is once it plays")
         #expect(r.music.openedLocations.isEmpty, "no station")

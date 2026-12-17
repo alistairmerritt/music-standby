@@ -620,6 +620,7 @@ private final class ClientBox: @unchecked Sendable {
         case .playback(let message): "playback:\(message.revision)"
         case .sessionAssigned(let id): "assigned:\(id)"
         case .sessionEnded(let reason): "ended:\(reason.rawValue)"
+        case .macApp(let version, let update): "macApp:\(version ?? "-")\(update.map { "+\($0)" } ?? "")"
         }
     }
 
@@ -634,6 +635,33 @@ private final class ClientBox: @unchecked Sendable {
         #expect(events == ["disconnected", "connecting", "connected:Studio Mac", "assigned:s1", "playback:42"])
         let request = try #require(await http.requests.first)
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer secret-token")
+    }
+
+    /// 16 December 2026: the Mac app's version, for Settings › Mac. Sent
+    /// when it changes, not on every poll.
+    @Test func theMacAppsVersionIsPassedOnWhenItChanges() async {
+        var older = sessionState("s1")
+        older.macAppVersion = "0.5.0"
+        var newer = sessionState("s1", revision: 43)
+        newer.macAppVersion = "0.5.1"
+        let http = FakeHTTP([.json(older), .json(older), .json(newer)])
+        let transport = make(http, sleeper: RecordingSleeper(stopAfter: 3))
+        let stream = await transport.subscribe()
+        await transport.connect()
+        let events = await collect(stream, count: 8)
+        #expect(events.filter { $0.hasPrefix("macApp") } == ["macApp:0.5.0", "macApp:0.5.1"])
+    }
+
+    @Test func anUpdateTheMacFoundIsPassedOnToo() async {
+        var found = sessionState("s1")
+        found.macAppVersion = "0.6.0"
+        found.macUpdateAvailable = "0.6.1"
+        let http = FakeHTTP([.json(found)])
+        let transport = make(http, sleeper: RecordingSleeper(stopAfter: 1))
+        let stream = await transport.subscribe()
+        await transport.connect()
+        let events = await collect(stream, count: 6)
+        #expect(events.contains("macApp:0.6.0+0.6.1"))
     }
 
     @Test func anUnchangedSessionIsNotReemitted() async {

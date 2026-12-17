@@ -117,20 +117,27 @@ struct WidgetArtwork: View {
 /// knows of the Mac is no longer current.
 struct WidgetDeviceSymbol: View {
     let phase: WidgetPhase
+    /// This iPhone's session, when it's the one shown (14 December 2026),
+    /// and whether it's current.
+    var iPhone: DeviceSession? = nil
+
+    private var showsIPhone: Bool { iPhone != nil || phase == .onIPhone }
 
     private var name: String {
-        switch phase {
-        case .onIPhone: "iphone"
+        if showsIPhone { return "iphone" }
+        return switch phase {
         case .macAway: "laptopcomputer.slash"
         default: "laptopcomputer"
         }
     }
 
+    private var isLive: Bool { iPhone.map(\.isLive) ?? phase.isLive }
+
     var body: some View {
         Image(systemName: name)
             // About the optical size of Music's note: 22 × 12.5 for the Mac.
-            .font(.system(size: phase == .onIPhone ? 18 : 15, weight: .semibold))
-            .foregroundStyle(phase.isLive ? WidgetDesign.primary : WidgetDesign.dim)
+            .font(.system(size: showsIPhone ? 18 : 15, weight: .semibold))
+            .foregroundStyle(isLive ? WidgetDesign.primary : WidgetDesign.dim)
             .frame(width: WidgetDesign.symbolFrame, height: WidgetDesign.symbolFrame)
             .widgetAccentable()
             .accessibilityHidden(true)
@@ -142,20 +149,22 @@ struct WidgetDeviceSymbol: View {
 /// The label of Apple Music's Play button, for our own actions: a glyph and
 /// one word on a faint capsule, sized to its content.
 struct WidgetPillLabel: View {
-    let symbol: String
+    let symbol: String?
     let text: String
 
     var body: some View {
         // Measured in a render against Music's Play: the glyph's ink 13.7
         // from the edge, 8 to the word, the word's ink 16.6 from the end.
         HStack(spacing: 5) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+            }
             Text(text)
                 .font(WidgetDesign.buttonText)
                 .lineLimit(1)
         }
-        .padding(.leading, 12)
+        .padding(.leading, symbol == nil ? 16 : 12)
         .padding(.trailing, 16)
         .frame(height: WidgetDesign.buttonHeight)
         .background(WidgetDesign.buttonFill, in: .capsule)
@@ -211,6 +220,18 @@ enum WidgetImagery {
             covers[song.position] = data.flatMap(UIImage.init(data:))?.preparingThumbnail(of: CGSize(width: pixels, height: pixels))
         }
         return covers
+    }
+
+    /// This iPhone's cover, as the app saved it (`PhoneSnapshot.artworkFile`),
+    /// only when it's this song's (14 December 2026). The demo's bundled
+    /// covers too, for review.
+    static func phone(_ snapshot: PhoneSnapshot) -> (image: UIImage?, tint: ArtworkTint?) {
+        guard let id = snapshot.artworkID else { return (nil, nil) }
+        let data = MockArtwork.cover(id: id)
+            ?? (id == snapshot.track.key ? try? Data(contentsOf: PhoneSnapshot.artworkFile(in: .appGroup())) : nil)
+        let image = data.flatMap(UIImage.init(data:))?.preparingThumbnail(of: CGSize(width: 400, height: 400))
+        let tint = image == nil ? nil : ArtworkTint.cached(id: "phone-\(id)", in: WidgetSnapshot.defaults) { image?.cgImage }
+        return (image, tint)
     }
 
     /// The bundled cover of one of the demo's invented songs.
