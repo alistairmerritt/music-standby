@@ -6,7 +6,10 @@ import AppIntents
 ///
 /// 14 December 2026, before the App Store release (changing phrases after it
 /// would break what people have learned to say):
-/// - What's playing joined, the one that asks rather than tells.
+/// - What's playing joined, the one that asks rather than tells. Its first
+///   phrase names the Mac, as asked on 14 December: Apple drops any
+///   phrase without the app's name, so "What's playing on my Mac" alone
+///   can't be one. For those exact words, a personal shortcut of that name.
 /// - Show on Lock Screen and Stop Showing on Lock Screen left this list.
 ///   They're still actions, and Show on Lock Screen is still a control.
 /// - "Toggle Second Chair", which nobody says, became "Play or pause my Mac".
@@ -18,8 +21,9 @@ struct SecondChairShortcuts: AppShortcutsProvider {
 
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: GetNowPlayingOnMacIntent(), phrases: [
+            "What’s playing on my Mac in \(.applicationName)",
+            "Ask \(.applicationName) what’s playing on my Mac",
             "What’s playing in \(.applicationName)",
-            "What’s my Mac playing in \(.applicationName)",
         ], shortTitle: "What’s Playing on Mac", systemImageName: "music.note")
         AppShortcut(intent: PlayPauseOnMacIntent(), phrases: [
             "Play or pause \(.applicationName)",

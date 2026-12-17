@@ -276,7 +276,7 @@ workflow recipes are kept outside the repo, with the overnight records of 13–1
 - **Renamed:** Show in Now Playing is now **Show on Lock Screen**, and Stop Showing is **Stop
   Showing on Lock Screen**. The type names are unchanged, so saved shortcuts keep working.
 - **Ready-made App Shortcuts: 9 of 10.** Show and Stop Showing on Lock Screen left the list
-  (they remain actions); Get Now Playing on Mac joined ("What's playing in Second Chair"). The
+  (they remain actions); Get Now Playing on Mac joined ("What's playing in Second Chair"; from the build after 202612140917, "What's playing on my Mac in Second Chair" first). The
   tenth place is kept for Add Mac's Song to Library once it has run on a device. "Toggle Second
   Chair" became "Play or pause my Mac with Second Chair".
 - **Add Mac's Song to Library** (new, action only). The + on Home's steps, for the song the Mac
