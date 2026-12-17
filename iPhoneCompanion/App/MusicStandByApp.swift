@@ -79,6 +79,28 @@ struct RootView: View {
         }
         .animation(.smooth, value: onboarding.route == nil)
         .animation(.smooth, value: model.isDemo)
+        // The Mac's pairing QR code, opened by the Camera (16 December 2026).
+        // Here at the root, so it works from Home and from the first run alike;
+        // Home's own handler takes the widgets' links.
+        .onOpenURL { url in onboarding.open(url, model) }
+        .alert(onboarding.linkAlert?.title ?? "", isPresented: Binding(
+            get: { onboarding.linkAlert != nil },
+            set: { if !$0 { onboarding.linkAlert = nil } }
+        ), presenting: onboarding.linkAlert) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { alert in
+            Text(alert.message)
+        }
+        #if DEBUG
+        // `-openLink <url>`: as if the Camera had opened it, for the Simulator.
+        .task {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let at = arguments.firstIndex(of: "-openLink"), arguments.indices.contains(at + 1),
+                  let url = URL(string: arguments[at + 1]) else { return }
+            try? await Task.sleep(for: .seconds(1))
+            onboarding.open(url, model)
+        }
+        #endif
         // Unpaired, or out of the demo: setup again, from wherever fits.
         .onChange(of: model.pairedMac) { old, new in
             if old != nil, new == nil, !model.isDemo { onboarding.restart(model) }

@@ -33,8 +33,10 @@ struct MenuModel {
     /// At most one at a time, under the song.
     enum Setup {
         case confirmUnpair
-        case pairRequest(phoneName: String)
-        case pairCode(code: String, expiresAt: Date)
+        /// `replacing`: the iPhone that allowing this one would unpair.
+        case pairRequest(phoneName: String, replacing: String?)
+        /// `renewing`: a new code has been asked for and hasn't come yet.
+        case pairCode(code: String, expiresAt: Date, renewing: Bool)
         case pairStart(enabled: Bool)
         case musicCode(String)
         case musicForgotten
@@ -444,27 +446,29 @@ private struct SetupCard: View {
                 Button(MacMenuText.cancel, action: actions.cancelUnpair).keyboardShortcut(.cancelAction)
                 Button(MacMenuText.unpairIPhone, role: .destructive, action: actions.unpair)
             }
-        case .pairRequest(let phoneName):
+        case .pairRequest(let phoneName, let replacing):
             title("iphone", MacMenuText.wantsToShow(phoneName))
+            if let replacing { note(MacMenuText.willBeUnpaired(replacing)) }
             HStack {
                 Spacer()
                 Button(MacMenuText.dontAllow, action: actions.dontAllow)
                 Button(MacMenuText.allow, action: actions.allow).keyboardShortcut(.defaultAction)
             }
-        case .pairCode(let code, let expiresAt):
+        case .pairCode(let code, let expiresAt, let renewing):
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let left = max(0, Int(expiresAt.timeIntervalSince(context.date)))
-                VStack(alignment: .leading, spacing: 6) {
-                    label("iphone", "iPhone pairing code")
+                VStack(alignment: .leading, spacing: 8) {
+                    label("iphone", MacMenuText.pairingCode)
                     if left > 0 {
-                        Text(Self.grouped(code, by: 3))
-                            .font(.system(size: 28, weight: .semibold, design: .monospaced))
-                            .textSelection(.enabled)
-                            .accessibilityLabel(code.map(String.init).joined(separator: " "))
-                        note("\(MacMenuText.typeThisOnIPhone) Expires in \(left / 60):\(String(format: "%02d", left % 60)).")
+                        PairingCodeArea(code: code, secondsLeft: left)
                     } else {
-                        note("Expired.")
-                        Button(MacMenuText.pairIPhone, action: actions.pairIPhone)
+                        // No QR code once the code has expired: nothing on
+                        // screen that can't be used (16 December 2026).
+                        note(MacMenuText.expired)
+                        HStack(spacing: 8) {
+                            Button(MacMenuText.pairIPhone, action: actions.pairIPhone).disabled(renewing)
+                            if renewing { ProgressView().controlSize(.small) }
+                        }
                     }
                 }
             }
@@ -539,6 +543,58 @@ private struct SetupCard: View {
             let to = code.index(from, offsetBy: min(size, code.count - start))
             return String(code[from..<to])
         }.joined(separator: " ")
+    }
+}
+
+/// How the pairing card places the QR code (16 December 2026). Side by side
+/// is the choice; stacked is kept only so the review renders can show both.
+enum PairingCodeLayout { case sideBySide, stacked }
+
+extension EnvironmentValues {
+    @Entry var pairingCodeLayout: PairingCodeLayout = .sideBySide
+}
+
+/// The live code: the QR code for the Camera and the six digits for typing,
+/// one pairing either way.
+private struct PairingCodeArea: View {
+    let code: String
+    let secondsLeft: Int
+    @Environment(\.pairingCodeLayout) private var layout
+
+    var body: some View {
+        switch layout {
+        case .sideBySide:
+            HStack(alignment: .top, spacing: 12) {
+                PairingQRCode(code: code)
+                VStack(alignment: .leading, spacing: 6) {
+                    note(MacMenuText.scanOrType)
+                    digits
+                    note(MacMenuText.expiresIn(secondsLeft)).monospacedDigit()
+                }
+            }
+        case .stacked:
+            VStack(alignment: .leading, spacing: 8) {
+                PairingQRCode(code: code).frame(maxWidth: .infinity)
+                note(MacMenuText.scanOrType)
+                HStack(alignment: .firstTextBaseline) {
+                    digits
+                    Spacer()
+                    note(MacMenuText.expiresIn(secondsLeft)).monospacedDigit()
+                }
+            }
+        }
+    }
+
+    private var digits: some View {
+        Text(SetupCard.grouped(code, by: 3))
+            .font(.system(size: 28, weight: .semibold, design: .monospaced))
+            .textSelection(.enabled)
+            .fixedSize()
+            .accessibilityLabel(code.map(String.init).joined(separator: " "))
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }
 

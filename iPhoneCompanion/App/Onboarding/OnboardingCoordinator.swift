@@ -135,7 +135,10 @@ final class OnboardingCoordinator {
     }
 
     /// After unpairing or leaving the demo: wherever a launch would start.
+    /// Not while a code is being claimed: leaving the demo for a scanned
+    /// code goes straight to pairing (16 December 2026).
     func restart(_ model: AppModel) {
+        guard !isPairing else { return }
         progress.reopen()
         code = ""; pairingProblem = nil; playerShowing = false; playerBlocked = false
         let start = Onboarding.start(progress: progress.snapshot, paired: model.pairedMac != nil, inDemo: model.isDemo)
@@ -169,6 +172,58 @@ final class OnboardingCoordinator {
 
     func cancelPairing() {
         pairingTask?.cancel()
+    }
+
+    // MARK: QR pairing (16 December 2026)
+
+    /// Why a scanned link didn't start pairing.
+    struct LinkAlert: Identifiable, Equatable {
+        let id = UUID()
+        let title: String
+        let message: String
+    }
+
+    var linkAlert: LinkAlert?
+
+    /// A link from the Mac's QR code, from the Camera or any other app. It
+    /// fills in the code and claims it, exactly as typing does; the Mac's
+    /// Allow still decides. Anything else is left for other handlers.
+    func open(_ url: URL, _ model: AppModel) {
+        let request = PairingLinkRequest.decide(url, pairedMacName: model.pairedMac?.name, inDemo: model.isDemo,
+                                                pairingCode: isPairing ? code : nil,
+                                                awaitingMacName: model.pairingAwaitingMac?.name)
+        switch request {
+        case .ignore:
+            return
+        case .invalid:
+            linkAlert = LinkAlert(title: "Can’t Pair",
+                                  message: "This link doesn’t have a pairing code. Scan the code on your Mac again, or type the six digits.")
+        case .alreadyPaired(let mac):
+            linkAlert = LinkAlert(title: "Already Paired",
+                                  message: "This iPhone is paired with \(mac). To pair with another Mac, unpair \(mac) in Settings first.")
+        case .alreadyPairing(let mac):
+            linkAlert = LinkAlert(title: "Already Pairing",
+                                  message: "Finish pairing with \(mac ?? "your Mac"), or cancel it, then scan again.")
+        case .pair(let code, let leaveDemo):
+            Task {
+                if leaveDemo { await model.leaveDemo() }
+                pairFromLink(code, model)
+            }
+        }
+    }
+
+    private func pairFromLink(_ newCode: String, _ model: AppModel) {
+        guard !isPairing, model.pairedMac == nil, !model.isDemo else { return }
+        if !progress.snapshot.seenWelcome {
+            progress.markWelcomeSeen()
+            model.finishIntro()
+        }
+        progress.reopen()
+        showingHelp = false
+        pairingProblem = nil
+        code = newCode
+        if route != .pair { go(.pair) }
+        submitCode(model)
     }
 
     /// After a refusal or an expiry: back to typing a new code.
@@ -241,7 +296,8 @@ final class OnboardingCoordinator {
 
     #if DEBUG
     /// The preview's fixed state, set before anything draws.
-    func setPreviewState(problem: PairingProblem?, waitedLong: Bool, blocked: Bool, accessRefused: Bool, canPlayAppleMusic: Bool?, linkSent: Bool, resumed: Bool, help: Bool, code: String) {
+    func setPreviewState(problem: PairingProblem?, waitedLong: Bool, blocked: Bool, accessRefused: Bool, canPlayAppleMusic: Bool?, linkSent: Bool, resumed: Bool, help: Bool, code: String, pairing: Bool) {
+        isPairing = pairing
         pairingProblem = problem
         self.waitedLong = waitedLong
         playerBlocked = blocked

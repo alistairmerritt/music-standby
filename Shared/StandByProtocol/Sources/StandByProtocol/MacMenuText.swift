@@ -12,8 +12,18 @@ public enum MacMenuText {
 
     public static let pairIPhone = "Pair iPhone…"
     public static let unpairIPhone = "Unpair iPhone"
-    public static let typeThisOnIPhone = "Type this in Second Chair on your iPhone."
+    public static let pairingCode = "iPhone pairing code"
+    /// Under the QR code (16 December 2026): the Camera opens Second Chair,
+    /// and the digits stay for typing.
+    public static let scanOrType = "Scan with your iPhone’s Camera, or type this code in Second Chair."
+    public static func expiresIn(_ seconds: Int) -> String {
+        "Expires in \(seconds / 60):\(String(format: "%02d", seconds % 60))."
+    }
+    public static let expired = "Expired."
     public static func wantsToShow(_ phoneName: String) -> String { "“\(phoneName)” wants to show this Mac’s music." }
+    /// Under the request when another iPhone is already paired, so allowing
+    /// one never silently replaces the other.
+    public static func willBeUnpaired(_ phoneName: String) -> String { "“\(phoneName)” will be unpaired." }
     public static let allow = "Allow"
     public static let dontAllow = "Don’t Allow"
 
