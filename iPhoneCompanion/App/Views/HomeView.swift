@@ -561,9 +561,12 @@ struct HomeView: View {
         }
         .environment(\.compactHome, isLandscape)
         .environment(\.homeSpacing, HomeSpacing(compact: isLandscape, extra: 0))
-        // On its side and in Full Screen the song is for reading from across
-        // a room, and a tap there wakes the screen: nothing opens Apple Music.
-        .environment(\.songLinksEnabled, !isLandscape && !displayMode)
+        // On its side and in Full Screen the song's lines open Apple Music
+        // as they do upright (18 December 2026, Alistair: "like it does in
+        // portrait"); a tap on a dimmed screen only brightens it, as
+        // FullScreenDimming's cover takes it. The artwork stays as it was:
+        // on its side a tap puts it away.
+        .environment(\.artworkLinksEnabled, !isLandscape && !displayMode)
         .environment(\.continueInline, isLandscape)
         .animation(homeAnimation, value: listening.primary)
         .animation(homeAnimation, value: isLive)

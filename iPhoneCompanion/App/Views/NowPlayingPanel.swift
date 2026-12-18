@@ -267,22 +267,28 @@ struct NowPlayingPanel: View {
         VStack(spacing: 0) {
             Spacer(minLength: 4)
             VStack(spacing: 6) {
-                Text(track.title)
-                    .font(.system(size: wide.besideArtwork ? besideTitle : standTitle, weight: .bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                Text(track.artist)
-                    .font(.system(size: wide.besideArtwork ? besideArtist : standArtist))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                // Links into Apple Music, as upright (18 December 2026).
+                SongLink(links: links, trackID: track.id, target: .song) {
+                    Text(track.title)
+                        .font(.system(size: wide.besideArtwork ? besideTitle : standTitle, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                SongLink(links: links, trackID: track.id, target: .artist) {
+                    Text(track.artist)
+                        .font(.system(size: wide.besideArtwork ? besideArtist : standArtist))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             // Clear of the arrows in the corner.
             .padding(.horizontal, labelAccessory == nil ? 24 : 56)
             .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-            .accessibilityElement(children: .combine)
+            .modifier(SongLinkAccessibility(links: links, trackID: track.id,
+                                            spoken: SongLinkAccessibility.spoken([track.title, track.artist])))
             // Centred between the screen's top and the scrubber, then a
             // touch lower (14 December 2026, from review).
             .offset(y: 8 - columnTop / 2)
