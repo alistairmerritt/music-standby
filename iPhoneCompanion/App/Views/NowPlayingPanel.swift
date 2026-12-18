@@ -73,6 +73,9 @@ struct NowPlayingPanel: View {
     /// Add to Library, beside the song (7 December 2026; it was in the
     /// song's ••• menu); nil shows none.
     var songActions: SongActions? = nil
+    /// The song's title, artist, album and artwork as links into Apple
+    /// Music, for this panel's session (18 December 2026); nil, none.
+    var links: SongLinks? = nil
     /// Opens the queue; nil leaves out the Up Next line.
     var showUpNext: (() -> Void)? = nil
     /// The Mac's card, while the Mac can't be reached: below the last song,
@@ -209,7 +212,8 @@ struct NowPlayingPanel: View {
 
     private func song(track: SessionTrack) -> some View {
         SongBlock(artwork: cover, artworkSize: spacing.artwork, title: track.title, artist: track.artist,
-                  album: track.album, label: label, labelOverhang: labelOverhang, quiet: mode == .lastKnown)
+                  album: track.album, label: label, labelOverhang: labelOverhang, quiet: mode == .lastKnown,
+                  links: links, trackID: track.id)
     }
 
     // MARK: Wide layouts (14 December 2026)
@@ -334,24 +338,31 @@ struct NowPlayingPanel: View {
             .padding(.top, -4)
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
-                        .font(wide.titleFont)
-                        .lineLimit(wide.titleLines)
-                        .minimumScaleFactor(0.85)
-                    Text(track.artist)
-                        .font(wide.artistFont)
-                        .lineLimit(1)
-                    if !track.album.isEmpty {
-                        Text(track.album)
-                            .font(wide.albumFont)
-                            .foregroundStyle(.secondary)
+                    SongLink(links: links, trackID: track.id, target: .song) {
+                        Text(track.title)
+                            .font(wide.titleFont)
+                            .lineLimit(wide.titleLines)
+                            .minimumScaleFactor(0.85)
+                    }
+                    SongLink(links: links, trackID: track.id, target: .artist) {
+                        Text(track.artist)
+                            .font(wide.artistFont)
                             .lineLimit(1)
-                            .padding(.top, 2)
+                    }
+                    if !track.album.isEmpty {
+                        SongLink(links: links, trackID: track.id, target: .album) {
+                            Text(track.album)
+                                .font(wide.albumFont)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.top, 2)
                     }
                 }
                 .foregroundStyle(mode == .lastKnown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
+                .modifier(SongLinkAccessibility(links: links, trackID: track.id,
+                                                spoken: SongLinkAccessibility.spoken([track.title, track.artist, track.album])))
                 if let songActions, mode != .lastKnown {
                     LibraryButton(state: songActions.libraryControl(for: track.id)) { [trackID = track.id] in
                         Task { await songActions.addToLibrary(expecting: trackID) }
@@ -517,6 +528,10 @@ struct SongBlock: View {
     var labelOverhang: CGFloat = 0
     /// The last song of a Mac that can't be reached: secondary text.
     var quiet = false
+    /// The song's links into Apple Music (18 December 2026): the parts
+    /// that open something are links; without them, all plain.
+    var links: SongLinks? = nil
+    var trackID: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     /// The label above the title, as laid out.
     @State private var labelHeight: CGFloat = 24
@@ -539,7 +554,9 @@ struct SongBlock: View {
         let size = stacked ? 180 : artworkSize
         layout {
             HandoffArtwork {
-                Artwork(image: artwork, size: size)
+                LinkedArtwork(links: links, trackID: trackID) {
+                    Artwork(image: artwork, size: size)
+                }
             }
             VStack(alignment: .leading, spacing: SongLabelPlacement.gap) {
                 if let label {
@@ -552,24 +569,30 @@ struct SongBlock: View {
                 // Apple Music doesn't show, is a quieter third line
                 // (measured against Apple Music, 7 December 2026).
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(title)
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(2)
-                        // A title that nearly fits one line otherwise
-                        // truncates at large text sizes instead of wrapping.
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(artist)
-                        .font(.title3)
-                        .lineLimit(1)
+                    SongLink(links: links, trackID: trackID, target: .song) {
+                        Text(title)
+                            .font(.title3.weight(.semibold))
+                            .lineLimit(2)
+                            // A title that nearly fits one line otherwise
+                            // truncates at large text sizes instead of wrapping.
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    SongLink(links: links, trackID: trackID, target: .artist) {
+                        Text(artist)
+                            .font(.title3)
+                            .lineLimit(1)
+                    }
                     // Up to two lines in every state (8 December 2026): title 2,
                     // artist 1 and album 2 stay within the artwork's height.
                     if !album.isEmpty {
-                        Text(album)
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 3)
+                        SongLink(links: links, trackID: trackID, target: .album) {
+                            Text(album)
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.top, 3)
                     }
                 }
                 // The title, artist and album keep their middle on the
@@ -584,7 +607,9 @@ struct SongBlock: View {
             .foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .accessibilityElement(children: .combine)
+        // One element, reading as it did when combined, with the links as actions.
+        .modifier(SongLinkAccessibility(links: links, trackID: trackID,
+                                        spoken: SongLinkAccessibility.spoken([label?.text, title, artist, album])))
     }
 }
 

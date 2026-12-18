@@ -131,9 +131,11 @@ struct LibraryFeedback: ViewModifier {
 /// A short confirmation at the foot of Home, as Apple Music shows one.
 struct ConfirmationCapsule: View {
     let text: String
+    /// A checkmark for what was done; the song's links say what wasn't.
+    var symbol = "checkmark"
 
     var body: some View {
-        Label(text, systemImage: "checkmark")
+        Label(text, systemImage: symbol)
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 16)
             .padding(.vertical, 10)

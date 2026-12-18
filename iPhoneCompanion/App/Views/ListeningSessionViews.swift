@@ -184,8 +184,11 @@ struct PhoneSessionRow: View {
 private struct SessionSheetFrame<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     let artwork: CGImage?
     let songActions: SongActions
+    /// The session's song links, whose notices show here too.
+    let links: SongLinks
     /// Add to Library's confirmation and alert show here, unless a sheet
     /// over this one has them.
     let feedbackInFront: Bool
@@ -199,6 +202,9 @@ private struct SessionSheetFrame<Content: View>: View {
                     // The sheet's height, so Continue sits on its floor;
                     // taller than the sheet, it scrolls.
                     .environment(\.sessionSheetHeight, max(0, viewportHeight - 4 - 24))
+                    // No links on an iPhone on its side, as on Home there.
+                    .environment(\.songLinksEnabled, verticalSizeClass != .compact)
+                    .environment(\.songLinkSurface, .sheet)
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
                     .padding(.bottom, 24)
@@ -220,6 +226,7 @@ private struct SessionSheetFrame<Content: View>: View {
         }
         .environment(\.colorScheme, artwork != nil && HomeBackground.style != .none ? .dark : colorScheme)
         .modifier(LibraryFeedback(songActions: songActions, isInFront: feedbackInFront))
+        .modifier(LinkFeedback(links: links, isInFront: feedbackInFront))
     }
 }
 
@@ -256,6 +263,9 @@ struct MacSessionSheet: View {
     let attributes: MacPlaybackAttributes?
     let mode: NowPlayingMode
     let songActions: SongActions
+    /// The Mac's song's links: a tap here opens the Mac's song, whatever
+    /// this iPhone plays (18 December 2026).
+    let links: SongLinks
     let liveWording: MacSessionWording
     let attentionCard: AnyView?
     /// Each tap on the transport (`NowPlayingPanel.onTransport`).
@@ -266,9 +276,9 @@ struct MacSessionSheet: View {
     @State private var showsUpNext = false
 
     var body: some View {
-        SessionSheetFrame(artwork: model.artwork, songActions: songActions, feedbackInFront: !showsUpNext) {
+        SessionSheetFrame(artwork: model.artwork, songActions: songActions, links: links, feedbackInFront: !showsUpNext) {
             SessionSheetColumn(continueArea: continueArea) {
-                NowPlayingPanel(attributes: attributes, mode: mode, songActions: songActions,
+                NowPlayingPanel(attributes: attributes, mode: mode, songActions: songActions, links: links,
                                 showUpNext: mode == .live ? { showsUpNext = true } : nil,
                                 attentionCard: attentionCard, liveWording: liveWording, onTransport: onTransport)
             }
@@ -288,16 +298,18 @@ struct PhoneSessionSheet: View {
     let attributes: MacPlaybackAttributes?
     let panel: PhonePanel?
     let songActions: SongActions
+    /// This iPhone's song's links, whatever the Mac plays.
+    let links: SongLinks
     /// Home's hand-over, for Continue on Mac's question about the library,
     /// asked over this sheet while it's open.
     @Bindable var runner: ContinueListeningRun
     var continueArea: AnyView? = nil
 
     var body: some View {
-        SessionSheetFrame(artwork: panel?.artwork, songActions: songActions, feedbackInFront: runner.libraryPrompt == nil) {
+        SessionSheetFrame(artwork: panel?.artwork, songActions: songActions, links: links, feedbackInFront: runner.libraryPrompt == nil) {
             SessionSheetColumn(continueArea: continueArea) {
                 if let attributes, let panel {
-                    NowPlayingPanel(attributes: attributes, mode: .live, songActions: songActions, phone: panel)
+                    NowPlayingPanel(attributes: attributes, mode: .live, songActions: songActions, links: links, phone: panel)
                 }
             }
         }
