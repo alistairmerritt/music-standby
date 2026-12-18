@@ -366,6 +366,36 @@ enum HandoverProbe {
             }
             return
         }
+        if arguments.contains("-linksProbe") {
+            // Which library playlists Apple Music's catalogue has a page for,
+            // as the artwork's playlist link needs (18 December 2026). Reads
+            // the library and the catalogue; plays nothing.
+            Task {
+                let playlists = (MPMediaQuery.playlists().collections ?? []).compactMap { $0 as? MPMediaPlaylist }
+                let ids = playlists.compactMap(\.cloudGlobalID).filter { !$0.isEmpty }
+                var pages: [String: Playlist] = [:]
+                for start in stride(from: 0, to: ids.count, by: 25) {
+                    let chunk = ids[start..<min(start + 25, ids.count)].map { MusicItemID($0) }
+                    let request = MusicCatalogResourceRequest<Playlist>(matching: \.id, memberOf: chunk)
+                    do {
+                        for page in try await request.response().items { pages[page.id.rawValue] = page }
+                    } catch {
+                        say("links: catalogue failed: \(error)")
+                    }
+                }
+                say("links: \(playlists.count) playlists, \(ids.count) with an Apple Music ID, \(pages.count) with a catalogue page")
+                for playlist in playlists {
+                    let id = playlist.cloudGlobalID ?? ""
+                    let kind = id.hasPrefix("pl.u-") ? "pl.u-" : id.hasPrefix("pl.") ? "pl." : id.isEmpty ? "none" : String(id.prefix(3))
+                    let library = LibraryPlaylist(name: playlist.name ?? "", globalID: id.isEmpty ? nil : id, catalogIDs: [], persistentIDs: [])
+                    let page = pages[id]
+                    let verified = PlaylistOrigin.verified(library, catalogName: page?.name, catalogURL: page?.url) != nil
+                    say("links: \(playlist.name ?? "?") | \(playlist.count) songs | id \(kind) | smart \(playlist.playlistAttributes.contains(.smart)) | page \(page != nil) | verified \(verified)")
+                }
+                finish()
+            }
+            return
+        }
         if arguments.contains("-playlistProbePause") {
             MPMusicPlayerController.systemMusicPlayer.pause()
             say("paused")

@@ -98,6 +98,14 @@ final class SongActions {
         trackID != nil && self.trackID == trackID
     }
 
+    /// The catalogue song found for this song, if it's been fetched or
+    /// searched for: `SongLinks` takes a search's answer (18 December 2026),
+    /// so a song without a catalogue ID isn't searched for twice.
+    func foundSong(for trackID: String?) -> Song? {
+        guard isAbout(trackID), case .song(let song)? = found else { return nil }
+        return song
+    }
+
     /// The Mac's song changed: the last one's state goes at once, before the
     /// lookup, which waits until the song has played a moment. So the + never
     /// shows a song that has gone as the one playing now.

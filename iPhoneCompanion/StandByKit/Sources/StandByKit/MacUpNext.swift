@@ -25,6 +25,10 @@ public struct MacUpNext: Equatable, Sendable {
     /// `PlaybackMessage.upNextLimit`.
     public var songs: [QueuedTrack]
     public var source: Source?
+    /// The library playlist itself, as the Mac sent it, when `source` is
+    /// one: its name, size and the song's place, so this iPhone can find it
+    /// in its own library to open it in Apple Music (18 December 2026).
+    public var playlistPlace: PlaylistPlace?
     public var isShuffled: Bool
     public var repeatMode: RepeatMode
     /// True when the Mac takes the queue's controls: a song tapped plays,
@@ -44,6 +48,7 @@ public struct MacUpNext: Equatable, Sendable {
         guard let track = message.track, let upNext = message.upNext else { return nil }
         trackID = track.id
         songs = Array(upNext.prefix(PlaybackMessage.upNextLimit))
+        playlistPlace = message.playlist
         if let playlist = message.playlist {
             source = .playlist(name: playlist.name)
             isShuffled = playlist.isShuffled

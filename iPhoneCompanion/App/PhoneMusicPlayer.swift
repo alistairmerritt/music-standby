@@ -350,6 +350,23 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
                           shuffled: shuffled ? true : nil)
     }
 
+    /// Where Music's queue here is, for the song's Apple Music links (18
+    /// December 2026): the song playing, its place and whether it shuffles.
+    /// Nil without access or a song. Reads only.
+    struct QueuePosition {
+        var persistentID: UInt64
+        var catalogID: String?
+        var index: Int
+        var shuffled: Bool
+    }
+
+    func queuePosition() -> QueuePosition? {
+        guard access == .allowed, let item = player.nowPlayingItem else { return nil }
+        let index = player.indexOfNowPlayingItem
+        return QueuePosition(persistentID: item.persistentID, catalogID: Self.catalogID(of: item),
+                             index: index == NSNotFound ? -1 : index, shuffled: player.shuffleMode != .off)
+    }
+
     /// Apple Music's station for the song (MusicKit's `Song.station`, the
     /// catalogue's Create Station), after the queue, through MusicKit's
     /// queue. Seen on the iPhone on 15 November 2026 (`StationProbe`): while

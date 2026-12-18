@@ -50,6 +50,10 @@ struct HomeView: View {
     @State private var songActions = SongActions()
     /// Add to Library for this iPhone's song, while its session leads.
     @State private var phoneSongActions = SongActions()
+    /// Each session's song as links into Apple Music (18 December 2026):
+    /// the Mac's player and sheet take the Mac's, this iPhone's take its own.
+    @State private var macLinks = SongLinks()
+    @State private var phoneLinks = SongLinks()
     @State private var showsUpNext = false
     /// A short screen, such as an iPhone SE's: Home's spacing tightens so
     /// Continue Listening stays in view (7 December 2026).
@@ -160,13 +164,14 @@ struct HomeView: View {
             UpNextSheet(songActions: songActions).preferredColorScheme(homeScheme == .dark ? .dark : nil)
         }
         .sheet(isPresented: $showsMacSession) {
-            MacSessionSheet(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
+            MacSessionSheet(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions, links: macLinks,
                             liveWording: liveWording, attentionCard: showsCard && !isDemoLayout ? AnyView(connectionCard) : nil,
                             onTransport: { if $0 == .play { macSheetPlayedAt = Date() } },
                             continueArea: isDemoLayout ? nil : AnyView(continueArea(for: .mac)))
         }
         .sheet(isPresented: $showsPhoneSession) {
-            PhoneSessionSheet(attributes: phoneAttributes, panel: phoneSheetPanel, songActions: phoneSongActions, runner: runner,
+            PhoneSessionSheet(attributes: phoneAttributes, panel: phoneSheetPanel, songActions: phoneSongActions, links: phoneLinks,
+                              runner: runner,
                               continueArea: AnyView(continueArea(for: .iPhone)))
         }
         // Continue from either sheet: once its song plays on the other
@@ -238,13 +243,18 @@ struct HomeView: View {
         // Each session's sheet says it itself while it's open.
         .modifier(LibraryFeedback(songActions: songActions, isInFront: !showsUpNext && !showsMacSession && !showsPhoneSession))
         .modifier(LibraryFeedback(songActions: phoneSongActions, isInFront: phoneLeads && !showsMacSession && !showsPhoneSession))
+        // A link that opened nothing, said for the player in front.
+        .modifier(LinkFeedback(links: macLinks, isInFront: !phoneLeads && !showsUpNext && !showsMacSession && !showsPhoneSession))
+        .modifier(LinkFeedback(links: phoneLinks, isInFront: phoneLeads && !showsMacSession && !showsPhoneSession))
         // This iPhone's song, the same way, while it leads.
         .task(id: SongKey(phoneTrack, nil)) {
             guard !model.isDemo else { return }
             phoneSongActions.songChanged(to: phoneTrack)
+            phoneLinks.songChanged(to: phoneTrack)
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled, scenePhase == .active else { return }
             await phoneSongActions.follow(phoneTrack, source: nil)
+            await followPhoneLinks()
         }
         // Once per song, and again on coming back, so an add made in Apple
         // Music shows. Not for the demo's invented songs, not while songs are
@@ -256,20 +266,39 @@ struct HomeView: View {
             if model.isDemo, let state = HomeScreenshot.library, let track = model.macTrack {
                 songActions.showDemo(trackID: track.id, title: track.title, state: state)
             }
+            if model.isDemo, let mode = HomeScreenshot.links {
+                macLinks.showDemo(model.macTrack, mode: mode)
+            }
             #endif
             guard !model.isDemo else { return }
             // The last song's state goes at once; the lookup waits.
             songActions.songChanged(to: model.macTrack)
+            macLinks.songChanged(to: model.macTrack)
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled, scenePhase == .active else { return }
             await songActions.follow(model.macTrack, source: model.macUpNext?.source)
+            await followMacLinks()
         }
+        #if DEBUG
+        .task(id: phoneTrack?.id) {
+            // -screenshotLinks: this iPhone's demo song has links too.
+            if model.isDemo, let mode = HomeScreenshot.links { phoneLinks.showDemo(phoneTrack, mode: mode) }
+        }
+        #endif
         .onChange(of: scenePhase) { _, phase in
             // The widgets get the latest look at Apple Music here.
             if phase != .active { phone.publishLatest() }
             guard phase == .active, !model.isDemo else { return }
-            Task { await songActions.follow(model.macTrack, source: model.macUpNext?.source) }
-            if phoneTrack != nil { Task { await phoneSongActions.follow(phoneTrack, source: nil) } }
+            Task {
+                await songActions.follow(model.macTrack, source: model.macUpNext?.source)
+                await followMacLinks()
+            }
+            if phoneTrack != nil {
+                Task {
+                    await phoneSongActions.follow(phoneTrack, source: nil)
+                    await followPhoneLinks()
+                }
+            }
         }
         #if DEBUG
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-screenshotSettings") { showsSettings = true } }
@@ -437,7 +466,7 @@ struct HomeView: View {
                 if stacked {
                     let art = min(width, height * 0.36, 560)
                     VStack(spacing: 32) {
-                        wideArtwork(size: art)
+                        wideArtwork(size: art, linked: true)
                         widePlayerColumn(minHeight: 0)
                             .frame(maxWidth: 640)
                     }
@@ -501,6 +530,9 @@ struct HomeView: View {
                     let column: CGFloat = isLandscape ? 360 : 400
                     let art = max(120, min(height, width - gap - column, isLandscape ? .infinity : width * 0.58))
                     HStack(alignment: .top, spacing: gap) {
+                        // Not a link: the brief keeps artwork still in any
+                        // landscape space (18 December 2026). The song's
+                        // lines beside it still open Apple Music.
                         wideArtwork(size: art)
                         widePlayerColumn(minHeight: art)
                     }
@@ -529,6 +561,9 @@ struct HomeView: View {
         }
         .environment(\.compactHome, isLandscape)
         .environment(\.homeSpacing, HomeSpacing(compact: isLandscape, extra: 0))
+        // On its side and in Full Screen the song is for reading from across
+        // a room, and a tap there wakes the screen: nothing opens Apple Music.
+        .environment(\.songLinksEnabled, !isLandscape && !displayMode)
         .environment(\.continueInline, isLandscape)
         .animation(homeAnimation, value: listening.primary)
         .animation(homeAnimation, value: isLive)
@@ -538,9 +573,15 @@ struct HomeView: View {
         .persistentSystemOverlays(displayMode ? .hidden : .automatic)
     }
 
-    private func wideArtwork(size: CGFloat) -> some View {
+    /// `linked`: the artwork opens where the music plays from (18 December
+    /// 2026), above the column on an upright iPad or iPhone Duo. Never in a
+    /// space wider than it's tall: on an iPhone on its side a tap puts the
+    /// artwork away, and an iPad on its side is kept the same.
+    private func wideArtwork(size: CGFloat, linked: Bool = false) -> some View {
         HandoffArtwork {
-            Artwork(image: wideCover, size: size, cornerRadius: size > 240 ? 16 : 12)
+            LinkedArtwork(links: linked ? leadingLinks : nil, trackID: leadingTrackID) {
+                Artwork(image: wideCover, size: size, cornerRadius: size > 240 ? 16 : 12)
+            }
         }
         .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
     }
@@ -579,10 +620,10 @@ struct HomeView: View {
     private func widePanel(_ wide: WidePlayer, footer: AnyView? = nil) -> some View {
         Group {
             if phoneLeads, let panel = phonePanel, let phoneAttributes {
-                NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, phone: panel,
+                NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, links: phoneLinks, phone: panel,
                                 wide: wide, labelAccessory: wideLabelAccessory, footer: footer)
             } else {
-                NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
+                NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions, links: macLinks,
                                 showUpNext: { showsUpNext = true },
                                 attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
                                 liveWording: liveWording, wide: wide, labelAccessory: wideLabelAccessory,
@@ -697,10 +738,10 @@ struct HomeView: View {
                 // This iPhone's song in the Mac's song's place, in the same
                 // player (14 December 2026, unified Now Playing); Continue and
                 // the Mac's session are on the floor.
-                NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, phone: panel)
+                NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, links: phoneLinks, phone: panel)
                     .transition(.opacity)
             } else {
-                NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions,
+                NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions, links: macLinks,
                                 showUpNext: { showsUpNext = true },
                                 attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
                                 liveWording: liveWording, emptyMentionsPhone: phoneIsReadable && !isDemoLayout)
@@ -918,6 +959,30 @@ struct HomeView: View {
         guard let session = listening.iPhone else { return nil }
         return PhonePanel(artwork: phoneArtwork, label: session.label,
                           seek: { phone.seek(to: $0) }, transport: { phone.control($0) })
+    }
+
+    // MARK: Apple Music links (18 December 2026)
+
+    /// The leading session's links and song, for the wide artwork.
+    private var leadingLinks: SongLinks { phoneLeads ? phoneLinks : macLinks }
+    private var leadingTrackID: String? { phoneLeads ? phoneAttributes?.track?.id : attributes?.track?.id }
+
+    /// The Mac's song's links: where it plays from is the Mac's playlist,
+    /// when the Mac's Up Next is for this song.
+    private func followMacLinks() async {
+        let track = model.macTrack
+        let place = model.macUpNext.flatMap { $0.trackID == track?.id ? $0.playlistPlace : nil }
+        await macLinks.follow(track, searched: track?.catalogID == nil ? songActions.foundSong(for: track?.id) : nil,
+                              context: place.map(SongLinks.Context.macPlaylist), phone: nil)
+    }
+
+    /// This iPhone's song's links: where it plays from is the playlist
+    /// Continue on iPhone last started here, while Music's queue is still it.
+    private func followPhoneLinks() async {
+        let track = phoneTrack
+        await phoneLinks.follow(track, searched: track?.catalogID == nil ? phoneSongActions.foundSong(for: track?.id) : nil,
+                                context: HandoverMemory.appGroup.loadPlaylist().map(SongLinks.Context.phoneRemembered),
+                                phone: phone.player)
     }
 
     /// This iPhone's song for Add to Library: its Apple Music ID is the
@@ -1170,6 +1235,16 @@ enum HomeScreenshot {
         let arguments = ProcessInfo.processInfo.arguments
         guard let at = arguments.firstIndex(of: "-screenshotLibrary") else { return nil }
         guard arguments.indices.contains(at + 1), !arguments[at + 1].hasPrefix("-") else { return "available" }
+        return arguments[at + 1]
+    }
+
+    /// `-screenshotLinks [playlist|album|search|elsewhere|none]`: the song's links
+    /// into Apple Music for the demo's songs (`SongLinks.showDemo`); a tap
+    /// says what it would open instead of opening it. `album` when no mode follows.
+    static var links: String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: "-screenshotLinks") else { return nil }
+        guard arguments.indices.contains(at + 1), !arguments[at + 1].hasPrefix("-") else { return "album" }
         return arguments[at + 1]
     }
 
