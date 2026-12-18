@@ -9,9 +9,11 @@ import SwiftUI
 // artwork lists them.
 
 extension EnvironmentValues {
-    /// Off where the song is for reading across a room: an iPhone on its
-    /// side, and Full Screen, where a tap only wakes the screen.
-    @Entry var songLinksEnabled = true
+    /// The artwork as a link, with its menu. Off on an iPhone on its side,
+    /// where a tap on the artwork puts it away, and in Full Screen. The
+    /// song's lines are links there too, as upright (18 December 2026,
+    /// Alistair: on its side "like it does in portrait").
+    @Entry var artworkLinksEnabled = true
     /// Where a song's lines are shown, so the choice of artists opens where
     /// the artist was tapped: on Home, or in a session's sheet over it.
     @Entry var songLinkSurface = SongLinks.Surface.home
@@ -31,7 +33,6 @@ struct SongLinkButtonStyle: ButtonStyle {
 /// shown; otherwise just as it was.
 struct SongLink<Label: View>: View {
     @Environment(\.openURL) private var openURL
-    @Environment(\.songLinksEnabled) private var enabled
     @Environment(\.songLinkSurface) private var surface
     let links: SongLinks?
     let trackID: String?
@@ -39,7 +40,7 @@ struct SongLink<Label: View>: View {
     @ViewBuilder let label: () -> Label
 
     var body: some View {
-        if enabled, let links, let trackID, links.offers(target, for: trackID) {
+        if let links, let trackID, links.offers(target, for: trackID) {
             Button {
                 Task { await links.open(target, expecting: trackID, from: surface, with: openURL) }
             } label: {
@@ -56,7 +57,7 @@ struct SongLink<Label: View>: View {
 /// links in its menu.
 struct LinkedArtwork<Content: View>: View {
     @Environment(\.openURL) private var openURL
-    @Environment(\.songLinksEnabled) private var enabled
+    @Environment(\.artworkLinksEnabled) private var enabled
     let links: SongLinks?
     let trackID: String?
     @ViewBuilder let content: () -> Content
@@ -111,7 +112,7 @@ struct SongLinkMenu: View {
 /// its links as actions; and the choice of artists for a song by several.
 struct SongLinkAccessibility: ViewModifier {
     @Environment(\.openURL) private var openURL
-    @Environment(\.songLinksEnabled) private var enabled
+    @Environment(\.artworkLinksEnabled) private var artworkEnabled
     @Environment(\.songLinkSurface) private var surface
     let links: SongLinks?
     let trackID: String?
@@ -124,8 +125,9 @@ struct SongLinkAccessibility: ViewModifier {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken)
             .accessibilityActions {
-                if enabled, let links, let trackID {
-                    ForEach(Self.actions(links, trackID: trackID), id: \.self) { target in
+                if let links, let trackID {
+                    // No playlist action where the artwork isn't a link.
+                    ForEach(Self.actions(links, trackID: trackID).filter { artworkEnabled || $0 != .artwork }, id: \.self) { target in
                         Button(SongLinkWords.action(target, playlist: target == .artwork)) {
                             Task { await links.open(target, expecting: trackID, from: surface, with: openURL) }
                         }

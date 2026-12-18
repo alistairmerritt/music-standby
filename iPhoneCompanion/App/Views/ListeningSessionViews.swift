@@ -202,8 +202,9 @@ private struct SessionSheetFrame<Content: View>: View {
                     // The sheet's height, so Continue sits on its floor;
                     // taller than the sheet, it scrolls.
                     .environment(\.sessionSheetHeight, max(0, viewportHeight - 4 - 24))
-                    // No links on an iPhone on its side, as on Home there.
-                    .environment(\.songLinksEnabled, verticalSizeClass != .compact)
+                    // On an iPhone on its side the song's lines are links,
+                    // the artwork isn't, as on Home there.
+                    .environment(\.artworkLinksEnabled, verticalSizeClass != .compact)
                     .environment(\.songLinkSurface, .sheet)
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
