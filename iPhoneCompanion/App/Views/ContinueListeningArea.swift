@@ -57,6 +57,7 @@ struct ContinueListeningArea: View {
     /// captions, which VoiceOver still reads as each button's hint.
     @Environment(\.continueInline) private var inline
     @Environment(\.continueButtonHeight) private var buttonHeight
+    @Environment(\.continueLinkLift) private var linkLift
     let runner: ContinueListeningRun
     /// The sessions, and which leads: the buttons are for its song.
     let listening: ListeningState
@@ -127,9 +128,10 @@ struct ContinueListeningArea: View {
 
     var body: some View {
         let options = options
+        // A problem shows only when there is something to continue.
+        let problem = shown != nil && continuable ? note : nil
         VStack(spacing: 14) {
-            // A problem shows only when there is something to continue.
-            if shown != nil, continuable, let note { note }
+            if let problem { problem }
             if inline {
                 inlineRow(options)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
@@ -141,6 +143,7 @@ struct ContinueListeningArea: View {
                 // more fluid"). Open in Apple Music, above it, is its own.
                 ForEach(options.actions, id: \.slot) { action in
                     button(action, options: options)
+                        .padding(.top, action == .openMusic && problem == nil ? -linkLift : 0)
                         .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                 }
             }
