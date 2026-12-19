@@ -5,27 +5,47 @@ import SwiftUI
 /// the screen's spare height goes between the two. On a tall screen a small
 /// share of it opens up the player (`extra`). A short screen, such as an
 /// iPhone SE's, keeps the tighter values and no extra.
+///
+/// Where there's too little height instead, the gaps close together, each by
+/// the same share of what it can give (`squeeze`), and only as far as it
+/// takes: no iPhone but an old, small one should have to scroll (19 December
+/// 2026, from review on an iPhone 15 Pro).
 struct HomeSpacing: Equatable {
     var compact = false
     /// Spare height given to the player, shared out below.
     var extra: CGFloat = 0
+    /// How far the gaps have closed: 0 as designed, 1 the least they go.
+    var squeeze: CGFloat = 0
 
-    var topPadding: CGFloat { compact ? 6 : 14 }
-    var bottomPadding: CGFloat { compact ? 16 : 24 }
+    /// A gap, and the least it closes to: usually, and on a compact screen.
+    private func gap(_ usual: (CGFloat, least: CGFloat), compact tight: (CGFloat, least: CGFloat)) -> CGFloat {
+        let gap = compact ? tight : usual
+        return gap.0 - (gap.0 - gap.least) * squeeze
+    }
+
+    var topPadding: CGFloat { gap((14, least: 4), compact: (6, least: 2)) }
+    var bottomPadding: CGFloat { gap((24, least: 6), compact: (16, least: 4)) }
     /// The title row to the song, or to the card when there's no song.
-    var titleToSong: CGFloat { compact ? 20 : 38 }
+    var titleToSong: CGFloat { gap((38, least: 20), compact: (20, least: 12)) }
     var titleToCard: CGFloat { compact ? 14 : 18 }
     var cardToPanel: CGFloat { compact ? 20 : 30 }
     /// Never less between Up Next and Continue Listening.
     var minAboveContinue: CGFloat { compact ? 28 : 40 }
+    /// How far into that gap Open in Apple Music may go when it's first. It's
+    /// words alone in 44 points to the finger, so the gap looked twice the
+    /// one below it, and the other device's row went too far down on an
+    /// iPhone 15 Pro (19 December 2026, from review). The two now match.
+    var linkLift: CGFloat { compact ? 16 : 28 }
     var artwork: CGFloat { compact ? 120 : 128 }
 
     // The player's gaps. `extra` goes 35% above the seek bar, 35% above Up
     // Next, and 15% either side of the transport, which so stays midway
     // between the seek bar and the volume.
-    var songToControls: CGFloat { (compact ? 18 : 34) + extra * 0.35 }
-    var transportGap: CGFloat { (compact ? 6 : 12) + extra * 0.15 }
-    var volumeToUpNext: CGFloat { (compact ? 12 : 28) + extra * 0.35 }
+    var songToControls: CGFloat { gap((34, least: 20), compact: (18, least: 12)) + extra * 0.35 }
+    var transportGap: CGFloat { gap((12, least: 6), compact: (6, least: 2)) + extra * 0.15 }
+    var volumeToUpNext: CGFloat { gap((28, least: 14), compact: (12, least: 6)) + extra * 0.35 }
+    /// Continue's words to the other device's row.
+    var continueToSession: CGFloat { gap((14, least: 8), compact: (14, least: 8)) }
     /// Without the extra: while the player shows no controls.
     var plain: HomeSpacing { HomeSpacing(compact: compact) }
 
@@ -40,6 +60,24 @@ struct HomeSpacing: Equatable {
     /// wouldn't have anyway, and never moves the player.
     static func extra(spare: CGFloat) -> CGFloat {
         min(max(spare * share, 0), maxExtra).rounded()
+    }
+
+    /// What the gaps on screen add up to, so that changing them can be told
+    /// apart from what's between them changing.
+    struct Gaps: Equatable {
+        var player: CGFloat
+        var floor: CGFloat
+        var edges: CGFloat
+        var total: CGFloat { player + floor + edges }
+    }
+
+    /// `volume`: its row shows, the transport midway. `upNext`: so does its
+    /// line. `session`: the other device's row is below Continue.
+    func gaps(volume: Bool, upNext: Bool, session: Bool) -> Gaps {
+        Gaps(player: titleToSong + songToControls + transportGap * (volume ? 2 : 1)
+                + (upNext ? volumeToUpNext + (volume ? 0 : extra * 0.15) : 0),
+             floor: session ? continueToSession : 0,
+             edges: topPadding + bottomPadding)
     }
 }
 
@@ -68,6 +106,8 @@ enum HomeSpacingOption {
 extension EnvironmentValues {
     /// Home on a short screen, such as an iPhone SE's (7 December 2026).
     @Entry var compactHome = false
+    /// `HomeSpacing.linkLift`, in Home's column only: elsewhere there's room.
+    @Entry var continueLinkLift: CGFloat = 0
     /// Home's spacing, for the player (8 December 2026).
     @Entry var homeSpacing = HomeSpacing()
 }

@@ -64,6 +64,9 @@ struct HomeView: View {
     @State private var playerBlockHeight: CGFloat = 0
     /// The spare height the player takes on a tall screen (`HomeSpacing`).
     @State private var extraSpacing: CGFloat = 0
+    /// How far the gaps have closed on a screen short of room, 0 to 1.
+    @State private var squeeze: CGFloat = 0
+    @State private var continueZoneHeight: CGFloat = 0
     /// Room kept for two Continue Listening actions, each a button and its
     /// line, so the player never gives away height a second one needs.
     @ScaledMetric(relativeTo: .footnote) private var twoContinueActions: CGFloat = 196
@@ -96,7 +99,7 @@ struct HomeView: View {
     @State private var cycledConnection: ConnectionState?
     #endif
 
-    private var spacing: HomeSpacing { HomeSpacing(compact: compact, extra: extraSpacing) }
+    private var spacing: HomeSpacing { HomeSpacing(compact: compact, extra: extraSpacing, squeeze: squeeze) }
     /// Home's widest column: about an iPhone Pro Max's, held upright.
     static let widestColumn: CGFloat = 520
 
@@ -135,7 +138,7 @@ struct HomeView: View {
             try? await Task.sleep(for: .seconds(3))
             launching = false
         }
-        .onChange(of: spacingInputs, initial: true) { updateExtraSpacing() }
+        .onChange(of: spacingInputs, initial: true) { updateSpacing() }
         // The whole screen's height, bars included: under 700 points is an
         // iPhone SE or the like.
         .onGeometryChange(for: Bool.self) { proxy in
@@ -385,6 +388,7 @@ struct HomeView: View {
                               minGap: spacing.minAboveContinue) {
                 playerBlock
                 continueZone
+                    .environment(\.continueLinkLift, spacing.linkLift)
             }
             // On a wide screen (iPhone Duo open, landscape) one centred
             // column, not a button a screen wide (14 December 2026, review
@@ -766,14 +770,14 @@ struct HomeView: View {
                     .transition(.opacity)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { playerBlockHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { [gaps = gaps(spacing).player] in $0.size.height - gaps } action: { playerBlockHeight = $0 }
     }
 
     /// Continue Listening and the Lock Screen button, on the floor. Nothing
     /// is reserved for a second Continue button: the zone grows upwards, so
     /// the button just tapped stays under the finger.
     private var continueZone: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: spacing.continueToSession) {
             if isDemoLayout {
                 // Both directions need the real Mac's Music, so the demo only says what they do.
                 Notice(symbol: nil, title: nil,
@@ -812,6 +816,7 @@ struct HomeView: View {
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { [gaps = gaps(spacing).floor] in $0.size.height - gaps } action: { continueZoneHeight = $0 }
     }
 
     /// Where this iPhone's song is, while the Mac has the same song (after a
@@ -908,33 +913,50 @@ struct HomeView: View {
     private var showsControls: Bool { phoneLeads ? phoneAttributes != nil : attributes?.track != nil && isLive }
 
     private struct SpacingInputs: Equatable {
-        var viewport, block: CGFloat
+        var viewport, block, zone: CGFloat
         var compact, accessibilitySize, controls: Bool
     }
 
     private var spacingInputs: SpacingInputs {
-        SpacingInputs(viewport: viewportHeight, block: playerBlockHeight, compact: compact,
+        SpacingInputs(viewport: viewportHeight, block: playerBlockHeight, zone: continueZoneHeight, compact: compact,
                       accessibilitySize: typeSize.isAccessibilitySize, controls: showsControls)
     }
 
+    /// The gaps on screen now, with `spacing`.
+    private func gaps(_ spacing: HomeSpacing) -> HomeSpacing.Gaps {
+        spacing.gaps(volume: phoneLeads || attributes?.volume != nil, upNext: !phoneLeads,
+                     session: listening.secondarySession != nil)
+    }
+
     /// A small share of the screen's spare height for the player's gaps, on
-    /// a tall screen at the usual text sizes. Measured with the extra taken
-    /// out again, so it settles at once and never feeds on itself.
-    private func updateExtraSpacing() {
-        var target: CGFloat = 0
-        if !compact, !typeSize.isAccessibilitySize, showsControls, viewportHeight > 0, !HomeSpacingOption.isFixed {
-            let plainBlock = playerBlockHeight - extraSpacing
-            let spare = viewportHeight - spacing.topPadding - spacing.bottomPadding - plainBlock
-                - spacing.minAboveContinue - twoContinueActions - (listening.secondarySession != nil ? macRow : 0)
-            target = HomeSpacing.extra(spare: spare)
+    /// a tall screen at the usual text sizes; or the gaps closed as far as it
+    /// takes to fit a short one. Worked out from what's between the gaps, so
+    /// it settles at once and never feeds on itself.
+    private func updateSpacing() {
+        var extra: CGFloat = 0, closed: CGFloat = 0
+        if !typeSize.isAccessibilitySize, showsControls, viewportHeight > 0, !HomeSpacingOption.isFixed {
+            let plain = gaps(HomeSpacing(compact: compact))
+            let room = viewportHeight - playerBlockHeight - plain.player - plain.edges - spacing.minAboveContinue
+            if !compact {
+                extra = HomeSpacing.extra(spare: room - twoContinueActions - (listening.secondarySession != nil ? macRow : 0))
+            }
+            if continueZoneHeight > 0 {
+                // Whole points, so a fraction in the text's height changes nothing.
+                let over = max(continueZoneHeight + plain.floor - room, 0).rounded(.up)
+                closed = min(over / (plain.total - gaps(HomeSpacing(compact: compact, squeeze: 1)).total), 1)
+            }
         }
-        if target != extraSpacing {
+        if extra != extraSpacing || closed != squeeze {
             #if DEBUG
-            print("PPROBE spacing viewport \(viewportHeight) block \(playerBlockHeight) extra \(extraSpacing) → \(target)")
+            print("PPROBE spacing viewport \(viewportHeight) block \(playerBlockHeight) zone \(continueZoneHeight)",
+                  "extra \(extraSpacing) → \(extra) squeeze \(squeeze) → \(closed)")
             #endif
-            // With the panel's spring: the extra follows the controls
-            // coming back, or a title taking another line.
-            withAnimation(spacingIsSet ? homeAnimation : nil) { extraSpacing = target }
+            // With the panel's spring: the gaps follow the controls coming
+            // back, or a title taking another line.
+            withAnimation(spacingIsSet ? homeAnimation : nil) {
+                extraSpacing = extra
+                squeeze = closed
+            }
         }
         if viewportHeight > 0, playerBlockHeight > 0 { spacingIsSet = true }
     }
