@@ -6,81 +6,75 @@ import SwiftUI
 // is a compact row below it, the way Apple Music's mini player stands for
 // what's playing.
 
-/// The session that doesn't lead, as one row: its cover, where and how it
-/// is, its song. Looking at it never touches the music.
-private struct SessionRow<Trailing: View>: View {
+/// The session that doesn't lead, as one card: its cover, where and how it
+/// is, its song. It opens the session's player, upwards; looking at it never
+/// touches the music.
+///
+/// When the other device has the same song as the one above, after a
+/// hand-over, it doesn't name the song again: the device's symbol takes the
+/// cover's place, with where the song stands there. The card keeps its size
+/// (19 December 2026, from review; it was a shorter row), so what's above it
+/// never moves. The cover is as tall as the words, with the same margin all
+/// round, and its corners follow the card's.
+private struct SessionCard: View {
     let session: DeviceSession
     let artwork: CGImage?
     /// The words above the song, where they say more than the label does.
     let status: String
     let symbol: String
-    @ViewBuilder let trailing: () -> Trailing
-    @ScaledMetric(relativeTo: .subheadline) private var artworkSide: CGFloat = 48
+    /// The same song as above: what to say instead.
+    var sameSong: (title: String, status: String)?
+    @Environment(\.colorScheme) private var colorScheme
+    @ScaledMetric(relativeTo: .subheadline) private var artworkSide: CGFloat = 54
 
     var body: some View {
+        let side = min(artworkSide, 72)
         HStack(spacing: 12) {
-            Artwork(image: artwork, size: min(artworkSide, 72))
-            VStack(alignment: .leading, spacing: 1) {
-                Label(status, systemImage: symbol)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Text(session.track.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Text(session.track.artist)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            ZStack {
+                if sameSong == nil {
+                    Artwork(image: artwork, size: side, cornerRadius: 8)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: 20))
+                        .secondInk()
+                        .frame(width: side, height: side)
+                        .background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 8))
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            trailing()
-        }
-        .padding(10)
-        .padding(.trailing, 6)
-        .background(.fill.tertiary, in: .rect(cornerRadius: 18))
-        .contentShape(.rect(cornerRadius: 18))
-    }
-}
-
-/// The other device's session, on the same song as the one above (after a
-/// hand-over): where it is and where it stands there, not the song again.
-private struct SameSongRow: View {
-    let symbol: String
-    let title: String
-    let status: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                Text(status)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            ZStack(alignment: .leading) {
+                // Kept, unseen, for its height.
+                VStack(alignment: .leading, spacing: 1) {
+                    SessionWords(text: status, symbol: symbol).padding(.bottom, 1)
+                    ZStack(alignment: .leading) {
+                        lines(session.track.title, session.track.artist.isEmpty ? " " : session.track.artist)
+                            .id([session.track.title, session.track.artist])
+                            .transition(.giveWay)
+                    }
+                }
+                .opacity(sameSong == nil ? 1 : 0)
+                .animation(sameSong == nil ? .easeOut(duration: 0.28).delay(0.09) : .easeOut(duration: 0.12), value: sameSong == nil)
+                .accessibilityHidden(sameSong != nil)
+                if let sameSong {
+                    lines(sameSong.title, sameSong.status).transition(.giveWay)
+                }
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            SessionChevron()
+            Image(systemName: "chevron.up")
+                .font(.footnote.weight(.semibold))
+                .markInk()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .padding(.trailing, 2)
-        .background(.fill.tertiary, in: .rect(cornerRadius: 18))
+        .padding(10)
+        .padding(.trailing, 6)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.065), in: .rect(cornerRadius: 18))
         .contentShape(.rect(cornerRadius: 18))
     }
-}
 
-/// A row opens its session's player, upwards.
-private struct SessionChevron: View {
-    var body: some View {
-        Image(systemName: "chevron.up")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.tertiary)
+    private func lines(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.subheadline.weight(.semibold))
+            Text(detail).font(.subheadline).secondInk()
+        }
     }
 }
 
@@ -89,35 +83,26 @@ private struct SessionChevron: View {
 struct MacSessionRow: View {
     let session: DeviceSession
     let artwork: CGImage?
-    /// The connection, for the row's words while the Mac is away.
+    /// The connection, for the card's words while the Mac is away.
     let connection: ConnectionState
-    /// Where the Mac's song is, for the compact row: shown when this iPhone
+    /// Where the Mac's song is, for the card's other words: shown when this iPhone
     /// has the same song, after a hand-over (14 December 2026, review §5).
     var sameSongPosition: TimeInterval? = nil
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
-            if let sameSongPosition {
-                compact(at: sameSongPosition)
-            } else {
-                SessionRow(session: session, artwork: artwork, status: status, symbol: "laptopcomputer") {
-                    SessionChevron()
-                }
-            }
+            // The same song as above, so no song again: the Mac's session,
+            // and where it stands there. "Mac session", "Paused at 1:12".
+            SessionCard(session: session, artwork: artwork, status: status, symbol: "laptopcomputer",
+                        sameSong: sameSongPosition.map { ("Mac session", sameSongStatus(at: $0)) })
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Shows your Mac’s player.")
     }
 
-    /// The same song as above, so no song again: the Mac's session, and
-    /// where it stands there. "Mac session", "Paused at 1:12".
-    private func compact(at position: TimeInterval) -> some View {
-        SameSongRow(symbol: "laptopcomputer", title: "Mac session", status: compactStatus(at: position))
-    }
-
-    private func compactStatus(at position: TimeInterval) -> String {
+    private func sameSongStatus(at position: TimeInterval) -> String {
         let time = Duration.seconds(max(0, position)).formatted(.time(pattern: .minuteSecond))
         switch connection {
         case .macOffline(_, away: .asleep): return "Asleep, paused at \(time)"
@@ -149,21 +134,17 @@ struct MacSessionRow: View {
 struct PhoneSessionRow: View {
     let session: DeviceSession
     let artwork: CGImage?
-    /// Where this iPhone's song is, for the compact row: shown when the Mac
+    /// Where this iPhone's song is, for the card's other words: shown when the Mac
     /// has the same song, after a hand-over.
     var sameSongPosition: TimeInterval? = nil
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
-            if let sameSongPosition {
-                SameSongRow(symbol: ThisDevice.symbol, title: "\(ThisDevice.name) session",
-                            status: session.isPlaying ? "Playing" : "Paused at \(Self.time(sameSongPosition))")
-            } else {
-                SessionRow(session: session, artwork: artwork, status: session.label, symbol: ThisDevice.symbol) {
-                    SessionChevron()
-                }
-            }
+            SessionCard(session: session, artwork: artwork, status: session.label, symbol: ThisDevice.symbol,
+                        sameSong: sameSongPosition.map {
+                            ("\(ThisDevice.name) session", session.isPlaying ? "Playing" : "Paused at \(Self.time($0))")
+                        })
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -185,6 +166,7 @@ private struct SessionSheetFrame<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     let artwork: CGImage?
     let songActions: SongActions
     /// The session's song links, whose notices show here too.
@@ -192,27 +174,26 @@ private struct SessionSheetFrame<Content: View>: View {
     /// Add to Library's confirmation and alert show here, unless a sheet
     /// over this one has them.
     let feedbackInFront: Bool
+    /// The sheet's parts, for `HomeColumn`: the player, then Continue.
     @ViewBuilder let content: () -> Content
-    @State private var viewportHeight: CGFloat = 0
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                content()
-                    // The sheet's height, so Continue sits on its floor;
-                    // taller than the sheet, it scrolls.
-                    .environment(\.sessionSheetHeight, max(0, viewportHeight - 4 - 24))
-                    // On an iPhone on its side the song's lines are links,
-                    // the artwork isn't, as on Home there.
-                    .environment(\.artworkLinksEnabled, verticalSizeClass != .compact)
-                    .environment(\.songLinkSurface, .sheet)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 4)
-                    .padding(.bottom, 24)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
-                viewportHeight = height
+            GeometryReader { screen in
+                let size = HomeScreenSize(screen)
+                ScrollView {
+                    HomeColumn(height: screen.size.height, closes: !typeSize.isAccessibilitySize) { content() }
+                        .environment(\.compactHome, size.isShort)
+                        .environment(\.songArtworkSize, size.artwork)
+                        // On an iPhone on its side the song's lines are links,
+                        // the artwork isn't, as on Home there.
+                        .environment(\.artworkLinksEnabled, verticalSizeClass != .compact)
+                        .environment(\.songLinkSurface, .sheet)
+                        // A column, with its words, whichever way Home is held.
+                        .environment(\.continueInline, false)
+                        .padding(.horizontal, 20)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -228,31 +209,6 @@ private struct SessionSheetFrame<Content: View>: View {
         .environment(\.colorScheme, artwork != nil && HomeBackground.style != .none ? .dark : colorScheme)
         .modifier(LibraryFeedback(songActions: songActions, isInFront: feedbackInFront))
         .modifier(LinkFeedback(links: links, isInFront: feedbackInFront))
-    }
-}
-
-private extension EnvironmentValues {
-    /// The room inside a session sheet, for its column's floor.
-    @Entry var sessionSheetHeight: CGFloat = 0
-}
-
-/// The player and Continue in a sheet, spaced as on Home: the player at the
-/// top and Continue on the floor.
-private struct SessionSheetColumn<Panel: View>: View {
-    @Environment(\.sessionSheetHeight) private var height
-    let continueArea: AnyView?
-    @ViewBuilder let panel: () -> Panel
-
-    var body: some View {
-        let spacing = HomeSpacing(compact: false, extra: 0)
-        FootAnchoredStack(minHeight: height, minGap: spacing.minAboveContinue) {
-            panel()
-                .environment(\.homeSpacing, spacing)
-            if let continueArea {
-                // A column, with its words, whichever way Home is held.
-                continueArea.environment(\.continueInline, false)
-            }
-        }
     }
 }
 
@@ -278,11 +234,10 @@ struct MacSessionSheet: View {
 
     var body: some View {
         SessionSheetFrame(artwork: model.artwork, songActions: songActions, links: links, feedbackInFront: !showsUpNext) {
-            SessionSheetColumn(continueArea: continueArea) {
-                NowPlayingPanel(attributes: attributes, mode: mode, songActions: songActions, links: links,
-                                showUpNext: mode == .live ? { showsUpNext = true } : nil,
-                                attentionCard: attentionCard, liveWording: liveWording, onTransport: onTransport)
-            }
+            NowPlayingPanel(attributes: attributes, mode: mode, songActions: songActions, links: links,
+                            showUpNext: mode == .live ? { showsUpNext = true } : nil, isFirst: true,
+                            attentionCard: attentionCard, liveWording: liveWording, onTransport: onTransport)
+            if let continueArea { continueArea.space(.rest) }
         }
         .sheet(isPresented: $showsUpNext) {
             UpNextSheet(songActions: songActions).preferredColorScheme(.dark)
@@ -308,11 +263,10 @@ struct PhoneSessionSheet: View {
 
     var body: some View {
         SessionSheetFrame(artwork: panel?.artwork, songActions: songActions, links: links, feedbackInFront: runner.libraryPrompt == nil) {
-            SessionSheetColumn(continueArea: continueArea) {
-                if let attributes, let panel {
-                    NowPlayingPanel(attributes: attributes, mode: .live, songActions: songActions, links: links, phone: panel)
-                }
+            if let attributes, let panel {
+                NowPlayingPanel(attributes: attributes, mode: .live, songActions: songActions, links: links, isFirst: true, phone: panel)
             }
+            if let continueArea { continueArea.space(.rest) }
         }
         .sheet(item: $runner.libraryPrompt, onDismiss: { runner.libraryPromptClosed() }) { LibraryChoiceSheet(prompt: $0) }
     }

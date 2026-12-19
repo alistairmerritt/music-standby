@@ -36,15 +36,22 @@ final class ContinueListeningRun {
 }
 
 private extension ContinueAction {
-    /// The button's place: one for Continue, either way, and one for Open in
+    /// Its place in a row: one for Continue, either way, and one for Open in
     /// Apple Music. Never two of a kind at once (`ContinueOptions`).
     var slot: String { self == .openMusic ? "openMusic" : "continue" }
 }
 
 /// Home's Continue Listening: the one prominent button, and a quieter second
-/// (21 November 2026 redesign; 14 December 2026, adaptive listening; 15
-/// December 2026, review). Which buttons, their order and their words are
-/// `ContinueOptions`, tested in StandByKit.
+/// (21 November 2026 redesign; 14 December 2026, adaptive listening). Which
+/// is which, and their words, are `ContinueOptions`, tested in StandByKit.
+///
+/// Two places that never move (19 December 2026, Direction D.1, from
+/// review): a button, for what can be done now, and a link under it.
+/// Continue has the button and Open in Apple Music the link; when the Mac
+/// can't be asked to play, they change places. So the blue is always on
+/// something that works, and a greyed Continue is never louder than it. The
+/// words go above the button, to be read first, in two lines' room kept
+/// whether or not there are any.
 ///
 /// Both always act on the song shown, and the hand-over checks it's still
 /// the song as it starts. With nothing wrong there's no status row; a
@@ -52,12 +59,12 @@ private extension ContinueAction {
 struct ContinueListeningArea: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     /// An iPhone on its side (14 December 2026): the actions in a row and no
     /// captions, which VoiceOver still reads as each button's hint.
     @Environment(\.continueInline) private var inline
     @Environment(\.continueButtonHeight) private var buttonHeight
-    @Environment(\.continueLinkLift) private var linkLift
     let runner: ContinueListeningRun
     /// The sessions, and which leads: the buttons are for its song.
     let listening: ListeningState
@@ -83,6 +90,9 @@ struct ContinueListeningArea: View {
 
     /// A hand-over that would replace a different song, while it's asked about.
     @State private var confirming: ContinueAction?
+    /// A song has been continued from this iPhone, either way, so what
+    /// Continue does needn't be said in full again.
+    @AppStorage("continueListening.hasContinued") private var hasContinued = false
     /// In a sheet, the buttons as they were when its hand-over began: once
     /// the song has moved there's nothing left to continue, and the sheet
     /// closes on its own a moment later, so they stay put until then.
@@ -122,46 +132,38 @@ struct ContinueListeningArea: View {
         return .make(.init(listening: listening, macIsLive: macIsLive, macAwayReason: macAwayReason, macAway: macAway, blocked: blocked,
                            needsAppleMusic: status == .needsAppleMusic, canContinueOnPhone: canContinueOnPhone,
                            macSongHasNoCatalogID: model.macSongHasNoCatalogID,
-                           macQueueHasPhoneSong: model.macQueuePosition(of: listening.iPhone?.track.catalogID) != nil),
+                           macQueueHasPhoneSong: model.macQueuePosition(of: listening.iPhone?.track.catalogID) != nil,
+                           isFirstTime: isFirstTime),
                      for: device)
+    }
+
+    private var isFirstTime: Bool {
+        #if DEBUG
+        // `-screenshotFirstTime`: Home before anything has been continued.
+        if ScreenshotMode.isOn { return ProcessInfo.processInfo.arguments.contains("-screenshotFirstTime") }
+        #endif
+        return !hasContinued
     }
 
     var body: some View {
         let options = options
         // A problem shows only when there is something to continue.
         let problem = shown != nil && continuable ? note : nil
-        VStack(spacing: 14) {
-            if let problem { problem }
+        VStack(spacing: inline ? 14 : 0) {
             if inline {
+                if let problem { problem }
                 inlineRow(options)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                if let result = runner.result { resultWords(result) }
             } else {
-                // Continue is one slot, whichever way it goes: through a
-                // hand-over it stays the same button and morphs, its words,
-                // symbol and colour changing in place, rather than one button
-                // fading out for another to fade in (23 November 2026: "much
-                // more fluid"). Open in Apple Music, above it, is its own.
-                ForEach(options.actions, id: \.slot) { action in
-                    button(action, options: options)
-                        .padding(.top, action == .openMusic && problem == nil ? -linkLift : 0)
-                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
-                }
-            }
-            if let result = runner.result {
-                Text(result.text)
-                    .font(.footnote)
-                    .foregroundStyle(result.isFailure ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: inline ? nil : .infinity)
-                    .transition(.opacity)
+                column(options, problem: problem)
             }
         }
-        // One spring for all of it, the same as the panel's, with no delays.
-        .animation(.smooth(duration: 0.45), value: options.actions)
-        .animation(.smooth(duration: 0.45), value: macIsLive)
-        .animation(.smooth(duration: 0.45), value: runner.working)
-        .animation(.smooth(duration: 0.45), value: runner.result)
+        // One change for all of it, the same as the rest of Home.
+        .animation(.home(reduceMotion: reduceMotion), value: options)
+        .animation(.home(reduceMotion: reduceMotion), value: problem == nil)
+        .animation(.home(reduceMotion: reduceMotion), value: runner.working)
+        .animation(.home(reduceMotion: reduceMotion), value: runner.result)
         .onChange(of: [macPlaying, phonePlaying]) { runner.result = nil }
         .onChange(of: runner.working) { _, working in if working == nil { held = nil } }
         // Only before stopping a different song at the destination (review §9).
@@ -202,56 +204,155 @@ struct ContinueListeningArea: View {
         }
     }
 
-    /// `short`: in a row, "Continue" alone, the symbol saying where.
-    private func button(_ action: ContinueAction, options: ContinueOptions, short: Bool = false) -> some View {
-        let enabled = options.isEnabled(action)
-        let caption = options.captions[action]
-        return VStack(spacing: 8) {
-            if inline, action == .openMusic {
-                // In a row, Apple Music's way out as a symbol, as the
-                // session row's (14 December 2026).
-                RoundGlassButton(symbol: "arrow.up.forward.app", label: action.title, diameter: buttonHeight) { tap(action, options: options) }
-                    .disabled(runner.working != nil || !enabled)
-                    .accessibilityHint(Self.openInMusicHint)
-            } else if action == .openMusic {
-                wordsButton(action, options: options, short: short)
-            } else {
-                // Up Next beside it, where there's no room for its line, is
-                // level with Continue, not with the link above.
-                wordsButton(action, options: options, short: short)
-                    .alignmentGuide(.continueMiddle) { $0[VerticalAlignment.center] }
-            }
-            if runner.result == nil, !inline, let caption {
-                // Home keeps this area where it is through a hand-over, so a
-                // line more or less here would move the button above it. Two
-                // lines held: the tapped button stays put, whichever words
-                // come under it.
-                ZStack(alignment: .top) {
-                    Text(verbatim: "\n").font(.footnote).hidden()
-                    Text(caption)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .contentTransition(.interpolate)
-                }
-                .accessibilityHidden(true)
-            }
+    // MARK: In Home's column
+
+    /// The words, the button, then the link, each in its place.
+    @ViewBuilder private func column(_ options: ContinueOptions, problem: Notice?) -> some View {
+        let link = options.actions.first { $0 != options.prominent }
+        let words = options.actions.compactMap { options.explanations[$0] }.first
+        if let problem {
+            problem
+                .padding(.bottom, options.prominent == nil ? 4 : 14)
+                .transition(.opacity)
         }
+        if let result = runner.result {
+            place { resultWords(result) }
+        } else if words != nil || (options.prominent != nil && problem == nil && keepsPlaces) {
+            place { if let words { explanation(words) } }
+        }
+        if let action = options.prominent {
+            prominentButton(action, options: options)
+                // Up Next beside it, where there's no room for its line, is
+                // level with Continue.
+                .alignmentGuide(.continueMiddle) { $0[VerticalAlignment.center] }
+                .padding(.top, words == nil && problem == nil && !keepsPlaces ? 8 : 0)
+                .transition(.opacity)
+        }
+        if link != nil || keepsPlaces { linkPlace(link, options: options) }
     }
 
-    /// The button with its words: Continue's capsule, or the link's.
-    private func wordsButton(_ action: ContinueAction, options: ContinueOptions, short: Bool) -> some View {
-        let kind: ContinueButtonStyle.Kind = options.prominent == action ? .prominent : action == .openMusic ? .link : .quiet
-        return Button {
+    /// An iPhone on its side hasn't the height to keep room for nothing.
+    private var keepsPlaces: Bool { verticalSizeClass != .compact }
+
+    /// Two lines' room above the button, kept whether or not there are words
+    /// in it, so words coming or going move nothing. More of them, or larger,
+    /// grow upwards.
+    private func place(@ViewBuilder _ words: () -> some View) -> some View {
+        ZStack(alignment: .bottom) {
+            Text(verbatim: "\n").font(.footnote).hidden().accessibilityHidden(true)
+            words()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 10)
+    }
+
+    private func explanation(_ words: String) -> some View {
+        // Its own line breaks while its lines fit; in larger type, as it wraps.
+        ViewThatFits(in: .horizontal) {
+            Text(words)
+            Text(words.replacingOccurrences(of: "\n", with: " "))
+        }
+        .font(.footnote)
+        .secondInk()
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .id(words)
+        .transition(.giveWay)
+        // VoiceOver hears the whole of it as the button's hint.
+        .accessibilityHidden(true)
+    }
+
+    /// What a hand-over ended with, when there's something to say.
+    private func resultWords(_ result: ContinueListeningRun.Outcome) -> some View {
+        Text(result.text)
+            .font(.footnote)
+            .foregroundStyle(result.isFailure ? AnyShapeStyle(.red) : AnyShapeStyle(Color.primary.opacity(0.68)))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: inline ? nil : .infinity)
+            .id(result.text)
+            .transition(.giveWay)
+    }
+
+    /// One button, whatever it does: only its words and symbol change, the
+    /// old before the new, as a hand-over lands or the Mac comes and goes.
+    private func prominentButton(_ action: ContinueAction, options: ContinueOptions) -> some View {
+        Button {
             tap(action, options: options)
         } label: {
-            label(action, title: short ? "Continue" : action.title, short: short)
+            ZStack {
+                label(action, title: action.title)
+                    .id(runner.working == action ? action.workingTitle : action.title)
+                    .transition(.giveWay)
+            }
+            .frame(maxWidth: .infinity)
         }
-        .buttonStyle(ContinueButtonStyle(kind: kind, compact: inline, height: buttonHeight))
+        .buttonStyle(ProminentButtonStyle(isWorking: runner.working != nil))
         .disabled(runner.working != nil || !options.isEnabled(action))
-        .accessibilityLabel(action.title)
-        .accessibilityHint(options.captions[action] ?? (action == .openMusic ? Self.openInMusicHint : ""))
+        .accessibilityLabel(runner.working == action ? action.workingTitle : action.title)
+        .accessibilityHint(hint(for: action, options: options))
+    }
+
+    /// The link's place, kept when there's nothing for it: Open in Apple
+    /// Music, or a Continue that can't be used now, whose words say why.
+    private func linkPlace(_ action: ContinueAction?, options: ContinueOptions) -> some View {
+        ZStack {
+            Color.clear.frame(height: 44)
+            if let action {
+                let enabled = options.isEnabled(action)
+                Button {
+                    tap(action, options: options)
+                } label: {
+                    HStack(spacing: action == .openMusic ? 4 : 6) {
+                        if action != .openMusic { Image(systemName: action.symbol).imageScale(.small) }
+                        Text(action.title)
+                        // Leaves the app, as Apple's own links out do: the arrow after the words.
+                        if action == .openMusic { Image(systemName: action.symbol).imageScale(.small).fontWeight(.medium) }
+                    }
+                    .font(.callout)
+                    .opacity(enabled ? 0.68 : 0.5)
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 16)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(SongLinkButtonStyle())
+                .foregroundStyle(.primary)
+                .disabled(runner.working != nil || !enabled)
+                .accessibilityLabel(action.title)
+                .accessibilityHint(hint(for: action, options: options))
+                .id(action)
+                .transition(.giveWay)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func hint(for action: ContinueAction, options: ContinueOptions) -> String {
+        action == .openMusic ? Self.openInMusicHint : (options.captions[action] ?? "").replacingOccurrences(of: "\n", with: " ")
+    }
+
+    // MARK: In a row
+
+    /// `short`: "Continue" alone, the symbol saying where.
+    @ViewBuilder private func rowButton(_ action: ContinueAction, options: ContinueOptions, short: Bool) -> some View {
+        if action == .openMusic {
+            // Apple Music's way out as a symbol, as the session row's (14
+            // December 2026).
+            RoundGlassButton(symbol: "arrow.up.forward.app", label: action.title, diameter: buttonHeight) { tap(action, options: options) }
+                .disabled(runner.working != nil || !options.isEnabled(action))
+                .accessibilityHint(Self.openInMusicHint)
+        } else {
+            Button {
+                tap(action, options: options)
+            } label: {
+                // One line: the link takes its own width, the button the rest.
+                label(action, title: short ? "Continue" : action.title, short: short).lineLimit(1)
+            }
+            .buttonStyle(RowButtonStyle(height: buttonHeight))
+            .disabled(runner.working != nil || !options.isEnabled(action))
+            .accessibilityLabel(action.title)
+            .accessibilityHint(hint(for: action, options: options))
+        }
     }
 
     private static let openInMusicHint = "Opens this song in Apple Music."
@@ -267,18 +368,14 @@ struct ContinueListeningArea: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.6)))
             }
             Text(runner.working == action ? (short ? "Continuing…" : action.workingTitle) : title)
-                .contentTransition(.interpolate)
-                // In a row, one line: the link takes its own width, the
-                // button the rest.
-                .lineLimit(inline ? 1 : nil)
+                .contentTransition(inline ? .interpolate : .identity)
             // Leaves the app, as Apple's own links out do: the arrow after the words.
             if action == .openMusic {
                 Image(systemName: action.symbol)
-                    .font(.footnote.weight(.semibold))
+                    .font(.footnote.weight(.bold))
                     .accessibilityHidden(true)
             }
         }
-        .frame(maxWidth: inline ? nil : .infinity)
     }
 
     /// On its side, one line of buttons that never runs past the room it's
@@ -292,16 +389,15 @@ struct ContinueListeningArea: View {
         }
     }
 
-    /// Continue first and Apple Music's symbol after it, as before: "above"
-    /// is for the column (15 December 2026). Not under the Mac's song, whose
-    /// row ends with Up Next: a fourth button took Continue off the middle,
-    /// and a tap on the title opens the song too (19 December 2026, from
-    /// review).
+    /// Continue first and Apple Music's symbol after it. Not under the Mac's
+    /// song, whose row ends with Up Next: a fourth button took Continue off
+    /// the middle, and a tap on the title opens the song too (19 December
+    /// 2026, from review).
     private func inlineButtons(_ options: ContinueOptions, short: Bool) -> some View {
         let link = shown?.device == .iPhone ? options.actions.filter { $0 == .openMusic } : []
         return HStack(spacing: 10) {
             ForEach(options.actions.filter { $0 != .openMusic } + link, id: \.slot) { action in
-                button(action, options: options, short: short)
+                rowButton(action, options: options, short: short)
             }
         }
     }
@@ -351,6 +447,7 @@ struct ContinueListeningArea: View {
         outcome = direction == .toPhone ? await continueHere(expected, arrived) : await sendBack(expected, arrived)
         #endif
         runner.result = outcome
+        if !runner.stoppedQuietly, outcome?.isFailure != true { hasContinued = true }
         if runner.stoppedQuietly {
             runner.stoppedQuietly = false
             HandoffMoment.shared.fail()
@@ -453,34 +550,34 @@ struct ContinueListeningArea: View {
     }
 }
 
-/// The one accent on Home, or its quieter second.
-/// Drawn rather than the system's bordered styles, so that a button going
-/// from the accent to the quiet style blends its colour instead of switching
-/// (23 November 2026).
-private struct ContinueButtonStyle: ButtonStyle {
-    enum Kind {
-        /// Filled with the accent colour: the one to tap.
-        case prominent
-        /// A grey capsule with accent words, as `.bordered`.
-        case quiet
-        /// Words alone, as Apple's links out of an app (review §4: a native
-        /// secondary style for Open in Apple Music).
-        case link
-    }
-
-    let kind: Kind
-    /// An iPhone on its side (14 December 2026, from review): smaller, its
-    /// own width, in Liquid Glass with plain words, so the song leads.
-    var compact = false
-    /// Compact: the capsule's height to the eye, inside 44 to the finger.
-    var height: CGFloat = 44
+/// The one accent on Home: the button for what can be done now.
+private struct ProminentButtonStyle: ButtonStyle {
+    /// A hand-over is on its way: the button waits, and keeps its colour.
+    let isWorking: Bool
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        if compact { compactBody(configuration) } else { fullBody(configuration) }
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 20)
+            .frame(minHeight: 50)
+            .background { Capsule().fill(Color.accentColor) }
+            .contentShape(Capsule())
+            .opacity(isEnabled || isWorking ? 1 : 0.45)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.smooth(duration: 0.2), value: configuration.isPressed)
     }
+}
 
-    private func compactBody(_ configuration: Configuration) -> some View {
+/// Continue on an iPhone on its side (14 December 2026, from review):
+/// smaller, its own width, in Liquid Glass with plain words, so the song leads.
+private struct RowButtonStyle: ButtonStyle {
+    /// The capsule's height to the eye, inside 44 to the finger.
+    let height: CGFloat
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color.primary.opacity(isEnabled ? 1 : 0.4))
@@ -490,28 +587,6 @@ private struct ContinueButtonStyle: ButtonStyle {
             .padding(.vertical, max(0, (44 - height) / 2))
             .contentShape(.rect)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.smooth(duration: 0.2), value: configuration.isPressed)
-    }
-
-    private func fullBody(_ configuration: Configuration) -> some View {
-        configuration.label
-            .font(.body.weight(kind == .link ? .regular : .medium))
-            // Greyed out, the quiet style's words go grey too: blue on the
-            // faded grey was hard to read (Alistair, 23 November 2026).
-            .foregroundStyle(kind == .prominent ? Color.white : isEnabled ? Color.accentColor : Color.primary.opacity(0.4))
-            .padding(.horizontal, 20)
-            .frame(minHeight: kind == .link ? 44 : 50)
-            .background {
-                switch kind {
-                case .prominent: Capsule().fill(Color.accentColor)
-                case .quiet: Capsule().fill(Color.primary.opacity(isEnabled ? 0.12 : 0.07))
-                case .link: Color.clear
-                }
-            }
-            .contentShape(Capsule())
-            .opacity(isEnabled || kind != .prominent ? 1 : 0.45)
-            .opacity(configuration.isPressed && kind == .link ? 0.5 : 1)
-            .scaleEffect(configuration.isPressed && kind != .link ? 0.98 : 1)
             .animation(.smooth(duration: 0.2), value: configuration.isPressed)
     }
 }

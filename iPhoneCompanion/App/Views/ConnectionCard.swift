@@ -9,6 +9,9 @@ struct ConnectionCard: View {
     let macName: String
     let connection: ConnectionState
     var isDemo = false
+    /// On Home, where blue is kept for the one thing to do with the song,
+    /// Reconnect is neutral (19 December 2026).
+    var isOnHome = false
     /// Offered when the Mac can't be reached. Nil hides the button.
     var reconnect: (() -> Void)?
 
@@ -44,6 +47,7 @@ struct ConnectionCard: View {
                 Button("Reconnect", action: reconnect)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .tint(isOnHome ? Color.primary : nil)
                     .padding(.leading, typeSize.isAccessibilitySize ? 0 : 52)
             }
         }
@@ -91,7 +95,7 @@ struct ConnectionCard: View {
         if let detail {
             Text(detail)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .secondInk()
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
