@@ -234,6 +234,10 @@ final class DemoHandover {
     func run(_ direction: HandoffDirection, model: AppModel,
              arrived: @MainActor () -> Void) async -> (text: String, isFailure: Bool)? {
         try? await Task.sleep(for: .seconds(1.8))
+        // `-screenshotHandoverFails`, with `-motionDemo`: the words for one that didn't.
+        if ProcessInfo.processInfo.arguments.contains("-screenshotHandoverFails") {
+            return ("Your Mac didn’t respond. Try again. Music is still playing on your \(ThisDevice.name).", true)
+        }
         arrived()
         switch direction {
         case .toPhone:

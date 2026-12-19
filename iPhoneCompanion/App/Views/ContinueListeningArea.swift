@@ -49,9 +49,10 @@ private extension ContinueAction {
 /// review): a button, for what can be done now, and a link under it.
 /// Continue has the button and Open in Apple Music the link; when the Mac
 /// can't be asked to play, they change places. So the blue is always on
-/// something that works, and a greyed Continue is never louder than it. The
-/// words go above the button, to be read first, in two lines' room kept
-/// whether or not there are any.
+/// something that works, and a greyed Continue is never louder than it.
+/// What Continue does isn't spelled out (20 December 2026, from review):
+/// VoiceOver says it as the button's hint, and a hand-over that would stop
+/// another song asks first.
 ///
 /// Both always act on the song shown, and the hand-over checks it's still
 /// the song as it starts. With nothing wrong there's no status row; a
@@ -61,6 +62,7 @@ struct ContinueListeningArea: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.compactHome) private var shortScreen
     /// An iPhone on its side (14 December 2026): the actions in a row and no
     /// captions, which VoiceOver still reads as each button's hint.
     @Environment(\.continueInline) private var inline
@@ -90,9 +92,6 @@ struct ContinueListeningArea: View {
 
     /// A hand-over that would replace a different song, while it's asked about.
     @State private var confirming: ContinueAction?
-    /// A song has been continued from this iPhone, either way, so what
-    /// Continue does needn't be said in full again.
-    @AppStorage("continueListening.hasContinued") private var hasContinued = false
     /// In a sheet, the buttons as they were when its hand-over began: once
     /// the song has moved there's nothing left to continue, and the sheet
     /// closes on its own a moment later, so they stay put until then.
@@ -132,17 +131,8 @@ struct ContinueListeningArea: View {
         return .make(.init(listening: listening, macIsLive: macIsLive, macAwayReason: macAwayReason, macAway: macAway, blocked: blocked,
                            needsAppleMusic: status == .needsAppleMusic, canContinueOnPhone: canContinueOnPhone,
                            macSongHasNoCatalogID: model.macSongHasNoCatalogID,
-                           macQueueHasPhoneSong: model.macQueuePosition(of: listening.iPhone?.track.catalogID) != nil,
-                           isFirstTime: isFirstTime),
+                           macQueueHasPhoneSong: model.macQueuePosition(of: listening.iPhone?.track.catalogID) != nil),
                      for: device)
-    }
-
-    private var isFirstTime: Bool {
-        #if DEBUG
-        // `-screenshotFirstTime`: Home before anything has been continued.
-        if ScreenshotMode.isOn { return ProcessInfo.processInfo.arguments.contains("-screenshotFirstTime") }
-        #endif
-        return !hasContinued
     }
 
     var body: some View {
@@ -206,61 +196,38 @@ struct ContinueListeningArea: View {
 
     // MARK: In Home's column
 
-    /// The words, the button, then the link, each in its place.
+    /// The button, then the link, each in its place. Above them, only a
+    /// problem, or what a hand-over ended with.
     @ViewBuilder private func column(_ options: ContinueOptions, problem: Notice?) -> some View {
         let link = options.actions.first { $0 != options.prominent }
-        let words = options.actions.compactMap { options.explanations[$0] }.first
         if let problem {
             problem
                 .padding(.bottom, options.prominent == nil ? 4 : 14)
                 .transition(.opacity)
         }
         if let result = runner.result {
-            place { resultWords(result) }
-        } else if words != nil || (options.prominent != nil && problem == nil && keepsPlaces) {
-            place { if let words { explanation(words) } }
+            resultWords(result).padding(.bottom, 10)
         }
         if let action = options.prominent {
             prominentButton(action, options: options)
                 // Up Next beside it, where there's no room for its line, is
                 // level with Continue.
                 .alignmentGuide(.continueMiddle) { $0[VerticalAlignment.center] }
-                .padding(.top, words == nil && problem == nil && !keepsPlaces ? 8 : 0)
+                // With no link's place under it, clear of the other device's card.
+                .padding(.bottom, link == nil && !keepsPlaces ? 12 : 0)
                 .transition(.opacity)
         }
-        if link != nil || keepsPlaces { linkPlace(link, options: options) }
+        if link != nil || keepsPlaces {
+            linkPlace(link, options: options)
+                // Room of its own above and below (20 December 2026, from
+                // review), where there's the height for it: an iPhone SE with a
+                // problem's note has none to spare.
+                .padding(.vertical, !keepsPlaces || (shortScreen && problem != nil) ? 0 : 12)
+        }
     }
 
     /// An iPhone on its side hasn't the height to keep room for nothing.
     private var keepsPlaces: Bool { verticalSizeClass != .compact }
-
-    /// Two lines' room above the button, kept whether or not there are words
-    /// in it, so words coming or going move nothing. More of them, or larger,
-    /// grow upwards.
-    private func place(@ViewBuilder _ words: () -> some View) -> some View {
-        ZStack(alignment: .bottom) {
-            Text(verbatim: "\n").font(.footnote).hidden().accessibilityHidden(true)
-            words()
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.bottom, 10)
-    }
-
-    private func explanation(_ words: String) -> some View {
-        // Its own line breaks while its lines fit; in larger type, as it wraps.
-        ViewThatFits(in: .horizontal) {
-            Text(words)
-            Text(words.replacingOccurrences(of: "\n", with: " "))
-        }
-        .font(.footnote)
-        .secondInk()
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
-        .id(words)
-        .transition(.giveWay)
-        // VoiceOver hears the whole of it as the button's hint.
-        .accessibilityHidden(true)
-    }
 
     /// What a hand-over ended with, when there's something to say.
     private func resultWords(_ result: ContinueListeningRun.Outcome) -> some View {
@@ -294,7 +261,7 @@ struct ContinueListeningArea: View {
     }
 
     /// The link's place, kept when there's nothing for it: Open in Apple
-    /// Music, or a Continue that can't be used now, whose words say why.
+    /// Music, or a Continue that can't be used now.
     private func linkPlace(_ action: ContinueAction?, options: ContinueOptions) -> some View {
         ZStack {
             Color.clear.frame(height: 44)
@@ -328,7 +295,7 @@ struct ContinueListeningArea: View {
     }
 
     private func hint(for action: ContinueAction, options: ContinueOptions) -> String {
-        action == .openMusic ? Self.openInMusicHint : (options.captions[action] ?? "").replacingOccurrences(of: "\n", with: " ")
+        action == .openMusic ? Self.openInMusicHint : (options.captions[action] ?? "")
     }
 
     // MARK: In a row
@@ -447,7 +414,6 @@ struct ContinueListeningArea: View {
         outcome = direction == .toPhone ? await continueHere(expected, arrived) : await sendBack(expected, arrived)
         #endif
         runner.result = outcome
-        if !runner.stoppedQuietly, outcome?.isFailure != true { hasContinued = true }
         if runner.stoppedQuietly {
             runner.stoppedQuietly = false
             HandoffMoment.shared.fail()
