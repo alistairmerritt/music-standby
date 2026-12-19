@@ -15,14 +15,17 @@ public enum PhonePlayback {
     }
 
     /// The session's song, at the position last read when the read is of
-    /// that song (else its start), carried on from `readAt` while it plays.
+    /// that song, carried on from `readAt` while it plays. Until it is, for a
+    /// moment after a hand-over, at `movedAt`: where the song was on the Mac
+    /// (19 December 2026: its start, so the scrubber dropped to nought and
+    /// back as the music landed).
     /// Previous and next are always offered: iOS doesn't say what's queued.
     public static func attributes(for session: DeviceSession, read: PhoneNowPlaying?, readAt: Date?,
-                                  now: Date = Date()) -> MacPlaybackAttributes {
+                                  movedAt: TimeInterval? = nil, now: Date = Date()) -> MacPlaybackAttributes {
         let track = session.track
         let isRead = read?.track.map { track.isSameSong(as: $0) } == true
         return MacPlaybackAttributes(id: "iPhone", macName: "", revision: 0, isPlaying: session.playback == .playing,
-                                     elapsedTime: isRead ? read?.position ?? 0 : 0, timestamp: isRead ? readAt ?? now : now,
+                                     elapsedTime: isRead ? read?.position ?? 0 : movedAt ?? 0, timestamp: isRead ? readAt ?? now : now,
                                      track: SessionTrack(id: track.key, title: track.title, artist: track.artist,
                                                          album: track.album, duration: track.duration ?? read?.duration ?? 0,
                                                          artworkID: nil),

@@ -6,23 +6,14 @@ import SwiftUI
 /// as the Mac's `VolumeRow` is: a thumbless line between two speakers. The
 /// hardware buttons move it too.
 struct SystemVolumeRow: View {
-    @ScaledMetric(relativeTo: .caption) private var speakerSize: CGFloat = 14
-
     var body: some View {
-        HStack(spacing: 14) {
-            speaker("speaker.fill")
+        VolumeLine {
+            // 32 points tall, to keep the slider easy to take hold of; 24 to
+            // the eye, as the Mac's.
             SystemVolumeSlider()
                 .frame(height: 32)
-            speaker("speaker.wave.3.fill")
+                .padding(.vertical, -4)
         }
-    }
-
-    private func speaker(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: min(speakerSize, 22), weight: .medium))
-            .foregroundStyle(.primary.opacity(0.62))
-            // Pictures: VoiceOver adjusts the system's slider itself.
-            .accessibilityHidden(true)
     }
 }
 
@@ -39,17 +30,15 @@ private struct SystemVolumeSlider: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MPVolumeView, context: Context) {
-        // As `ThumblessTrack`: the primary colour, filled at 85%, the rest at 28%.
+        // As `ThumblessTrack` draws the Mac's volume.
         let ink: UIColor = colorScheme == .dark ? .white : .black
-        view.setMinimumVolumeSliderImage(Self.line(ink.withAlphaComponent(0.85)), for: .normal)
-        view.setMaximumVolumeSliderImage(Self.line(ink.withAlphaComponent(0.28)), for: .normal)
+        view.setMinimumVolumeSliderImage(Self.line(ink.withAlphaComponent(ThumblessTrack.lightFill)), for: .normal)
+        view.setMaximumVolumeSliderImage(Self.line(ink.withAlphaComponent(ThumblessTrack.lightRest)), for: .normal)
     }
 
-    private static let thickness: CGFloat = 7
-
-    /// A stretchable rounded line, `thickness` tall.
+    /// A stretchable rounded line.
     private static func line(_ color: UIColor) -> UIImage {
-        let side = thickness
+        let side = ThumblessTrack.lightThickness
         let image = UIGraphicsImageRenderer(size: CGSize(width: side + 2, height: side)).image { _ in
             color.setFill()
             UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: side + 2, height: side), cornerRadius: side / 2).fill()

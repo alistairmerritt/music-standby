@@ -55,6 +55,16 @@ import Testing
         #expect(attributes.track?.title == "Rooftop Season")
     }
 
+    /// A hand-over here: the song is where it was on the Mac until it has
+    /// been read here, then wherever the read says.
+    @Test func aSongJustMovedHereStartsWhereItWasOnTheMac() {
+        let now = readAt.addingTimeInterval(1)
+        let moved = PhonePlayback.attributes(for: session(song), read: nil, readAt: nil, movedAt: 72, now: now)
+        #expect(moved.elapsed(at: now.addingTimeInterval(1)) == 73)
+        let seen = PhonePlayback.attributes(for: session(song), read: read("Rooftop Season", at: 74), readAt: readAt, movedAt: 72)
+        #expect(seen.elapsed(at: readAt) == 74)
+    }
+
     @Test func aSongWithoutItsLengthTakesTheReadOne() {
         let unsized = ListeningTrack(title: "Rooftop Season", artist: "Remy Saint", album: "Daylight Savings",
                                      catalogID: "1000000418")

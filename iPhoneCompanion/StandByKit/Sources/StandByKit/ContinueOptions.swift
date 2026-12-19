@@ -61,16 +61,18 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
 /// - The Mac's song, playing or paused: Continue on iPhone moves it here.
 /// - This iPhone's song, playing or paused: Continue on Mac moves it to the
 ///   Mac.
-/// - Either song: Open in Apple Music comes first, above Continue, as a link
-///   (15 December 2026, from review: it was under Continue; 19 December
-///   2026: under the Mac's song too, even while the Mac is away, as opening
-///   a page asks nothing of the Mac).
+/// - Either song: Open in Apple Music, a link while Continue can be used
+///   (19 December 2026: under the Mac's song too, even while the Mac is
+///   away, as opening a page asks nothing of the Mac).
 ///
-/// Continue on Mac waits, quiet and greyed with its reason, while the Mac
-/// can't be asked; then Open in Apple Music is the prominent one under this
-/// iPhone's song. Under the Mac's it stays a link: Continue is that song's
-/// action, and without it there's nothing to make prominent. The song shown is the one that leads Home, or the other device's in
-/// its own sheet (`make(_:for:)`).
+/// The prominent one is always something that works. Continue on Mac waits,
+/// quiet and greyed with its reason, while the Mac can't be asked; then Open
+/// in Apple Music is the prominent one. It is too under the last song of a
+/// Mac that's closed or out of reach, where it's all there is to do (19
+/// December 2026, from review). Under the song of a Mac that answers, with
+/// nothing to continue, it stays a link: the Mac's controls are right there.
+/// The song shown is the one that leads Home, or the other device's in its
+/// own sheet (`make(_:for:)`).
 public struct ContinueOptions: Equatable, Sendable {
     /// What the choice is made from.
     public struct Context: Sendable {
@@ -93,10 +95,13 @@ public struct ContinueOptions: Equatable, Sendable {
         public var macSongHasNoCatalogID: Bool
         /// The Mac's queue has the iPhone's song, so the Mac skips to it.
         public var macQueueHasPhoneSong: Bool
+        /// Nothing has been continued from this iPhone yet, so what Continue
+        /// does is said in full (`explanations`).
+        public var isFirstTime: Bool
 
         public init(listening: ListeningState, macIsLive: Bool, macAwayReason: String? = nil, macAway: MacAway? = nil, blocked: Bool = false,
                     needsAppleMusic: Bool = false, canContinueOnPhone: Bool = true, macSongHasNoCatalogID: Bool = false,
-                    macQueueHasPhoneSong: Bool = false) {
+                    macQueueHasPhoneSong: Bool = false, isFirstTime: Bool = false) {
             self.listening = listening
             self.macIsLive = macIsLive
             self.macAwayReason = macAwayReason
@@ -106,6 +111,7 @@ public struct ContinueOptions: Equatable, Sendable {
             self.canContinueOnPhone = canContinueOnPhone
             self.macSongHasNoCatalogID = macSongHasNoCatalogID
             self.macQueueHasPhoneSong = macQueueHasPhoneSong
+            self.isFirstTime = isFirstTime
         }
     }
 
@@ -113,11 +119,17 @@ public struct ContinueOptions: Equatable, Sendable {
     public var actions: [ContinueAction]
     /// Shown greyed: Continue on Mac while the Mac can't be asked.
     public var unavailable: Set<ContinueAction>
-    /// The one drawn prominent: Continue, if it can be used; otherwise,
-    /// under this iPhone's song, Open in Apple Music.
+    /// The one drawn prominent: Continue, if it can be used; otherwise Open
+    /// in Apple Music, except under the song of a Mac that answers.
     public var prominent: ContinueAction?
-    /// The words under each button; none for Open in Apple Music.
+    /// What each will do, in full, for VoiceOver; none for Open in Apple Music.
     public var captions: [ContinueAction: String]
+    /// The words shown with Continue: only what the button doesn't already
+    /// say (19 December 2026, from review). That's a song that would be
+    /// replaced and what will pause, why the Mac can't be asked, or that the
+    /// Mac may play the song another way; and, until something has been
+    /// continued once, all of it.
+    public var explanations: [ContinueAction: String]
     /// The question before a hand-over that would stop a different song
     /// playing at its destination; nil for every other.
     public var confirmations: [ContinueAction: Confirmation]
@@ -133,7 +145,7 @@ public struct ContinueOptions: Equatable, Sendable {
     public static func make(_ context: Context, for device: ListeningDevice? = nil) -> ContinueOptions {
         let listening = context.listening
         guard let shown = device.map(listening.session) ?? listening.primarySession else {
-            return ContinueOptions(actions: [], unavailable: [], prominent: nil, captions: [:], confirmations: [:])
+            return ContinueOptions(actions: [], unavailable: [], prominent: nil, captions: [:], explanations: [:], confirmations: [:])
         }
         let macPlaying = listening.mac?.isPlaying == true
         let phonePlaying = listening.iPhone?.isPlaying == true
@@ -143,8 +155,7 @@ public struct ContinueOptions: Equatable, Sendable {
         switch shown.device {
         case .mac:
             if offersMacToPhone(context, phonePlaying: phonePlaying) { actions.append(.macToPhone) }
-            // Apple Music, wherever the Mac's song is shown, above Continue
-            // as under this iPhone's song (19 December 2026).
+            // Apple Music, wherever the Mac's song is shown (19 December 2026).
             actions.insert(.openMusic, at: 0)
         case .iPhone:
             // Any Apple Music song can go to the Mac: one its queue doesn't
@@ -155,12 +166,11 @@ public struct ContinueOptions: Equatable, Sendable {
             }
             // Apple Music, wherever this iPhone's song is shown, playing or
             // paused (14 December 2026, from review: it was only while it
-            // played), and always above Continue (15 December 2026, from
-            // review).
+            // played).
             actions.insert(.openMusic, at: 0)
         }
         let prominent = actions.first { $0 != .openMusic && !unavailable.contains($0) }
-            ?? (shown.device == .iPhone ? actions.first { !unavailable.contains($0) } : nil)
+            ?? (shown.device == .iPhone || !context.macIsLive ? actions.first { !unavailable.contains($0) } : nil)
 
         var captions: [ContinueAction: String] = [:]
         for action in actions {
@@ -172,8 +182,13 @@ public struct ContinueOptions: Equatable, Sendable {
         for action in actions {
             if let confirmation = confirmation(for: action, listening: listening) { confirmations[action] = confirmation }
         }
+        var explanations: [ContinueAction: String] = [:]
+        for action in actions {
+            if let words = explanation(for: action, context: context, caption: captions[action], replaces: confirmations[action] != nil,
+                                       macPlaying: macPlaying, phonePlaying: phonePlaying) { explanations[action] = words }
+        }
         return ContinueOptions(actions: actions, unavailable: unavailable, prominent: prominent, captions: captions,
-                               confirmations: confirmations)
+                               explanations: explanations, confirmations: confirmations)
     }
 
     /// The Mac's song can move here: not when this iPhone already plays it.
@@ -207,13 +222,32 @@ public struct ContinueOptions: Equatable, Sendable {
                 + macWillPause
         case .phoneToMac:
             if !context.macIsLive { return context.macAwayReason ?? "Your Mac isn’t available right now." }
-            let iPhoneWillPause = phonePlaying ? " Your \(ThisDevice.name) will pause." : ""
+            let iPhoneWillPause = phonePlaying ? "\nYour \(ThisDevice.name) will pause." : ""
             if macPlaying { return "Replaces what’s playing on your Mac." + iPhoneWillPause }
             return context.macQueueHasPhoneSong
                 ? "Plays this song on your Mac from the same point." + iPhoneWillPause
                 : "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station." + iPhoneWillPause
         // Leaves for Apple Music: the button says so (review §4).
         case .openMusic: return nil
+        }
+    }
+
+    /// Which of a caption's words show on screen (`explanations`).
+    private static func explanation(for action: ContinueAction, context: Context, caption: String?, replaces: Bool,
+                                    macPlaying: Bool, phonePlaying: Bool) -> String? {
+        switch action {
+        case .openMusic: return nil
+        case .macToPhone:
+            // The Mac's card, with the song, has said it's asleep.
+            if !context.macIsLive {
+                return "This song plays here from where it stopped."
+                    + (phonePlaying ? "\nIt replaces what’s playing on this \(ThisDevice.name)." : "")
+            }
+            return replaces || context.isFirstTime ? caption : nil
+        case .phoneToMac:
+            if !context.macIsLive || replaces || context.isFirstTime { return caption }
+            return macPlaying || context.macQueueHasPhoneSong ? nil
+                : "If your Mac can’t play this playlist or album,\nit plays the song’s station."
         }
     }
 

@@ -10,21 +10,24 @@ struct HomeTitleRow: View {
     let isDemo: Bool
     let openSettings: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// A step under a large title's 34, so the song leads (19 December 2026,
+    /// from review).
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 30
 
     var body: some View {
         HStack(alignment: .capMiddle, spacing: 12) {
             Text("Second Chair")
-                .font(.largeTitle.bold())
+                .font(.system(size: titleSize, weight: .bold))
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .minimumScaleFactor(0.8)
                 .accessibilityAddTraits(.isHeader)
                 // The capsule's middle on the middle of the capitals, as
                 // App Store's Today puts its account button.
                 .alignmentGuide(.capMiddle) { d in
-                    d[.firstTextBaseline] - UIFont.preferredFont(forTextStyle: .largeTitle).capHeight / 2
+                    d[.firstTextBaseline] - UIFont.systemFont(ofSize: titleSize, weight: .bold).capHeight / 2
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            StatusSettingsCapsule(connection: connection, isDemo: isDemo, action: openSettings)
+            StatusSettingsCapsule(connection: connection, isDemo: isDemo, besideTitle: true, action: openSettings)
                 .fixedSize()
                 .alignmentGuide(.capMiddle) { d in d[VerticalAlignment.center] }
         }
@@ -58,6 +61,9 @@ extension VerticalAlignment {
 struct StatusSettingsCapsule: View {
     let connection: ConnectionState
     let isDemo: Bool
+    /// Beside Home's title, two points shorter than in a row of round
+    /// buttons, to go with it.
+    var besideTitle = false
     let action: () -> Void
     @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColour
 
@@ -98,20 +104,21 @@ struct StatusSettingsCapsule: View {
     private var scale: CGFloat { min(UIFontMetrics(forTextStyle: .body).scaledValue(for: 1), 1.6) }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10 * scale) {
+        let height = (besideTitle ? 34 : 36) * scale
+        return Button(action: action) {
+            HStack(spacing: (besideTitle ? 9 : 10) * scale) {
                 mark
                     .frame(width: 8 * scale, height: 8 * scale)
                 Image(systemName: "gearshape")
-                    .font(.system(size: 17 * scale, weight: .regular))
+                    .font(.system(size: (besideTitle ? 16.5 : 17) * scale, weight: .regular))
                     .foregroundStyle(.primary.opacity(0.92))
             }
-            .padding(.leading, 13 * scale)
-            .padding(.trailing, 11 * scale)
-            .frame(height: 36 * scale)
+            .padding(.leading, (besideTitle ? 12 : 13) * scale)
+            .padding(.trailing, (besideTitle ? 10 : 11) * scale)
+            .frame(height: height)
             .background { Capsule().fill(.clear).glassEffect(.regular, in: .capsule) }
-            // 44 points to the finger: the capsule is 36 to the eye.
-            .padding(.vertical, max(0, (44 - 36 * scale) / 2))
+            // 44 points to the finger, whatever it is to the eye.
+            .padding(.vertical, max(0, (44 - height) / 2))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

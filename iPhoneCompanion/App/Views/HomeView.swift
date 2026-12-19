@@ -16,8 +16,12 @@ import UIKit
 /// 14 December 2026 (adaptive listening): Home follows the listening, the
 /// Mac's or this iPhone's (`ListeningState`). The session that leads takes
 /// the player's place, with Continue Listening for its song; the other is a
-/// row below it. The Mac's player is as it was when the Mac leads; when
-/// the iPhone does, its row opens that player in a sheet.
+/// card below it. The Mac's player is as it was when the Mac leads; when
+/// the iPhone does, its card opens that player in a sheet.
+///
+/// 19 December 2026 (Direction D.1): upright, one list of parts whose places
+/// depend on the screen alone (`HomeColumn`), and one way for things to
+/// change: what's different gives way, what's the same stays.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(OnboardingCoordinator.self) private var onboarding
@@ -55,23 +59,6 @@ struct HomeView: View {
     @State private var macLinks = SongLinks()
     @State private var phoneLinks = SongLinks()
     @State private var showsUpNext = false
-    /// A short screen, such as an iPhone SE's: Home's spacing tightens so
-    /// Continue Listening stays in view (7 December 2026).
-    @State private var compact = false
-    /// The scroll view's height inside the safe areas, which Home fills.
-    @State private var viewportHeight: CGFloat = 0
-    /// The title row, banners, card and player, as laid out now.
-    @State private var playerBlockHeight: CGFloat = 0
-    /// The spare height the player takes on a tall screen (`HomeSpacing`).
-    @State private var extraSpacing: CGFloat = 0
-    /// How far the gaps have closed on a screen short of room, 0 to 1.
-    @State private var squeeze: CGFloat = 0
-    @State private var continueZoneHeight: CGFloat = 0
-    /// Room kept for two Continue Listening actions, each a button and its
-    /// line, so the player never gives away height a second one needs.
-    @ScaledMetric(relativeTo: .footnote) private var twoContinueActions: CGFloat = 196
-    /// Room kept below them for the Mac's row, while this iPhone leads.
-    @ScaledMetric(relativeTo: .subheadline) private var macRow: CGFloat = 90
     /// Home's first moments, before the app has asked the relay to connect:
     /// the model starts out disconnected, which showed "Not Connected" and
     /// Reconnect for a moment at every launch (8 December 2026).
@@ -81,8 +68,6 @@ struct HomeView: View {
     /// card, whose pill says it's connecting, and a blip while connected
     /// keeps the remote (8 December 2026, from the technical review).
     @State private var settledLive = true
-    /// The first spacing is set as Home appears; later changes move smoothly.
-    @State private var spacingIsSet = false
     /// Home's size inside the safe areas, which picks its layout.
     @State private var containerSize: CGSize = .zero
     @State private var safeInsets = EdgeInsets()
@@ -99,7 +84,6 @@ struct HomeView: View {
     @State private var cycledConnection: ConnectionState?
     #endif
 
-    private var spacing: HomeSpacing { HomeSpacing(compact: compact, extra: extraSpacing, squeeze: squeeze) }
     /// Home's widest column: about an iPhone Pro Max's, held upright.
     static let widestColumn: CGFloat = 520
 
@@ -116,7 +100,7 @@ struct HomeView: View {
         // open layout (14 December 2026, in the simulator).
         GeometryReader { proxy in
             Group {
-                if usesWideLayout { wideHome } else { portraitHome }
+                if usesWideLayout { wideHome } else { portraitHome(proxy) }
             }
             .onChange(of: proxy.size, initial: true) { _, size in containerSize = size }
             .onChange(of: proxy.safeAreaInsets, initial: true) { _, insets in safeInsets = insets }
@@ -138,14 +122,6 @@ struct HomeView: View {
             try? await Task.sleep(for: .seconds(3))
             launching = false
         }
-        .onChange(of: spacingInputs, initial: true) { updateSpacing() }
-        // The whole screen's height, bars included: under 700 points is an
-        // iPhone SE or the like.
-        .onGeometryChange(for: Bool.self) { proxy in
-            proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom < 700
-        } action: { compact = $0 }
-        .environment(\.compactHome, compact)
-        .environment(\.homeSpacing, spacing)
         // The song’s artwork, blurred, behind
         // Home, as Apple Music's player does, with a dark band at the top
         // behind the title and the Mac's card.
@@ -380,15 +356,19 @@ struct HomeView: View {
 
     /// The established Home: one column, the player at the top and Continue
     /// Listening on the floor.
-    private var portraitHome: some View {
-        ScrollView {
-            // The player at the top and Continue Listening on the floor; when
-            // they're taller than the screen they stack and scroll, unsqueezed.
-            FootAnchoredStack(minHeight: viewportHeight - spacing.topPadding - spacing.bottomPadding,
-                              minGap: spacing.minAboveContinue) {
-                playerBlock
-                continueZone
-                    .environment(\.continueLinkLift, spacing.linkLift)
+    private func portraitHome(_ screen: GeometryProxy) -> some View {
+        let size = HomeScreenSize(screen)
+        return ScrollView {
+            // Every part's place from the screen's height, in the first pass;
+            // when they don't fit, the spaces close, and past that it scrolls.
+            HomeColumn(height: screen.size.height, closes: !typeSize.isAccessibilitySize) {
+                HomeTitleRow(connection: connection, isDemo: isDemoLayout) { showsSettings = true }
+                    .space(size.isShort ? .shortTop : .top)
+                if isDemoLayout { demoBanner.space(.banner) }
+                if !model.isDemo, !onboarding.progress.snapshot.playerHasShown { finishSetupBanner.space(.banner) }
+                if cardAtTop { connectionCard.transition(.giveWay).space(.banner) }
+                player
+                floor.space(.rest)
             }
             // On a wide screen (iPhone Duo open, landscape) one centred
             // column, not a button a screen wide (14 December 2026, review
@@ -396,21 +376,28 @@ struct HomeView: View {
             .frame(maxWidth: Self.widestColumn)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 20)
-            .padding(.top, spacing.topPadding)
-            .padding(.bottom, spacing.bottomPadding)
-            // The panel and the card change with one spring; with Reduce
-            // Motion, a short fade.
-            .animation(homeAnimation, value: listening.primary)
-            .animation(homeAnimation, value: isLive)
-            .animation(homeAnimation, value: showsCard)
-            // Show on Lock Screen leaving lets Continue Listening settle to
-            // the floor, the same way.
-            .animation(homeAnimation, value: model.isNowPlayingEnabled)
+            .animation(homeAnimation, value: shownNow)
         }
-        // The container's height is already inside the safe areas.
-        .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
-            viewportHeight = height
-        }
+        .scrollBounceBehavior(.basedOnSize)
+        .environment(\.compactHome, size.isShort)
+        .environment(\.songArtworkSize, size.artwork)
+    }
+
+    /// What Home shows, as far as it changes by itself: when any of it does,
+    /// Home moves to the new state with one animation (19 December 2026;
+    /// until then a new song only replaced the last).
+    private struct ShownNow: Equatable {
+        var primary: ListeningDevice?
+        var isLive, showsCard, showsLockScreenButton: Bool
+        var song, words, otherSong, otherWords: String?
+    }
+
+    private var shownNow: ShownNow {
+        let listening = listening, other = listening.secondarySession
+        return ShownNow(primary: listening.primary, isLive: isLive, showsCard: showsCard,
+                        showsLockScreenButton: !model.isNowPlayingEnabled,
+                        song: listening.primarySession?.track.key, words: phoneLeads ? listening.iPhone?.label : liveWording.text,
+                        otherSong: other?.track.key, otherWords: other.map { "\($0.label) \(connection.summary)" })
     }
 
     // MARK: Wider layouts (14 December 2026)
@@ -564,7 +551,6 @@ struct HomeView: View {
             }
         }
         .environment(\.compactHome, isLandscape)
-        .environment(\.homeSpacing, HomeSpacing(compact: isLandscape, extra: 0))
         // On its side and in Full Screen the song's lines open Apple Music
         // as they do upright (18 December 2026, Alistair: "like it does in
         // portrait"); a tap on a dimmed screen only brightens it, as
@@ -628,7 +614,7 @@ struct HomeView: View {
                     }
                 }
                 // The other device's session, as a row where there's room.
-                if !tightWide, !displayMode { wideSecondaryRow }
+                if !tightWide, !displayMode { otherSession }
                 if !phoneLeads, !model.isNowPlayingEnabled, !displayMode {
                     ShowOnLockScreenButton(enabled: attributes != nil && isLive, sessionIsActive: sessionIsActive)
                 }
@@ -687,19 +673,6 @@ struct HomeView: View {
         }
     }
 
-    /// The other device's session below Continue, on an iPad or an open
-    /// iPhone Duo: the same rows as the column's.
-    @ViewBuilder private var wideSecondaryRow: some View {
-        if phoneLeads, let mac = listening.mac {
-            MacSessionRow(session: mac, artwork: model.artwork, connection: connection,
-                          sameSongPosition: macSameSongPosition) { showsMacSession = true }
-                .transition(.opacity)
-        } else if !phoneLeads, let iPhone = listening.iPhone {
-            PhoneSessionRow(session: iPhone, artwork: phoneArtwork, sameSongPosition: phoneSameSongPosition) { showsPhoneSession = true }
-                .transition(.opacity)
-        }
-    }
-
     /// The end of the label's row: where there's no room for its row, or in
     /// Full Screen, the other device's session as a small button; Full
     /// Screen; and Settings, outside Full Screen, wherever there's no title
@@ -743,80 +716,58 @@ struct HomeView: View {
 
     // MARK: Layout
 
-    /// The title row, any banner, the Mac's card when it goes at the top,
-    /// and the player.
-    private var playerBlock: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HomeTitleRow(connection: connection, isDemo: isDemoLayout) { showsSettings = true }
-                .padding(.bottom, cardAtTop ? spacing.titleToCard : spacing.titleToSong)
-            if isDemoLayout { demoBanner.padding(.bottom, 20) }
-            if !model.isDemo, !onboarding.progress.snapshot.playerHasShown { finishSetupBanner.padding(.bottom, 20) }
-            if cardAtTop {
-                connectionCard
-                    .padding(.bottom, spacing.cardToPanel)
-                    .transition(.opacity)
-            }
-            if phoneLeads, let panel = phonePanel, let phoneAttributes {
-                // This iPhone's song in the Mac's song's place, in the same
-                // player (14 December 2026, unified Now Playing); Continue and
-                // the Mac's session are on the floor.
-                NowPlayingPanel(attributes: phoneAttributes, mode: .live, songActions: phoneSongActions, links: phoneLinks, phone: panel)
-                    .transition(.opacity)
-            } else {
-                NowPlayingPanel(attributes: attributes, mode: isLive ? .live : .lastKnown, songActions: songActions, links: macLinks,
-                                showUpNext: { showsUpNext = true },
-                                attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
-                                liveWording: liveWording, emptyMentionsPhone: phoneIsReadable && !isDemoLayout)
-                    .transition(.opacity)
-            }
-        }
-        .onGeometryChange(for: CGFloat.self) { [gaps = gaps(spacing).player] in $0.size.height - gaps } action: { playerBlockHeight = $0 }
+    /// The leading session's player, the Mac's or this iPhone's: one view for
+    /// both (14 December 2026, unified Now Playing), so when the music moves
+    /// between them what's the same stays still (19 December 2026).
+    private var player: some View {
+        let panel = phoneLeads && phoneAttributes != nil ? phonePanel : nil
+        return NowPlayingPanel(attributes: panel == nil ? attributes : phoneAttributes, mode: panel != nil || isLive ? .live : .lastKnown,
+                               songActions: panel == nil ? songActions : phoneSongActions, links: panel == nil ? macLinks : phoneLinks,
+                               showUpNext: { showsUpNext = true },
+                               attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
+                               liveWording: liveWording, emptyMentionsPhone: phoneIsReadable && !isDemoLayout, phone: panel)
     }
 
-    /// Continue Listening and the Lock Screen button, on the floor. Nothing
-    /// is reserved for a second Continue button: the zone grows upwards, so
-    /// the button just tapped stays under the finger.
-    private var continueZone: some View {
-        VStack(spacing: spacing.continueToSession) {
+    /// Continue Listening, the other device's session and the Lock Screen
+    /// button, on the floor.
+    private var floor: some View {
+        VStack(spacing: 0) {
             if isDemoLayout {
                 // Both directions need the real Mac's Music, so the demo only says what they do.
                 Notice(symbol: nil, title: nil,
                        text: "With Second Chair on your Mac, move what’s playing to Apple Music on this \(ThisDevice.name), and back again.",
                        button: nil, action: nil)
-            } else if phoneLeads {
-                continueArea
-                // The Mac's session, below this iPhone's: its player opens
-                // from here. Without a song, the Mac's card if it has one.
-                if let mac = listening.mac {
-                    MacSessionRow(session: mac, artwork: model.artwork, connection: connection,
-                                  sameSongPosition: macSameSongPosition) { showsMacSession = true }
-                        .transition(.opacity)
-                } else if showsCard {
-                    connectionCard.transition(.opacity)
-                }
             } else {
                 // Asleep, the Mac's last song can still continue here (review §11).
                 if showsContinueArea { continueArea }
-                // The Mac's leading: this iPhone's below, playing or paused,
-                // its player opening from here (14 December 2026, from review).
-                if let iPhone = listening.iPhone {
-                    PhoneSessionRow(session: iPhone, artwork: phoneArtwork, sameSongPosition: phoneSameSongPosition) {
-                        showsPhoneSession = true
-                    }
-                    .transition(.opacity)
-                }
+                otherSession
+                // Without a song on the Mac, its card if it has one.
+                if phoneLeads, listening.mac == nil, showsCard { connectionCard.transition(.arrive) }
                 // Only while the player is turned off (first run, or after
                 // Stop Showing): opening Second Chair already shows it again
                 // and asks iOS to put it first, so a Refresh here repeated
                 // that. Refresh and Stop Showing stay in Settings
-                // (Alistair, 23 November 2026).
-                if !model.isNowPlayingEnabled {
+                // (23 November 2026, from review).
+                if !phoneLeads, !model.isNowPlayingEnabled {
                     ShowOnLockScreenButton(enabled: attributes != nil && isLive, sessionIsActive: sessionIsActive)
-                        .transition(.opacity)
+                        .padding(.top, listening.iPhone == nil ? 0 : 12)
+                        .transition(.arrive)
                 }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { [gaps = gaps(spacing).floor] in $0.size.height - gaps } action: { continueZoneHeight = $0 }
+    }
+
+    /// The session that doesn't lead, below Continue, playing or paused: its
+    /// player opens from here (14 December 2026, from review).
+    @ViewBuilder private var otherSession: some View {
+        if phoneLeads, let mac = listening.mac {
+            MacSessionRow(session: mac, artwork: model.artwork, connection: connection,
+                          sameSongPosition: macSameSongPosition) { showsMacSession = true }
+                .transition(.arrive)
+        } else if !phoneLeads, let iPhone = listening.iPhone {
+            PhoneSessionRow(session: iPhone, artwork: phoneArtwork, sameSongPosition: phoneSameSongPosition) { showsPhoneSession = true }
+                .transition(.arrive)
+        }
     }
 
     /// Where this iPhone's song is, while the Mac has the same song (after a
@@ -891,7 +842,7 @@ struct HomeView: View {
     }
 
     private var connectionCard: some View {
-        ConnectionCard(macName: model.pairedMac?.name ?? "Your Mac", connection: connection, isDemo: isDemoLayout) {
+        ConnectionCard(macName: model.pairedMac?.name ?? "Your Mac", connection: connection, isDemo: isDemoLayout, isOnHome: true) {
             Task { await model.reconnect() }
         }
     }
@@ -909,57 +860,8 @@ struct HomeView: View {
     /// sheet, or on the floor when the Mac has no song.
     private var cardAtTop: Bool { showsCard && !cardInPanel && !phoneLeads }
 
-    /// The player shows its controls, which take the extra spacing.
+    /// The player shows its controls, which is what the wider layouts are for.
     private var showsControls: Bool { phoneLeads ? phoneAttributes != nil : attributes?.track != nil && isLive }
-
-    private struct SpacingInputs: Equatable {
-        var viewport, block, zone: CGFloat
-        var compact, accessibilitySize, controls: Bool
-    }
-
-    private var spacingInputs: SpacingInputs {
-        SpacingInputs(viewport: viewportHeight, block: playerBlockHeight, zone: continueZoneHeight, compact: compact,
-                      accessibilitySize: typeSize.isAccessibilitySize, controls: showsControls)
-    }
-
-    /// The gaps on screen now, with `spacing`.
-    private func gaps(_ spacing: HomeSpacing) -> HomeSpacing.Gaps {
-        spacing.gaps(volume: phoneLeads || attributes?.volume != nil, upNext: !phoneLeads,
-                     session: listening.secondarySession != nil)
-    }
-
-    /// A small share of the screen's spare height for the player's gaps, on
-    /// a tall screen at the usual text sizes; or the gaps closed as far as it
-    /// takes to fit a short one. Worked out from what's between the gaps, so
-    /// it settles at once and never feeds on itself.
-    private func updateSpacing() {
-        var extra: CGFloat = 0, closed: CGFloat = 0
-        if !typeSize.isAccessibilitySize, showsControls, viewportHeight > 0, !HomeSpacingOption.isFixed {
-            let plain = gaps(HomeSpacing(compact: compact))
-            let room = viewportHeight - playerBlockHeight - plain.player - plain.edges - spacing.minAboveContinue
-            if !compact {
-                extra = HomeSpacing.extra(spare: room - twoContinueActions - (listening.secondarySession != nil ? macRow : 0))
-            }
-            if continueZoneHeight > 0 {
-                // Whole points, so a fraction in the text's height changes nothing.
-                let over = max(continueZoneHeight + plain.floor - room, 0).rounded(.up)
-                closed = min(over / (plain.total - gaps(HomeSpacing(compact: compact, squeeze: 1)).total), 1)
-            }
-        }
-        if extra != extraSpacing || closed != squeeze {
-            #if DEBUG
-            print("PPROBE spacing viewport \(viewportHeight) block \(playerBlockHeight) zone \(continueZoneHeight)",
-                  "extra \(extraSpacing) → \(extra) squeeze \(squeeze) → \(closed)")
-            #endif
-            // With the panel's spring: the gaps follow the controls coming
-            // back, or a title taking another line.
-            withAnimation(spacingIsSet ? homeAnimation : nil) {
-                extraSpacing = extra
-                squeeze = closed
-            }
-        }
-        if viewportHeight > 0, playerBlockHeight > 0 { spacingIsSet = true }
-    }
 
     // MARK: State
 
@@ -1004,7 +906,10 @@ struct HomeView: View {
     /// This iPhone's song for the player, as the Mac's state is.
     private var phoneAttributes: MacPlaybackAttributes? {
         guard let session = listening.iPhone else { return nil }
-        return PhonePlayback.attributes(for: session, read: phone.nowPlaying, readAt: phone.readAt)
+        // The Mac's position, when it has the same song: where a hand-over
+        // picks it up, until Apple Music here has been read.
+        let movedAt = listening.mac?.track.isSameSong(as: session.track) == true ? attributes?.elapsed(at: Date()) : nil
+        return PhonePlayback.attributes(for: session, read: phone.nowPlaying, readAt: phone.readAt, movedAt: movedAt)
     }
 
     private var phonePanel: PhonePanel? {
@@ -1074,9 +979,7 @@ struct HomeView: View {
         }
     }
 
-    private var homeAnimation: Animation {
-        reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.45)
-    }
+    private var homeAnimation: Animation { .home(reduceMotion: reduceMotion) }
 
     // MARK: Listening (14 December 2026)
 

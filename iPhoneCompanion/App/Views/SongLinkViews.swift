@@ -47,25 +47,38 @@ struct SongLink<Label: View>: View {
                 label()
             }
             .buttonStyle(SongLinkButtonStyle())
+            // The same words, now a link: nothing to see change.
+            .transition(.identity)
         } else {
-            label()
+            label().transition(.identity)
         }
     }
 }
 
 /// The artwork as a link to where the music plays from, with the song's
-/// links in its menu.
+/// links in its menu. One view whether or not there's a link yet, so one
+/// song's cover becomes the next's (19 December 2026).
 struct LinkedArtwork<Content: View>: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.songLinkSurface) private var surface
     @Environment(\.artworkLinksEnabled) private var enabled
     let links: SongLinks?
     let trackID: String?
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        if enabled, let links, let trackID, links.trackID == trackID, !links.offer.targets.isEmpty {
-            SongLink(links: links, trackID: trackID, target: .artwork, label: content)
-                .contextMenu { SongLinkMenu(links: links, trackID: trackID) }
+        if let links {
+            let linked = enabled && trackID != nil && links.trackID == trackID && !links.offer.targets.isEmpty
+            Button {
+                guard let trackID else { return }
+                Task { await links.open(.artwork, expecting: trackID, from: surface, with: openURL) }
+            } label: {
+                content()
+            }
+            .buttonStyle(SongLinkButtonStyle())
+            .disabled(!linked || !links.offers(.artwork, for: trackID))
+            // Empty, there's no menu.
+            .contextMenu { if linked, let trackID { SongLinkMenu(links: links, trackID: trackID) } }
         } else {
             content()
         }

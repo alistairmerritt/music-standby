@@ -18,10 +18,10 @@ import Testing
 
     private func options(mac: DeviceSession?, phone: DeviceSession?, primary: ListeningDevice, macIsLive: Bool = true,
                          macAwayReason: String? = nil, blocked: Bool = false, needsAppleMusic: Bool = false,
-                         queueHasIt: Bool = true, noCatalogID: Bool = false, for device: ListeningDevice? = nil) -> ContinueOptions {
+                         queueHasIt: Bool = true, noCatalogID: Bool = false, firstTime: Bool = false, for device: ListeningDevice? = nil) -> ContinueOptions {
         .make(.init(listening: ListeningState(mac: mac, iPhone: phone, primary: primary), macIsLive: macIsLive,
                     macAwayReason: macAwayReason, blocked: blocked, needsAppleMusic: needsAppleMusic,
-                    macSongHasNoCatalogID: noCatalogID, macQueueHasPhoneSong: queueHasIt), for: device)
+                    macSongHasNoCatalogID: noCatalogID, macQueueHasPhoneSong: queueHasIt, isFirstTime: firstTime), for: device)
     }
 
     // MARK: Play resumes, Continue transfers
@@ -42,10 +42,9 @@ import Testing
         #expect(paused.actions.map(\.title) == ["Open in Apple Music", "Continue on Mac"])
     }
 
-    /// Open in Apple Music above Continue, which stays the prominent one
-    /// (15 December 2026, from review: it was under Continue on Mac; 19
-    /// December 2026: above Continue on iPhone too).
-    @Test func openInAppleMusicIsAboveContinueWhichStaysProminent() {
+    /// Open in Apple Music with either song, and Continue the prominent one
+    /// while it can be used (19 December 2026).
+    @Test func openInAppleMusicIsWithContinueWhichStaysProminent() {
         for phonePlayback in [DevicePlayback.playing, .paused] {
             for primary in [ListeningDevice.iPhone, .mac] {
                 let o = options(mac: mac(.paused), phone: phone(phonePlayback), primary: primary, for: .iPhone)
@@ -61,15 +60,87 @@ import Testing
         }
     }
 
-    /// Under the Mac's song, Open in Apple Music is always there, and never
-    /// the prominent one: with nothing to continue it stays a link, as
-    /// opening a page asks nothing of the Mac (19 December 2026).
-    @Test func underTheMacsSongOpenInAppleMusicStaysALink() {
+    /// Under the song of a Mac that answers, Open in Apple Music is always
+    /// there, and a link: with nothing to continue, the Mac's controls are
+    /// what there is to use (19 December 2026).
+    @Test func underALiveMacsSongOpenInAppleMusicStaysALink() {
         let samesong = options(mac: mac(.playing), phone: phone(.playing, lowSun), primary: .mac)
-        let lost = options(mac: mac(.paused, freshness: .unavailable(.lost)), phone: nil, primary: .mac, macIsLive: false)
         let blocked = options(mac: mac(.paused), phone: nil, primary: .mac, blocked: true)
-        for o in [samesong, lost, blocked] {
+        for o in [samesong, blocked] {
             #expect(o.actions == [.openMusic] && o.prominent == nil && o.isEnabled(.openMusic))
+        }
+    }
+
+    /// Under the last song of a Mac that's closed or out of reach, it's the
+    /// one thing that can be done, so it's the prominent one (19 December
+    /// 2026, from review). Asleep, Continue still works, and is.
+    @Test func underALostMacsLastSongOpenInAppleMusicIsProminent() {
+        for away in [MacAway.quit, .lost] {
+            let o = ContinueOptions.make(.init(listening: ListeningState(mac: mac(.paused, freshness: .unavailable(away)), iPhone: nil,
+                                                                         primary: .mac),
+                                               macIsLive: false, macAway: away))
+            #expect(o.actions == [.openMusic] && o.prominent == .openMusic)
+        }
+    }
+
+    /// The prominent button always works, whatever the two devices are doing.
+    @Test func theProminentOneCanAlwaysBeUsed() {
+        for away in [nil, MacAway.asleep, .quit, .lost] {
+            for macSession in [nil, mac(.playing), mac(.paused), mac(.paused, rooftop)] {
+                for phoneSession in [nil, phone(.playing), phone(.paused), phone(.playing, lowSun)] {
+                    for (blocked, needsAppleMusic) in [(false, false), (true, false), (false, true)] {
+                        for device in [ListeningDevice.mac, .iPhone] {
+                            let o = ContinueOptions.make(.init(listening: ListeningState(mac: macSession, iPhone: phoneSession, primary: device),
+                                                               macIsLive: away == nil, macAway: away, blocked: blocked,
+                                                               needsAppleMusic: needsAppleMusic), for: device)
+                            if let prominent = o.prominent { #expect(o.isEnabled(prominent) && o.actions.contains(prominent)) }
+                            // With the Mac away there's always one.
+                            if away != nil, !o.actions.isEmpty { #expect(o.prominent != nil) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: The words shown
+
+    /// Continue says what it does; the words are for what it can't (19
+    /// December 2026, from review).
+    @Test func anOrdinaryHandOverNeedsNoWords() {
+        #expect(options(mac: mac(.playing), phone: phone(.paused), primary: .mac).explanations.isEmpty)
+        #expect(options(mac: mac(.playing), phone: nil, primary: .mac, noCatalogID: true).explanations.isEmpty)
+        #expect(options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone).explanations.isEmpty)
+        // The same song on the Mac already: it isn't replaced.
+        #expect(options(mac: mac(.playing, rooftop), phone: phone(.paused), primary: .iPhone).explanations.isEmpty)
+    }
+
+    @Test func theFirstHandOverIsExplainedInFull() {
+        let here = options(mac: mac(.playing), phone: phone(.paused), primary: .mac, firstTime: true)
+        #expect(here.explanations[.macToPhone] == "Plays this song here from the same point.\nYour Mac will pause.")
+        let there = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone, queueHasIt: false, firstTime: true)
+        #expect(there.explanations[.phoneToMac] == there.captions[.phoneToMac])
+        #expect(there.explanations[.openMusic] == nil)
+    }
+
+    @Test func whatTheButtonCantSayIsSaid() {
+        let replacing = options(mac: mac(.playing), phone: phone(.playing), primary: .mac)
+        #expect(replacing.explanations[.macToPhone] == "Replaces what’s playing on this iPhone.\nYour Mac will pause.")
+        let replacingThere = options(mac: mac(.playing), phone: phone(.playing), primary: .iPhone)
+        #expect(replacingThere.explanations[.phoneToMac] == "Replaces what’s playing on your Mac.\nYour iPhone will pause.")
+        let station = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone, queueHasIt: false)
+        #expect(station.explanations[.phoneToMac] == "If your Mac can’t play this playlist or album,\nit plays the song’s station.")
+        let away = options(mac: mac(.paused, freshness: .unavailable(.lost)), phone: phone(.playing), primary: .iPhone,
+                           macIsLive: false, macAwayReason: "Your Mac isn’t available right now.")
+        #expect(away.explanations[.phoneToMac] == "Your Mac isn’t available right now.")
+        // The card with the song has said the Mac is asleep; VoiceOver's hint says it again.
+        for (session, words) in [(nil, "This song plays here from where it stopped."),
+                                 (phone(.playing), "This song plays here from where it stopped.\nIt replaces what’s playing on this iPhone.")] {
+            let asleep = ContinueOptions.make(.init(listening: ListeningState(mac: mac(.paused, freshness: .unavailable(.asleep)), iPhone: session,
+                                                                              primary: .mac),
+                                                    macIsLive: false, macAway: .asleep))
+            #expect(asleep.explanations[.macToPhone] == words)
+            #expect(asleep.captions[.macToPhone]?.hasPrefix("Your Mac is asleep. ") == true)
         }
     }
 
@@ -95,10 +166,10 @@ import Testing
         let replacing = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone, for: .mac)
         #expect(replacing.confirmations[.macToPhone]?.title == "Replace “Rooftop Season” on this iPhone with “Low Sun”?")
         // The Mac's last-known song, out of reach: nothing may send a
-        // command, so only Apple Music opens.
+        // command, so only Apple Music opens, and it's the one to tap.
         let lost = options(mac: mac(.paused, freshness: .unavailable(.lost)), phone: phone(.paused), primary: .iPhone,
                            macIsLive: false, for: .mac)
-        #expect(lost.actions == [.openMusic] && lost.prominent == nil)
+        #expect(lost.actions == [.openMusic] && lost.prominent == .openMusic)
     }
 
     /// Both paused on different songs, either one in front: the song shown
@@ -141,7 +212,7 @@ import Testing
         #expect(o.actions == [.openMusic, .phoneToMac])
         #expect(o.prominent == .phoneToMac)
         #expect(o.captions[.openMusic] == nil, "no “Pause, skip and more are in Apple Music.”")
-        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac from the same point. Your iPhone will pause.")
+        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac from the same point.\nYour iPhone will pause.", "the pause on its own line, as the Mac's")
     }
 
     @Test func withTheMacAwayOpenInAppleMusicIsTheOneToTap() {
@@ -165,7 +236,7 @@ import Testing
 
     @Test func aStationFallbackIsSaid() {
         let o = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone, queueHasIt: false)
-        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station. Your iPhone will pause.")
+        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station.\nYour iPhone will pause.")
     }
 
     // MARK: The Mac leads
