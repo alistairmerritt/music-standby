@@ -173,7 +173,7 @@ import Testing
     @Test func macPlayingOpenInAppleMusicThenContinueOnIPhone() {
         let o = options(mac: mac(.playing), phone: phone(.paused), primary: .mac)
         #expect(o.actions == [.openMusic, .macToPhone] && o.prominent == .macToPhone)
-        #expect(o.captions[.macToPhone] == "Plays this song here from the same point. Your Mac will pause.")
+        #expect(o.captions[.macToPhone] == "Plays this song here from the same point.\nYour Mac will pause.", "the Mac's pause on its own line")
     }
 
     @Test func nothingToMoveWhenTheIPhoneAlreadyPlaysTheMacsSong() {

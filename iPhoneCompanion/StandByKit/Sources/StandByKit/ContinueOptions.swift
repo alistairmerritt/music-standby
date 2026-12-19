@@ -194,15 +194,17 @@ public struct ContinueOptions: Equatable, Sendable {
     static func caption(for action: ContinueAction, context: Context, macPlaying: Bool, phonePlaying: Bool) -> String? {
         switch action {
         case .macToPhone:
+            // On a line of its own (19 December 2026, from review).
+            let macWillPause = macPlaying ? "\nYour Mac will pause." : ""
             if !context.macIsLive {
                 return "Your Mac is asleep. This song plays here from where it stopped."
                     + (phonePlaying ? " It replaces what’s playing on this \(ThisDevice.name)." : "")
             }
-            if phonePlaying { return "Replaces what’s playing on this \(ThisDevice.name)." + (macPlaying ? " Your Mac will pause." : "") }
+            if phonePlaying { return "Replaces what’s playing on this \(ThisDevice.name)." + macWillPause }
             return (context.macSongHasNoCatalogID
                 ? "Finds this song in Apple Music and plays it here from the same point."
                 : "Plays this song here from the same point.")
-                + (macPlaying ? " Your Mac will pause." : "")
+                + macWillPause
         case .phoneToMac:
             if !context.macIsLive { return context.macAwayReason ?? "Your Mac isn’t available right now." }
             let iPhoneWillPause = phonePlaying ? " Your \(ThisDevice.name) will pause." : ""
