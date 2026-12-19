@@ -180,15 +180,38 @@ public enum SongIdentity {
 
     /// A title without what versions add to it: "Song (Live)", "Song [2011
     /// Remaster]" and "Song - Remastered" are all "song".
+    ///
+    /// A title that's all in brackets, as "(Song)" or "[Untitled] (Live)",
+    /// keeps the words of its first bracketed part: "song", "untitled".
+    /// Set aside like the rest, nothing was left of it, so a song called that
+    /// never matched itself and its links said "Not Available" (19 December
+    /// 2026). A title of only brackets and spaces is compared whole.
     public static func core(_ title: String) -> String {
-        var text = fold(title)
+        let folded = fold(title)
+        var text = folded
         for (open, close) in [("(", ")"), ("[", "]")] {
             while let start = text.range(of: open), let end = text.range(of: close, range: start.upperBound..<text.endIndex) {
                 text.removeSubrange(start.lowerBound..<end.upperBound)
             }
         }
         if let dash = text.range(of: " - ") { text = String(text[..<dash.lowerBound]) }
-        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let stripped = words(text)
+        if !stripped.isEmpty { return stripped }
+        let first = firstBracketedPart(of: folded)
+        return first.isEmpty ? words(folded) : first
+    }
+
+    private static func words(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// The words inside a title's first "(…)" or "[…]".
+    private static func firstBracketedPart(of text: String) -> String {
+        guard let start = text.firstIndex(where: { $0 == "(" || $0 == "[" }) else { return "" }
+        let close: Character = text[start] == "(" ? ")" : "]"
+        let inside = text[text.index(after: start)...]
+        guard let end = inside.firstIndex(of: close) else { return "" }
+        return words(String(inside[..<end]))
     }
 
     /// Whether a catalogue ID still names the song shown: the titles match,
