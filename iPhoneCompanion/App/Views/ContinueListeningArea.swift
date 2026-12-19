@@ -290,10 +290,14 @@ struct ContinueListeningArea: View {
     }
 
     /// Continue first and Apple Music's symbol after it, as before: "above"
-    /// is for the column (15 December 2026).
+    /// is for the column (15 December 2026). Not under the Mac's song, whose
+    /// row ends with Up Next: a fourth button took Continue off the middle,
+    /// and a tap on the title opens the song too (19 December 2026, from
+    /// review).
     private func inlineButtons(_ options: ContinueOptions, short: Bool) -> some View {
-        HStack(spacing: 10) {
-            ForEach(options.actions.filter { $0 != .openMusic } + options.actions.filter { $0 == .openMusic }, id: \.slot) { action in
+        let link = shown?.device == .iPhone ? options.actions.filter { $0 == .openMusic } : []
+        return HStack(spacing: 10) {
+            ForEach(options.actions.filter { $0 != .openMusic } + link, id: \.slot) { action in
                 button(action, options: options, short: short)
             }
         }

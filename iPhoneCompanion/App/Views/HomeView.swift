@@ -650,9 +650,9 @@ struct HomeView: View {
         .transition(.opacity)
     }
 
-    /// An iPhone on its side: Add to Library, Continue, Open in Apple Music,
-    /// and under the Mac's song Up Next, in one centred row of small glass
-    /// buttons.
+    /// An iPhone on its side: Add to Library, Continue, and Up Next under the
+    /// Mac's song or Open in Apple Music under this iPhone's, in one centred
+    /// row of small glass buttons.
     /// The row's buttons are one height and sit on its floor: 36 points to
     /// the eye, as Full Screen's arrows, in 44 to the finger. Up Next stays
     /// in Full Screen so the row stays balanced (14 December 2026, from
@@ -661,18 +661,13 @@ struct HomeView: View {
         let height: CGFloat = 36
         return HStack(alignment: .bottom, spacing: 10) {
             landscapeLibraryButton(diameter: height)
-            if showsContinueArea {
+            if phoneLeads || isLive || macAway == .asleep {
                 // Given the row's room, not its own: it picks words that fit.
                 continueArea
                     .environment(\.continueButtonHeight, height)
             }
             if !phoneLeads, isLive {
-                // After Open in Apple Music, another circle: each is drawn
-                // narrower than its 44 points to the finger, so the two sit
-                // as far apart to the eye as the row's other neighbours
-                // (19 December 2026).
                 RoundGlassButton(symbol: "list.bullet", label: "Up Next", diameter: height) { showsUpNext = true }
-                    .padding(.leading, -(44 - height) / 2)
             }
         }
         .frame(maxWidth: .infinity)
