@@ -603,7 +603,7 @@ struct HomeView: View {
         // Home is: as tall as the artwork, unless they need more.
         return FootAnchoredStack(minHeight: minHeight, minGap: isLandscape ? 14 : 28) {
             widePanel(wide)
-            VStack(spacing: 14) {
+            VStack(spacing: 0) {
                 HStack(alignment: .continueMiddle, spacing: 12) {
                     if showsContinueArea { continueArea }
                     // The Mac's Up Next beside Continue where there's no room
@@ -617,6 +617,7 @@ struct HomeView: View {
                 if !tightWide, !displayMode { otherSession }
                 if !phoneLeads, !model.isNowPlayingEnabled, !displayMode {
                     ShowOnLockScreenButton(enabled: attributes != nil && isLive, sessionIsActive: sessionIsActive)
+                        .padding(.top, listening.iPhone == nil || tightWide ? 0 : 14)
                 }
             }
         }

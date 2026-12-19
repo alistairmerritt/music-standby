@@ -18,10 +18,10 @@ import Testing
 
     private func options(mac: DeviceSession?, phone: DeviceSession?, primary: ListeningDevice, macIsLive: Bool = true,
                          macAwayReason: String? = nil, blocked: Bool = false, needsAppleMusic: Bool = false,
-                         queueHasIt: Bool = true, noCatalogID: Bool = false, firstTime: Bool = false, for device: ListeningDevice? = nil) -> ContinueOptions {
+                         queueHasIt: Bool = true, noCatalogID: Bool = false, for device: ListeningDevice? = nil) -> ContinueOptions {
         .make(.init(listening: ListeningState(mac: mac, iPhone: phone, primary: primary), macIsLive: macIsLive,
                     macAwayReason: macAwayReason, blocked: blocked, needsAppleMusic: needsAppleMusic,
-                    macSongHasNoCatalogID: noCatalogID, macQueueHasPhoneSong: queueHasIt, isFirstTime: firstTime), for: device)
+                    macSongHasNoCatalogID: noCatalogID, macQueueHasPhoneSong: queueHasIt), for: device)
     }
 
     // MARK: Play resumes, Continue transfers
@@ -103,45 +103,20 @@ import Testing
         }
     }
 
-    // MARK: The words shown
+    // MARK: What VoiceOver says
 
-    /// Continue says what it does; the words are for what it can't (19
-    /// December 2026, from review).
-    @Test func anOrdinaryHandOverNeedsNoWords() {
-        #expect(options(mac: mac(.playing), phone: phone(.paused), primary: .mac).explanations.isEmpty)
-        #expect(options(mac: mac(.playing), phone: nil, primary: .mac, noCatalogID: true).explanations.isEmpty)
-        #expect(options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone).explanations.isEmpty)
-        // The same song on the Mac already: it isn't replaced.
-        #expect(options(mac: mac(.playing, rooftop), phone: phone(.paused), primary: .iPhone).explanations.isEmpty)
-    }
-
-    @Test func theFirstHandOverIsExplainedInFull() {
-        let here = options(mac: mac(.playing), phone: phone(.paused), primary: .mac, firstTime: true)
-        #expect(here.explanations[.macToPhone] == "Plays this song here from the same point.\nYour Mac will pause.")
-        let there = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone, queueHasIt: false, firstTime: true)
-        #expect(there.explanations[.phoneToMac] == there.captions[.phoneToMac])
-        #expect(there.explanations[.openMusic] == nil)
-    }
-
-    @Test func whatTheButtonCantSayIsSaid() {
-        let replacing = options(mac: mac(.playing), phone: phone(.playing), primary: .mac)
-        #expect(replacing.explanations[.macToPhone] == "Replaces what’s playing on this iPhone.\nYour Mac will pause.")
-        let replacingThere = options(mac: mac(.playing), phone: phone(.playing), primary: .iPhone)
-        #expect(replacingThere.explanations[.phoneToMac] == "Replaces what’s playing on your Mac.\nYour iPhone will pause.")
-        let station = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone, queueHasIt: false)
-        #expect(station.explanations[.phoneToMac] == "If your Mac can’t play this playlist or album,\nit plays the song’s station.")
-        let away = options(mac: mac(.paused, freshness: .unavailable(.lost)), phone: phone(.playing), primary: .iPhone,
-                           macIsLive: false, macAwayReason: "Your Mac isn’t available right now.")
-        #expect(away.explanations[.phoneToMac] == "Your Mac isn’t available right now.")
-        // The card with the song has said the Mac is asleep; VoiceOver's hint says it again.
-        for (session, words) in [(nil, "This song plays here from where it stopped."),
-                                 (phone(.playing), "This song plays here from where it stopped.\nIt replaces what’s playing on this iPhone.")] {
-            let asleep = ContinueOptions.make(.init(listening: ListeningState(mac: mac(.paused, freshness: .unavailable(.asleep)), iPhone: session,
-                                                                              primary: .mac),
-                                                    macIsLive: false, macAway: .asleep))
-            #expect(asleep.explanations[.macToPhone] == words)
-            #expect(asleep.captions[.macToPhone]?.hasPrefix("Your Mac is asleep. ") == true)
-        }
+    /// Nothing on Home spells a hand-over out (20 December 2026, from
+    /// review), so the hint has all of it.
+    @Test func theHintSaysWhatIsReplacedAndWhatPauses() {
+        let here = options(mac: mac(.playing), phone: phone(.playing), primary: .mac)
+        #expect(here.captions[.macToPhone] == "Replaces what’s playing on this iPhone. Your Mac will pause.")
+        let there = options(mac: mac(.playing), phone: phone(.playing), primary: .iPhone)
+        #expect(there.captions[.phoneToMac] == "Replaces what’s playing on your Mac. Your iPhone will pause.")
+        let asleep = ContinueOptions.make(.init(listening: ListeningState(mac: mac(.paused, freshness: .unavailable(.asleep)), iPhone: phone(.playing),
+                                                                          primary: .mac),
+                                                macIsLive: false, macAway: .asleep))
+        #expect(asleep.captions[.macToPhone]
+            == "Your Mac is asleep. This song plays here from where it stopped. It replaces what’s playing on this iPhone.")
     }
 
     @Test func bothPausedOnDifferentSongsSaysWhatMoves() {
@@ -212,7 +187,7 @@ import Testing
         #expect(o.actions == [.openMusic, .phoneToMac])
         #expect(o.prominent == .phoneToMac)
         #expect(o.captions[.openMusic] == nil, "no “Pause, skip and more are in Apple Music.”")
-        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac from the same point.\nYour iPhone will pause.", "the pause on its own line, as the Mac's")
+        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac from the same point. Your iPhone will pause.")
     }
 
     @Test func withTheMacAwayOpenInAppleMusicIsTheOneToTap() {
@@ -236,7 +211,7 @@ import Testing
 
     @Test func aStationFallbackIsSaid() {
         let o = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone, queueHasIt: false)
-        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station.\nYour iPhone will pause.")
+        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station. Your iPhone will pause.")
     }
 
     // MARK: The Mac leads
@@ -244,7 +219,7 @@ import Testing
     @Test func macPlayingOpenInAppleMusicThenContinueOnIPhone() {
         let o = options(mac: mac(.playing), phone: phone(.paused), primary: .mac)
         #expect(o.actions == [.openMusic, .macToPhone] && o.prominent == .macToPhone)
-        #expect(o.captions[.macToPhone] == "Plays this song here from the same point.\nYour Mac will pause.", "the Mac's pause on its own line")
+        #expect(o.captions[.macToPhone] == "Plays this song here from the same point. Your Mac will pause.")
     }
 
     @Test func nothingToMoveWhenTheIPhoneAlreadyPlaysTheMacsSong() {

@@ -40,7 +40,7 @@ struct HomeSpace: Equatable {
     static let upNext = HomeSpace(25, least: 8, most: 38)
     /// What's playing to what can be done with it: the widest, as the
     /// screen's spare height goes here.
-    static let rest = HomeSpace(6, least: 4, most: .infinity)
+    static let rest = HomeSpace(28, least: 8, most: .infinity)
     /// Under the last part.
     static let foot = HomeSpace(14, least: 4, most: 20)
 
