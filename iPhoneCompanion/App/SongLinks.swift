@@ -136,31 +136,83 @@ final class SongLinks {
             return go(playlist.url, with: openURL)
         }
         guard let match else { return }
+        switch await page(target, of: track, match: match) {
+        case .page(let url):
+            linksLog.debug("opening the song's \(target.rawValue, privacy: .public) page")
+            go(url, with: openURL)
+        case .artists(let artists):
+            artistChoice = ArtistChoice(songTitle: track.title, artists: artists, surface: surface)
+        case .notReached:
+            say(SongLinkWords.notReached)
+        case .notAvailable(let targets):
+            markUnavailable(targets, for: trackID)
+            say(SongLinkWords.notAvailable)
+        }
+    }
+
+    /// Open in Apple Music, under the player (19 December 2026):
+    /// the song, as a tap on its title opens it. When the song can't be
+    /// opened (nothing identifies it, Apple Music doesn't have it, or
+    /// Apple Music couldn't be asked), Apple Music itself opens instead,
+    /// with no notice: the button says it opens Apple Music, so it never
+    /// does nothing.
+    ///
+    /// In the moment after the song changes, before `follow` has run, the
+    /// song's catalogue ID is enough, as it is for `follow`.
+    func openInAppleMusic(with openURL: OpenURLAction) async {
+        if let trackID, let track {
+            if match == nil, let id = track.catalogID, MusicAuthorization.currentStatus == .authorized {
+                match = .identified(id)
+                update()
+            }
+            if offer.offers(.song), let match {
+                switch await page(.song, of: track, match: match) {
+                case .page(let url):
+                    linksLog.debug("opening the song's page")
+                    return go(url, with: openURL)
+                case .notAvailable(let targets):
+                    markUnavailable(targets, for: trackID)
+                case .artists, .notReached:
+                    break
+                }
+            }
+        }
+        linksLog.debug("opening Apple Music: the song couldn't be opened")
+        #if DEBUG
+        if demo { return say("Opens Apple Music", for: 6) }
+        #endif
+        openURL(SystemMusicPhonePlayer.appURL)
+    }
+
+    /// What a tap on `target` finds in Apple Music for the song.
+    private enum Found {
+        case page(URL)
+        /// A song by several artists, for their choice.
+        case artists([LinkedArtist])
+        /// Apple Music couldn't be asked.
+        case notReached
+        /// Apple Music doesn't have these for the song.
+        case notAvailable(Set<SongLinkTarget>)
+    }
+
+    private func page(_ target: SongLinkTarget, of track: TrackMetadata, match: SongCatalogMatch) async -> Found {
         let fetched: SongLinkDetails??
         #if DEBUG
         fetched = demo ? Self.demoDetails(for: track) : await self.fetched(match.id)
         #else
         fetched = await self.fetched(match.id)
         #endif
-        guard case .some(let answer) = fetched else {
-            return say(SongLinkWords.notReached)
-        }
+        guard case .some(let answer) = fetched else { return .notReached }
         // Apple Music has no such song now, or the ID names another song
         // (a stale ID): nothing of it opens.
         guard let found = answer, SongIdentity.plausiblySame(shownTitle: track.title, catalogTitle: found.title) || match.isSearched else {
-            markUnavailable([.song, .album, .artwork, .artist], for: trackID)
-            return say(SongLinkWords.notAvailable)
+            return .notAvailable([.song, .album, .artwork, .artist])
         }
-        if target == .artist, found.artists.count > 1 {
-            artistChoice = ArtistChoice(songTitle: track.title, artists: found.artists, surface: surface)
-            return
-        }
+        if target == .artist, found.artists.count > 1 { return .artists(found.artists) }
         guard let url = found.url(for: target) else {
-            markUnavailable(target == .album || target == .artwork ? [.album, .artwork] : [target], for: trackID)
-            return say(SongLinkWords.notAvailable)
+            return .notAvailable(target == .album || target == .artwork ? [.album, .artwork] : [target])
         }
-        linksLog.debug("opening the song's \(target.rawValue, privacy: .public) page")
-        go(url, with: openURL)
+        return .page(url)
     }
 
     func open(_ artist: LinkedArtist, with openURL: OpenURLAction) {

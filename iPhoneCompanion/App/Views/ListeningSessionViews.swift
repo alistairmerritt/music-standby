@@ -271,8 +271,8 @@ struct MacSessionSheet: View {
     let attentionCard: AnyView?
     /// Each tap on the transport (`NowPlayingPanel.onTransport`).
     var onTransport: ((CommandKind) -> Void)? = nil
-    /// Continue on iPhone for the Mac's song, under its player, as on Home
-    /// (14 December 2026, from review).
+    /// Open in Apple Music and Continue on iPhone for the Mac's song, under
+    /// its player, as on Home (14 and 19 December 2026, from review).
     var continueArea: AnyView? = nil
     @State private var showsUpNext = false
 
@@ -293,7 +293,7 @@ struct MacSessionSheet: View {
 /// This iPhone's player in a sheet, while the Mac's session leads: the same
 /// panel Home shows when this iPhone leads (its transport, progress, the
 /// system's volume and Add to Library; iOS doesn't let an app read Music's
-/// Up Next), then Continue on Mac and Open Apple Music (14 December 2026,
+/// Up Next), then Open in Apple Music and Continue on Mac (14 December 2026,
 /// from review).
 struct PhoneSessionSheet: View {
     let attributes: MacPlaybackAttributes?

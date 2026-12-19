@@ -464,7 +464,7 @@ struct HomeView: View {
                         .transition(.opacity)
                 }
                 if stacked {
-                    let art = min(width, height * 0.36, 560)
+                    let art = min(width, stackedArtwork(height: height), 560)
                     VStack(spacing: 32) {
                         wideArtwork(size: art, linked: true)
                         widePlayerColumn(minHeight: 0)
@@ -589,6 +589,21 @@ struct HomeView: View {
         .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
     }
 
+    /// The artwork above the player, upright on an iPad: 0.36 of the height,
+    /// or less where the Mac's column, with Up Next, Open in Apple Music and
+    /// the other device's row, would then run off the foot (19 December
+    /// 2026: an iPad mini's and an 11-inch iPad's row did). The same
+    /// whichever device leads, so a hand-over doesn't resize it. Where the
+    /// column can't fit at any sensible size, as on an open iPhone Duo, it
+    /// scrolls and the artwork keeps its size.
+    private func stackedArtwork(height: CGFloat) -> CGFloat {
+        let full = height * 0.36
+        // The column, the gap above it and a margin at the foot, in points.
+        let left = height - 690
+        guard !displayMode, left >= height * 0.27 else { return full }
+        return min(full, left)
+    }
+
     /// The player as a column: its label row, the song, the controls, then
     /// Continue Listening and the other device's session at the foot.
     private func widePlayerColumn(minHeight: CGFloat) -> some View {
@@ -599,14 +614,13 @@ struct HomeView: View {
         return FootAnchoredStack(minHeight: minHeight, minGap: isLandscape ? 14 : 28) {
             widePanel(wide)
             VStack(spacing: 14) {
-                HStack(alignment: .top, spacing: 12) {
-                    if phoneLeads || isLive || macAway == .asleep { continueArea }
+                HStack(alignment: .continueMiddle, spacing: 12) {
+                    if showsContinueArea { continueArea }
                     // The Mac's Up Next beside Continue where there's no room
-                    // for its line, as Open Apple Music is beside Continue on
+                    // for its line, as Open in Apple Music is beside Continue on
                     // Mac (14 December 2026).
                     if tightWide, !displayMode, !phoneLeads, isLive {
                         RoundGlassButton(symbol: "list.bullet", label: "Up Next") { showsUpNext = true }
-                            .padding(.top, 3)
                     }
                 }
                 // The other device's session, as a row where there's room.
@@ -636,8 +650,9 @@ struct HomeView: View {
         .transition(.opacity)
     }
 
-    /// An iPhone on its side: Add to Library, Continue, and Up Next or Open
-    /// Apple Music, in one centred row of small glass buttons.
+    /// An iPhone on its side: Add to Library, Continue, Open in Apple Music,
+    /// and under the Mac's song Up Next, in one centred row of small glass
+    /// buttons.
     /// The row's buttons are one height and sit on its floor: 36 points to
     /// the eye, as Full Screen's arrows, in 44 to the finger. Up Next stays
     /// in Full Screen so the row stays balanced (14 December 2026, from
@@ -646,13 +661,18 @@ struct HomeView: View {
         let height: CGFloat = 36
         return HStack(alignment: .bottom, spacing: 10) {
             landscapeLibraryButton(diameter: height)
-            if phoneLeads || isLive || macAway == .asleep {
+            if showsContinueArea {
                 // Given the row's room, not its own: it picks words that fit.
                 continueArea
                     .environment(\.continueButtonHeight, height)
             }
             if !phoneLeads, isLive {
+                // After Open in Apple Music, another circle: each is drawn
+                // narrower than its 44 points to the finger, so the two sit
+                // as far apart to the eye as the row's other neighbours
+                // (19 December 2026).
                 RoundGlassButton(symbol: "list.bullet", label: "Up Next", diameter: height) { showsUpNext = true }
+                    .padding(.leading, -(44 - height) / 2)
             }
         }
         .frame(maxWidth: .infinity)
@@ -777,7 +797,7 @@ struct HomeView: View {
                 }
             } else {
                 // Asleep, the Mac's last song can still continue here (review §11).
-                if isLive || macAway == .asleep { continueArea }
+                if showsContinueArea { continueArea }
                 // The Mac's leading: this iPhone's below, playing or paused,
                 // its player opening from here (14 December 2026, from review).
                 if let iPhone = listening.iPhone {
@@ -827,12 +847,24 @@ struct HomeView: View {
     /// Continue Listening for the song that leads.
     private var continueArea: some View { continueArea(for: nil) }
 
+    /// Whether Home shows it: under this iPhone's song always; under the
+    /// Mac's while it can be asked, or asleep, when its last song can still
+    /// continue here (review §11). Under the last song of a Mac that's
+    /// closed or out of reach, Open in Apple Music alone (19 December 2026).
+    private var showsContinueArea: Bool {
+        phoneLeads || isLive || macAway == .asleep || listening.mac != nil
+    }
+
     /// Continue Listening for `device`'s song, or the one that leads: one
     /// runner for both, so only one hand-over runs at a time.
     private func continueArea(for device: ListeningDevice?) -> some View {
         ContinueListeningArea(runner: runner, listening: listening, device: device, macIsLive: isLive, macAwayReason: macAwayReason,
                               macAway: macAway, status: continueListening, allowAppleMusic: allowAppleMusic,
-                              setUp: { onboarding.resume(.continueMusic) })
+                              setUp: { onboarding.resume(.continueMusic) },
+                              openInMusic: { device in
+                                  // The song of the session the button is under, as its title's link.
+                                  await (device == .mac ? macLinks : phoneLinks).openInAppleMusic(with: openURL)
+                              })
     }
 
     /// Why the Mac said it went, while it's away.
