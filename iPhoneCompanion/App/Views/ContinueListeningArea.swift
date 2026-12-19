@@ -36,7 +36,7 @@ final class ContinueListeningRun {
 }
 
 private extension ContinueAction {
-    /// The button's place: one for Continue, either way, and one for Open
+    /// The button's place: one for Continue, either way, and one for Open in
     /// Apple Music. Never two of a kind at once (`ContinueOptions`).
     var slot: String { self == .openMusic ? "openMusic" : "continue" }
 }
@@ -75,6 +75,10 @@ struct ContinueListeningArea: View {
     let allowAppleMusic: (_ canAsk: Bool) async -> Void
     /// Continue Listening's setup, from the first run.
     let setUp: () -> Void
+    /// Open in Apple Music: the song of the session shown, as a tap on its
+    /// title opens it (19 December 2026, `SongLinks.openInAppleMusic`).
+    /// Without it, Apple Music itself opens.
+    var openInMusic: ((ListeningDevice) async -> Void)? = nil
 
     /// A hand-over that would replace a different song, while it's asked about.
     @State private var confirming: ContinueAction?
@@ -87,6 +91,11 @@ struct ContinueListeningArea: View {
     private var player: SystemMusicPhonePlayer { phone.player }
     private var shown: DeviceSession? { device.flatMap(listening.session) ?? listening.primarySession }
     private var macPlaying: Bool { listening.mac?.isPlaying == true }
+    /// The song shown could be continued, problems aside: not the last song
+    /// of a Mac that's closed or out of reach, which shows Open in Apple
+    /// Music alone (19 December 2026), so a problem with Continue isn't said
+    /// under it.
+    private var continuable: Bool { shown?.device != .mac || macIsLive || macAway == .asleep }
     private var phonePlaying: Bool { listening.iPhone?.isPlaying == true }
 
     /// A status that stops both directions: the Mac's Music isn't connected,
@@ -120,7 +129,7 @@ struct ContinueListeningArea: View {
         let options = options
         VStack(spacing: 14) {
             // A problem shows only when there is something to continue.
-            if shown != nil, let note { note }
+            if shown != nil, continuable, let note { note }
             if inline {
                 inlineRow(options)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
@@ -129,7 +138,7 @@ struct ContinueListeningArea: View {
                 // hand-over it stays the same button and morphs, its words,
                 // symbol and colour changing in place, rather than one button
                 // fading out for another to fade in (23 November 2026: "much
-                // more fluid"). Open Apple Music, above it, is its own.
+                // more fluid"). Open in Apple Music, above it, is its own.
                 ForEach(options.actions, id: \.slot) { action in
                     button(action, options: options)
                         .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
@@ -193,7 +202,6 @@ struct ContinueListeningArea: View {
     /// `short`: in a row, "Continue" alone, the symbol saying where.
     private func button(_ action: ContinueAction, options: ContinueOptions, short: Bool = false) -> some View {
         let enabled = options.isEnabled(action)
-        let prominent = options.prominent == action
         let caption = options.captions[action]
         return VStack(spacing: 8) {
             if inline, action == .openMusic {
@@ -201,17 +209,14 @@ struct ContinueListeningArea: View {
                 // session row's (14 December 2026).
                 RoundGlassButton(symbol: "arrow.up.forward.app", label: action.title, diameter: buttonHeight) { tap(action, options: options) }
                     .disabled(runner.working != nil || !enabled)
-                    .accessibilityHint("Opens Apple Music.")
+                    .accessibilityHint(Self.openInMusicHint)
+            } else if action == .openMusic {
+                wordsButton(action, options: options, short: short)
             } else {
-            Button {
-                tap(action, options: options)
-            } label: {
-                label(action, title: short ? "Continue" : action.title, short: short)
-            }
-            .buttonStyle(ContinueButtonStyle(kind: prominent ? .prominent : action == .openMusic ? .link : .quiet, compact: inline, height: buttonHeight))
-            .disabled(runner.working != nil || !enabled)
-            .accessibilityLabel(action.title)
-            .accessibilityHint(caption ?? (action == .openMusic ? "Opens Apple Music." : ""))
+                // Up Next beside it, where there's no room for its line, is
+                // level with Continue, not with the link above.
+                wordsButton(action, options: options, short: short)
+                    .alignmentGuide(.continueMiddle) { $0[VerticalAlignment.center] }
             }
             if runner.result == nil, !inline, let caption {
                 // Home keeps this area where it is through a hand-over, so a
@@ -231,6 +236,22 @@ struct ContinueListeningArea: View {
             }
         }
     }
+
+    /// The button with its words: Continue's capsule, or the link's.
+    private func wordsButton(_ action: ContinueAction, options: ContinueOptions, short: Bool) -> some View {
+        let kind: ContinueButtonStyle.Kind = options.prominent == action ? .prominent : action == .openMusic ? .link : .quiet
+        return Button {
+            tap(action, options: options)
+        } label: {
+            label(action, title: short ? "Continue" : action.title, short: short)
+        }
+        .buttonStyle(ContinueButtonStyle(kind: kind, compact: inline, height: buttonHeight))
+        .disabled(runner.working != nil || !options.isEnabled(action))
+        .accessibilityLabel(action.title)
+        .accessibilityHint(options.captions[action] ?? (action == .openMusic ? Self.openInMusicHint : ""))
+    }
+
+    private static let openInMusicHint = "Opens this song in Apple Music."
 
     private func label(_ action: ContinueAction, title: String, short: Bool = false) -> some View {
         HStack(spacing: 8) {
@@ -269,10 +290,14 @@ struct ContinueListeningArea: View {
     }
 
     /// Continue first and Apple Music's symbol after it, as before: "above"
-    /// is for the column (15 December 2026).
+    /// is for the column (15 December 2026). Not under the Mac's song, whose
+    /// row ends with Up Next: a fourth button took Continue off the middle,
+    /// and a tap on the title opens the song too (19 December 2026, from
+    /// review).
     private func inlineButtons(_ options: ContinueOptions, short: Bool) -> some View {
-        HStack(spacing: 10) {
-            ForEach(options.actions.filter { $0 != .openMusic } + options.actions.filter { $0 == .openMusic }, id: \.slot) { action in
+        let link = shown?.device == .iPhone ? options.actions.filter { $0 == .openMusic } : []
+        return HStack(spacing: 10) {
+            ForEach(options.actions.filter { $0 != .openMusic } + link, id: \.slot) { action in
                 button(action, options: options, short: short)
             }
         }
@@ -283,7 +308,11 @@ struct ContinueListeningArea: View {
     private func run(_ action: ContinueAction) async {
         switch action {
         case .openMusic:
-            openURL(SystemMusicPhonePlayer.appURL)
+            if let shown, let openInMusic {
+                await openInMusic(shown.device)
+            } else {
+                openURL(SystemMusicPhonePlayer.appURL)
+            }
         case .macToPhone, .phoneToMac:
             await handOver(action)
         }
@@ -432,7 +461,7 @@ private struct ContinueButtonStyle: ButtonStyle {
         /// A grey capsule with accent words, as `.bordered`.
         case quiet
         /// Words alone, as Apple's links out of an app (review §4: a native
-        /// secondary style for Open Apple Music).
+        /// secondary style for Open in Apple Music).
         case link
     }
 
@@ -524,6 +553,16 @@ struct Notice: View {
             .accessibilityElement(children: .contain)
         }
     }
+}
+
+extension VerticalAlignment {
+    private enum ContinueMiddle: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+    }
+
+    /// The middle of the Continue button, for what sits beside it (19
+    /// December 2026); without one, the middle of what's there.
+    static let continueMiddle = VerticalAlignment(ContinueMiddle.self)
 }
 
 extension EnvironmentValues {

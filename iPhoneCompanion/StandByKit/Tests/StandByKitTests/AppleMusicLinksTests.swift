@@ -123,12 +123,32 @@ import Testing
         // The album's neighbour, by the same artist.
         #expect(!SongIdentity.plausiblySame(shownTitle: "Low Sun", catalogTitle: "High Tide"))
         #expect(!SongIdentity.plausiblySame(shownTitle: "", catalogTitle: ""))
+        #expect(!SongIdentity.plausiblySame(shownTitle: "   ", catalogTitle: "   "))
+    }
+
+    /// A title that's all in brackets is still its own song (19 December
+    /// 2026: nothing was left of it once brackets were set aside, so it
+    /// never matched itself and its links said "Not Available").
+    @Test func aTitleAllInBracketsMatchesItself() {
+        #expect(SongIdentity.plausiblySame(shownTitle: "(Low Sun)", catalogTitle: "(Low Sun)"))
+        #expect(SongIdentity.plausiblySame(shownTitle: "[Untitled]", catalogTitle: "[untitled]"))
+        #expect(SongIdentity.plausiblySame(shownTitle: "(Low Sun)", catalogTitle: "(Low Sun) - Remastered"))
+        #expect(SongIdentity.plausiblySame(shownTitle: "[Untitled]", catalogTitle: "[Untitled] (2026 Remaster)"))
+        #expect(SongIdentity.plausiblySame(shownTitle: "( )", catalogTitle: "( )"))
+        #expect(!SongIdentity.plausiblySame(shownTitle: "(Low Sun)", catalogTitle: "(High Tide)"))
+        #expect(!SongIdentity.plausiblySame(shownTitle: "(Low Sun)", catalogTitle: "High Tide"))
+        // Words outside the brackets still lead, as before.
+        #expect(SongIdentity.plausiblySame(shownTitle: "(Out Past) the Harbour Wall", catalogTitle: "The Harbour Wall"))
+        #expect(SongIdentity.core("(Low Sun)") == "low sun")
+        #expect(SongIdentity.core("[Untitled] (Live)") == "untitled")
     }
 
     @Test func albums() {
         #expect(SongIdentity.sameAlbum("Small Hours", "Small Hours (Deluxe Edition)"))
         #expect(!SongIdentity.sameAlbum("Small Hours", "Small Hours: Live"))
         #expect(!SongIdentity.sameAlbum("Small Hours", "Ticket Hall"))
+        #expect(SongIdentity.sameAlbum("( )", "( )"))
+        #expect(SongIdentity.sameAlbum("(Small Hours)", "(Small Hours) [Deluxe Edition]"))
     }
 }
 

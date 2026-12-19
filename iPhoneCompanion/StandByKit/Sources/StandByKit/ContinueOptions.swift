@@ -10,7 +10,10 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
     case macToPhone
     /// Continue on Mac under this iPhone's song: that song moves to the Mac.
     case phoneToMac
-    /// Open Apple Music, where the iPhone's song has its controls.
+    /// Open in Apple Music: the song shown, as a tap on its title opens it,
+    /// for the Mac's song as for this iPhone's (19 December 2026:
+    /// it was Open Apple Music, which opened the app, and only under this
+    /// iPhone's song).
     case openMusic
 
     /// Where a hand-over takes the music; nil for the others.
@@ -26,7 +29,7 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
         switch self {
         case .macToPhone: "Continue on \(ThisDevice.name)"
         case .phoneToMac: "Continue on Mac"
-        case .openMusic: "Open Apple Music"
+        case .openMusic: "Open in Apple Music"
         }
     }
 
@@ -57,12 +60,16 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
 ///
 /// - The Mac's song, playing or paused: Continue on iPhone moves it here.
 /// - This iPhone's song, playing or paused: Continue on Mac moves it to the
-///   Mac. Open Apple Music comes first, above it, as a link (15 December
-///   2026, from review: it was under Continue).
+///   Mac.
+/// - Either song: Open in Apple Music comes first, above Continue, as a link
+///   (15 December 2026, from review: it was under Continue; 19 December
+///   2026: under the Mac's song too, even while the Mac is away, as opening
+///   a page asks nothing of the Mac).
 ///
 /// Continue on Mac waits, quiet and greyed with its reason, while the Mac
-/// can't be asked; then Open Apple Music, if it's there, is the prominent
-/// one. The song shown is the one that leads Home, or the other device's in
+/// can't be asked; then Open in Apple Music is the prominent one under this
+/// iPhone's song. Under the Mac's it stays a link: Continue is that song's
+/// action, and without it there's nothing to make prominent. The song shown is the one that leads Home, or the other device's in
 /// its own sheet (`make(_:for:)`).
 public struct ContinueOptions: Equatable, Sendable {
     /// What the choice is made from.
@@ -106,10 +113,10 @@ public struct ContinueOptions: Equatable, Sendable {
     public var actions: [ContinueAction]
     /// Shown greyed: Continue on Mac while the Mac can't be asked.
     public var unavailable: Set<ContinueAction>
-    /// The one drawn prominent: Continue, if it can be used; otherwise Open
-    /// Apple Music.
+    /// The one drawn prominent: Continue, if it can be used; otherwise,
+    /// under this iPhone's song, Open in Apple Music.
     public var prominent: ContinueAction?
-    /// The words under each button; none for Open Apple Music.
+    /// The words under each button; none for Open in Apple Music.
     public var captions: [ContinueAction: String]
     /// The question before a hand-over that would stop a different song
     /// playing at its destination; nil for every other.
@@ -136,6 +143,9 @@ public struct ContinueOptions: Equatable, Sendable {
         switch shown.device {
         case .mac:
             if offersMacToPhone(context, phonePlaying: phonePlaying) { actions.append(.macToPhone) }
+            // Apple Music, wherever the Mac's song is shown, above Continue
+            // as under this iPhone's song (19 December 2026).
+            actions.insert(.openMusic, at: 0)
         case .iPhone:
             // Any Apple Music song can go to the Mac: one its queue doesn't
             // have goes as its station. Not a song of this iPhone's own.
@@ -150,7 +160,7 @@ public struct ContinueOptions: Equatable, Sendable {
             actions.insert(.openMusic, at: 0)
         }
         let prominent = actions.first { $0 != .openMusic && !unavailable.contains($0) }
-            ?? actions.first { !unavailable.contains($0) }
+            ?? (shown.device == .iPhone ? actions.first { !unavailable.contains($0) } : nil)
 
         var captions: [ContinueAction: String] = [:]
         for action in actions {
