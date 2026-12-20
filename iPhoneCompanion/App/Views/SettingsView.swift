@@ -24,6 +24,7 @@ struct SettingsView: View {
     /// Keep Screen Awake (14 December 2026), kept by `KeepsScreenAwake`.
     @AppStorage(KeepScreenAwake.key) private var keepAwakeRaw = KeepScreenAwake.standard.rawValue
     @AppStorage(LandscapeArtwork.key) private var landscapeArtwork = LandscapeArtwork.standard
+    @AppStorage(ArtworkLayout.key) private var artworkLayout = ArtworkLayout.standard
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -37,6 +38,7 @@ struct SettingsView: View {
             }
             lockScreenSection
             if !isDemoLayout { continueListeningSection }
+            if ThisDevice.name == "iPhone" { artworkSection.id("artwork") }
             screenSection
             macSection.id("mac")
             shortcutsSection
@@ -192,6 +194,23 @@ struct SettingsView: View {
                 Text("To keep your playlist or album queue when continuing from \(ThisDevice.name) to Mac, Second Chair may need to add it to your library. Choose Ask Every Time to decide on a case-by-case basis, or play a song station.")
                 Text("Shortcuts and widgets use a song station when Ask Every Time is selected.")
             }
+        }
+    }
+
+    /// How Home's player shows the artwork, upright (20 December 2026,
+    /// Direction E.3): large when it all fits, by default, which is on a
+    /// Pro Max or Plus; compact beside the song on other iPhones.
+    private var artworkSection: some View {
+        Section {
+            Picker("Artwork Layout", selection: $artworkLayout) {
+                ForEach(ArtworkLayout.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } header: {
+            Text("Artwork Layout")
+        } footer: {
+            Text("Automatic shows large artwork when everything fits on the screen, and compact artwork beside the song when it doesn’t. With Large, Home scrolls if it needs to.")
         }
     }
 

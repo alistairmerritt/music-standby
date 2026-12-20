@@ -12,6 +12,9 @@ struct ConnectionCard: View {
     /// On Home, where blue is kept for the one thing to do with the song,
     /// Reconnect is neutral (19 December 2026).
     var isOnHome = false
+    /// Inside the Mac's own player on Home (20 December 2026, Direction
+    /// E.3): no card of its own, as the player's card holds it.
+    var plain = false
     /// Offered when the Mac can't be reached. Nil hides the button.
     var reconnect: (() -> Void)?
 
@@ -51,8 +54,8 @@ struct ConnectionCard: View {
                     .padding(.leading, typeSize.isAccessibilitySize ? 0 : 52)
             }
         }
-        .padding(14)
-        .background(.fill.quaternary, in: .rect(cornerRadius: 18))
+        .padding(plain ? 0 : 14)
+        .background(.fill.quaternary.opacity(plain ? 0 : 1), in: .rect(cornerRadius: 18))
         .accessibilityElement(children: .combine)
         // With the line under the name, which says what to do: the label
         // alone left VoiceOver without it (8 December 2026).
