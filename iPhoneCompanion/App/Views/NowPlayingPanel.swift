@@ -676,6 +676,10 @@ struct SeekBar: View {
     let attributes: MacPlaybackAttributes
     let duration: TimeInterval
     let onSeek: (TimeInterval) -> Void
+    /// Home's contained player (20 December 2026, Direction E.3): the
+    /// times either side of the line, so the scrubber takes one row.
+    var timesBeside = false
+    @ScaledMetric(relativeTo: .caption) private var timeColumn: CGFloat = 42
     @State private var dragging = false
     @State private var dragValue: TimeInterval = 0
     @State private var dragStart: TimeInterval = 0
@@ -703,52 +707,23 @@ struct SeekBar: View {
     var body: some View {
         let elapsed = dragging ? dragValue : dropped?.seconds ?? attributes.elapsed(at: now)
         let range = max(duration, 1)
-        VStack(spacing: 2) {
-            // The drag is relative, as in Apple Music: it moves the position
-            // from where it was, not to the finger.
-            GeometryReader { geo in
-                ThumblessTrack(fraction: elapsed / range, active: dragging)
-                    // Another song starts where it starts: the line doesn't sweep there.
-                    .transaction(value: attributes.track?.id) { $0.animation = nil }
-                    .geometryGroup()
-                    .frame(maxHeight: .infinity)
-                    // 44 points tall to the finger; 24 to the eye.
-                    .contentShape(Rectangle().inset(by: -10))
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { drag in
-                                guard duration > 0 else { return }
-                                if !dragging {
-                                    dragStart = elapsed
-                                    dragValue = elapsed
-                                    dragTrackID = attributes.track?.id
-                                    dragging = true
-                                }
-                                let delta = drag.translation.width / max(geo.size.width, 1) * range
-                                dragValue = min(max(dragStart + delta, 0), range)
-                            }
-                            .onEnded { _ in finishDrag() }
-                    )
+        Group {
+            if timesBeside {
+                HStack(spacing: 10) {
+                    times(elapsed).0.frame(width: timeColumn, alignment: .leading)
+                    line(elapsed: elapsed, range: range)
+                    times(elapsed).1.frame(width: timeColumn, alignment: .trailing)
+                }
+            } else {
+                VStack(spacing: 2) {
+                    line(elapsed: elapsed, range: range)
+                    HStack {
+                        times(elapsed).0
+                        Spacer()
+                        times(elapsed).1
+                    }
+                }
             }
-            .frame(height: 24)
-            .animation(.spring(duration: 0.25), value: dragging)
-            .disabled(duration <= 0)
-            .accessibilityElement()
-            .accessibilityLabel("Position in the song")
-            .accessibilityValue(Text(Duration.seconds(elapsed), format: .time(pattern: .minuteSecond)))
-            .accessibilityAdjustableAction { direction in
-                guard duration > 0 else { return }
-                let step: TimeInterval = direction == .increment ? 15 : -15
-                onSeek(min(max(elapsed + step, 0), duration))
-            }
-            HStack {
-                Text(Duration.seconds(elapsed), format: .time(pattern: .minuteSecond))
-                Spacer()
-                Text("−\(Text(Duration.seconds(max(0, duration - elapsed)), format: .time(pattern: .minuteSecond)))")
-            }
-            .font(.caption.monospacedDigit().weight(.medium))
-            .foregroundStyle(dragging ? .primary : .secondary)
-            .accessibilityHidden(true)
         }
         .onReceive(clock) { date in
             guard !dragging else { return }
@@ -756,6 +731,59 @@ struct SeekBar: View {
             letGoOfDroppedIfDone()
         }
         .onChange(of: attributes) { letGoOfDroppedIfDone() }
+    }
+
+    /// The position and what's left, quiet unless the bar is held.
+    private func times(_ elapsed: TimeInterval) -> (some View, some View) {
+        let style = { (text: Text) in
+            text.font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(dragging ? .primary : .secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityHidden(true)
+        }
+        return (style(Text(Duration.seconds(elapsed), format: .time(pattern: .minuteSecond))),
+                style(Text("−\(Text(Duration.seconds(max(0, duration - elapsed)), format: .time(pattern: .minuteSecond)))")))
+    }
+
+    private func line(elapsed: TimeInterval, range: TimeInterval) -> some View {
+        // The drag is relative, as in Apple Music: it moves the position
+        // from where it was, not to the finger.
+        GeometryReader { geo in
+            ThumblessTrack(fraction: elapsed / range, active: dragging)
+                // Another song starts where it starts: the line doesn't sweep there.
+                .transaction(value: attributes.track?.id) { $0.animation = nil }
+                .geometryGroup()
+                .frame(maxHeight: .infinity)
+                // 44 points tall to the finger; 24 to the eye.
+                .contentShape(Rectangle().inset(by: -10))
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            guard duration > 0 else { return }
+                            if !dragging {
+                                dragStart = elapsed
+                                dragValue = elapsed
+                                dragTrackID = attributes.track?.id
+                                dragging = true
+                            }
+                            let delta = drag.translation.width / max(geo.size.width, 1) * range
+                            dragValue = min(max(dragStart + delta, 0), range)
+                        }
+                        .onEnded { _ in finishDrag() }
+                )
+        }
+        .frame(height: 24)
+        .animation(.spring(duration: 0.25), value: dragging)
+        .disabled(duration <= 0)
+        .accessibilityElement()
+        .accessibilityLabel("Position in the song")
+        .accessibilityValue(Text(Duration.seconds(elapsed), format: .time(pattern: .minuteSecond)))
+        .accessibilityAdjustableAction { direction in
+            guard duration > 0 else { return }
+            let step: TimeInterval = direction == .increment ? 15 : -15
+            onSeek(min(max(elapsed + step, 0), duration))
+        }
     }
 
     private func finishDrag() {
@@ -871,19 +899,31 @@ struct VolumeLine<Line: View>: View {
     @ScaledMetric(relativeTo: .caption) private var speakerSize: CGFloat = 13
     @ScaledMetric(relativeTo: .subheadline) private var column: CGFloat = UpNextLine.column
 
+    /// Home's contained player: small speakers close to the line, quieter.
+    @Environment(\.containedVolume) private var contained
+    @ScaledMetric(relativeTo: .caption) private var containedSpeaker: CGFloat = 12
+
     var body: some View {
-        HStack(spacing: 0) {
-            // Two points out: past the symbol's own margin.
-            speaker("speaker.fill").offset(x: -2).frame(width: min(column, UpNextLine.widestColumn), alignment: .leading)
-            line().frame(height: 24)
-            speaker("speaker.wave.3.fill").padding(.leading, 13).padding(.trailing, -1.5)
+        if contained {
+            HStack(spacing: 12) {
+                speaker("speaker.fill")
+                line().frame(height: 24)
+                speaker("speaker.wave.3.fill")
+            }
+        } else {
+            HStack(spacing: 0) {
+                // Two points out: past the symbol's own margin.
+                speaker("speaker.fill").offset(x: -2).frame(width: min(column, UpNextLine.widestColumn), alignment: .leading)
+                line().frame(height: 24)
+                speaker("speaker.wave.3.fill").padding(.leading, 13).padding(.trailing, -1.5)
+            }
         }
     }
 
     private func speaker(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: min(speakerSize, 21), weight: .medium))
-            .foregroundStyle(.primary.opacity(active ? 1 : 0.56))
+            .font(.system(size: contained ? min(containedSpeaker, 20) : min(speakerSize, 21), weight: .medium))
+            .foregroundStyle(.primary.opacity(active ? 1 : contained ? 0.5 : 0.56))
             // Pictures, not buttons: VoiceOver adjusts the line itself.
             .accessibilityHidden(true)
     }

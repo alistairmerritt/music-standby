@@ -22,6 +22,11 @@ import UIKit
 /// 19 December 2026 (Direction D.1): upright, one list of parts whose places
 /// depend on the screen alone (`HomeColumn`), and one way for things to
 /// change: what's different gives way, what's the same stays.
+///
+/// 20 December 2026 (Direction E.3): upright, two contained players
+/// (`ContainedHome`): the session open, as a player with its Continue, and
+/// the other folded under it, which opens in place. The wider layouts are
+/// as they were, the other session still opening in a sheet.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(OnboardingCoordinator.self) private var onboarding
@@ -72,6 +77,11 @@ struct HomeView: View {
     @State private var containerSize: CGSize = .zero
     @State private var safeInsets = EdgeInsets()
     @AppStorage(LandscapeArtwork.key) private var landscapeArtwork = LandscapeArtwork.standard
+    @AppStorage(ArtworkLayout.key) private var artworkLayout = ArtworkLayout.standard
+    /// Upright, the session opened from its folded card; nil for the one
+    /// that leads. Cleared whenever the lead changes, so the player open is
+    /// the one with the music again.
+    @State private var openedSession: ListeningDevice?
     /// Full Screen (14 December 2026; "Display Mode" in the brief): the
     /// wider layouts with Home's chrome put away, for a device left out
     /// beside the Mac. Never on its own: tapped in, tapped or turned out.
@@ -171,6 +181,11 @@ struct HomeView: View {
             guard let device = SessionLink.device(for: url) else { return }
             showsSettings = false
             showsUpNext = false
+            // Upright, the session's own card opens in place.
+            if !usesWideLayout {
+                if listening.session(device) != nil { openedSession = device }
+                return
+            }
             if device == .mac, phoneLeads { showsMacSession = true }
             if device == .iPhone, !phoneLeads, listening.iPhone != nil { showsPhoneSession = true }
         }
@@ -182,12 +197,15 @@ struct HomeView: View {
             showsUpNext = false
             showsMacSession = false
             showsPhoneSession = false
+            // The question is asked under the song that leads.
+            openedSession = nil
         }
         // Continue on Mac's question about the library: over this iPhone's
         // sheet while it's open, which asks it itself.
         .sheet(item: Binding(get: { showsPhoneSession ? nil : runner.libraryPrompt }, set: { runner.libraryPrompt = $0 }),
                onDismiss: { runner.libraryPromptClosed() }) { LibraryChoiceSheet(prompt: $0) }
         .onChange(of: listening.primary) { _, primary in
+            openedSession = nil
             // The Mac's player in a sheet is for while the iPhone leads: it
             // closes once its own Play has put the Mac first, and for
             // nothing else. Up Next, Add to Library, the volume, or the
@@ -221,10 +239,10 @@ struct HomeView: View {
         // Library: here, unless the Queue is in front and says it.
         // Each session's sheet says it itself while it's open.
         .modifier(LibraryFeedback(songActions: songActions, isInFront: !showsUpNext && !showsMacSession && !showsPhoneSession))
-        .modifier(LibraryFeedback(songActions: phoneSongActions, isInFront: phoneLeads && !showsMacSession && !showsPhoneSession))
+        .modifier(LibraryFeedback(songActions: phoneSongActions, isInFront: phoneInFront && !showsMacSession && !showsPhoneSession))
         // A link that opened nothing, said for the player in front.
-        .modifier(LinkFeedback(links: macLinks, isInFront: !phoneLeads && !showsUpNext && !showsMacSession && !showsPhoneSession))
-        .modifier(LinkFeedback(links: phoneLinks, isInFront: phoneLeads && !showsMacSession && !showsPhoneSession))
+        .modifier(LinkFeedback(links: macLinks, isInFront: !phoneInFront && !showsUpNext && !showsMacSession && !showsPhoneSession))
+        .modifier(LinkFeedback(links: phoneLinks, isInFront: phoneInFront && !showsMacSession && !showsPhoneSession))
         // This iPhone's song, the same way, while it leads.
         .task(id: SongKey(phoneTrack, nil)) {
             guard !model.isDemo else { return }
@@ -294,6 +312,18 @@ struct HomeView: View {
             showsPhoneSession = true
         }
         .task {
+            // -screenshotOpenOther: upright, the folded card opens 4 s in, as a
+            // tap opens it; with -screenshotOpenCycle, it folds and opens again
+            // every 3 s, four times, for recordings of the motion.
+            let arguments = ProcessInfo.processInfo.arguments
+            guard arguments.contains("-screenshotOpenOther") else { return }
+            try? await Task.sleep(for: .seconds(4))
+            for turn in 0..<(arguments.contains("-screenshotOpenCycle") ? 4 : 1) {
+                if turn > 0 { try? await Task.sleep(for: .seconds(3)) }
+                openedSession = openSession == listening.primary ? listening.primary?.other : nil
+            }
+        }
+        .task {
             // -screenshotUpNext: the Up Next sheet, once the demo Mac has sent its queue.
             guard ProcessInfo.processInfo.arguments.contains("-screenshotUpNext") else { return }
             try? await Task.sleep(for: .seconds(2))
@@ -354,33 +384,125 @@ struct HomeView: View {
         }
     }
 
-    /// The established Home: one column, the player at the top and Continue
-    /// Listening on the floor.
+    /// Upright: the two sessions as contained players, the one open with
+    /// its Continue, the other folded under it (Direction E.3).
     private func portraitHome(_ screen: GeometryProxy) -> some View {
-        let size = HomeScreenSize(screen)
-        return ScrollView {
-            // Every part's place from the screen's height, in the first pass;
-            // when they don't fit, the spaces close, and past that it scrolls.
-            HomeColumn(height: screen.size.height, closes: !typeSize.isAccessibilitySize) {
-                HomeTitleRow(connection: connection, isDemo: isDemoLayout) { showsSettings = true }
-                    .space(size.isShort ? .shortTop : .top)
-                if isDemoLayout { demoBanner.space(.banner) }
-                if !model.isDemo, !onboarding.progress.snapshot.playerHasShown { finishSetupBanner.space(.banner) }
-                if cardAtTop { connectionCard.transition(.giveWay).space(.banner) }
-                player
-                floor.space(.rest)
+        var above: [AnyView] = []
+        if isDemoLayout { above.append(AnyView(demoBanner)) }
+        if !model.isDemo, !onboarding.progress.snapshot.playerHasShown { above.append(AnyView(finishSetupBanner)) }
+        if cardAtTop { above.append(AnyView(connectionCard.transition(.giveWay))) }
+        var below: [AnyView] = []
+        if !isDemoLayout {
+            // Without a song on the Mac, its card if it has one.
+            if phoneLeads, listening.mac == nil, showsCard { below.append(AnyView(connectionCard.transition(.arrive))) }
+            // Only while the player is turned off (first run, or after Stop Showing).
+            if !phoneLeads, !model.isNowPlayingEnabled {
+                below.append(AnyView(ShowOnLockScreenButton(enabled: attributes != nil && isLive, sessionIsActive: sessionIsActive)
+                    .transition(.arrive)))
             }
-            // On a wide screen (iPhone Duo open, landscape) one centred
-            // column, not a button a screen wide (14 December 2026, review
-            // §12). An iPhone held upright is narrower than this.
-            .frame(maxWidth: Self.widestColumn)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 20)
-            .animation(homeAnimation, value: shownNow)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .environment(\.compactHome, size.isShort)
-        .environment(\.songArtworkSize, size.artwork)
+        return ContainedHome(screen: screen, sessions: containedSessions, open: openSession, onOpen: { openedSession = $0 },
+                             layout: artworkLayout,
+                             header: AnyView(ContainedTitleRow(connection: connection, isDemo: isDemoLayout) { showsSettings = true }),
+                             above: above, below: below,
+                             nothing: AnyView(ContainedNothing(mentionsPhone: phoneIsReadable && !isDemoLayout)))
+            .animation(homeAnimation, value: shownNow)
+    }
+
+    // MARK: Contained players (20 December 2026, Direction E.3)
+
+    /// The card open upright: the one opened, while it has a song, or the
+    /// session that leads.
+    private var openSession: ListeningDevice? {
+        openedSession.flatMap { listening.session($0) != nil ? $0 : nil } ?? listening.primary
+    }
+
+    /// This iPhone's player is the one in front: leading on a wide layout,
+    /// or open upright.
+    private var phoneInFront: Bool { usesWideLayout ? phoneLeads : openSession == .iPhone }
+
+    /// Both sessions for the cards, the Mac's first.
+    private var containedSessions: [ContainedSession] {
+        var sessions: [ContainedSession] = []
+        if let mac = listening.mac, let attributes { sessions.append(macCard(mac, attributes: attributes)) }
+        if let iPhone = listening.iPhone { sessions.append(phoneCard(iPhone)) }
+        return sessions
+    }
+
+    /// Open in Apple Music as the player's icon: one of the song's actions,
+    /// and not already its button. Not in the demo, whose songs are invented.
+    private func showsMusicIcon(_ device: ListeningDevice) -> Bool {
+        guard !isDemoLayout else { return false }
+        // As the card's own Continue asks: for the session that leads, nil.
+        let options = ContinueListeningArea.options(model: model, listening: listening,
+                                                    device: device == listening.primary ? nil : device, macIsLive: isLive,
+                                                    macAwayReason: macAwayReason, macAway: macAway, status: continueListening)
+        return options.actions.contains(.openMusic) && options.prominent != .openMusic
+    }
+
+    /// Continue for the card's song: for the session that leads as it
+    /// always was, so a widget's question is asked there.
+    private func cardActions(_ device: ListeningDevice) -> AnyView {
+        if isDemoLayout {
+            // Both directions need the real Mac's Music, so the demo only says what they do.
+            return AnyView(Notice(symbol: nil, title: nil,
+                                  text: "With Second Chair on your Mac, move what’s playing to Apple Music on this \(ThisDevice.name), and back again.",
+                                  button: nil, action: nil)
+                .padding(.bottom, 24))
+        }
+        return AnyView(continueArea(for: device == listening.primary ? nil : device))
+    }
+
+    private func macCard(_ mac: DeviceSession, attributes: MacPlaybackAttributes) -> ContainedSession {
+        let folded: String = switch connection {
+        case .macOffline(_, away: .asleep): "Mac asleep"
+        case .macOffline: "Mac unavailable"
+        default: mac.label
+        }
+        return ContainedSession(
+            device: .mac, track: mac.track, attributes: attributes, live: isLive,
+            status: isLive ? liveWording.text : "Last played on Mac", statusSymbol: isLive ? "laptopcomputer" : "clock",
+            foldedStatus: folded, sameSong: macSameSongPosition.map(macSameSongWords), artwork: model.artwork,
+            songActions: songActions, links: macLinks,
+            transport: { kind in Task { await model.send(kind) } },
+            seek: { seconds in Task { await model.seek(to: seconds) } },
+            setVolume: { level in Task { await model.setVolume(level) } },
+            showUpNext: isLive ? { showsUpNext = true } : nil,
+            openInMusic: { Task { await macLinks.openInAppleMusic(with: openURL) } },
+            showsMusicIcon: showsMusicIcon(.mac), actions: cardActions(.mac),
+            note: isLive || isDemoLayout ? nil : AnyView(ConnectionCard(macName: model.pairedMac?.name ?? "Your Mac", connection: connection,
+                                                                        isOnHome: true, plain: true) { Task { await model.reconnect() } }))
+    }
+
+    private func phoneCard(_ iPhone: DeviceSession) -> ContainedSession {
+        ContainedSession(
+            device: .iPhone, track: iPhone.track, attributes: phoneAttributes, live: true,
+            status: iPhone.label, statusSymbol: ThisDevice.symbol, foldedStatus: iPhone.label,
+            sameSong: phoneSameSongPosition.map { iPhone.isPlaying ? "Playing" : "Paused at \(Self.time($0))" },
+            artwork: phoneArtwork, songActions: phoneSongActions, links: phoneLinks,
+            transport: { phone.control($0) }, seek: { phone.seek(to: $0) }, setVolume: nil, showUpNext: nil,
+            openInMusic: { Task { await phoneLinks.openInAppleMusic(with: openURL) } },
+            showsMusicIcon: showsMusicIcon(.iPhone), actions: cardActions(.iPhone), note: nil)
+    }
+
+    /// Where the Mac's song stands, while this iPhone has the same song.
+    private func macSameSongWords(_ position: TimeInterval) -> String {
+        let time = Self.time(position)
+        switch connection {
+        case .macOffline(_, away: .asleep): return "Asleep, paused at \(time)"
+        case .macOffline: return "Last at \(time)"
+        default:
+            guard let mac = listening.mac else { return "" }
+            switch mac.freshness {
+            case .live: return mac.playback == .playing ? "Playing" : "Paused at \(time)"
+            case .unconfirmed: return "At \(time)"
+            case .stale, .unavailable: return "Last at \(time)"
+            }
+        }
+    }
+
+    private static func time(_ position: TimeInterval) -> String {
+        Duration.seconds(max(0, position)).formatted(.time(pattern: .minuteSecond))
     }
 
     /// What Home shows, as far as it changes by itself: when any of it does,
@@ -717,47 +839,6 @@ struct HomeView: View {
 
     // MARK: Layout
 
-    /// The leading session's player, the Mac's or this iPhone's: one view for
-    /// both (14 December 2026, unified Now Playing), so when the music moves
-    /// between them what's the same stays still (19 December 2026).
-    private var player: some View {
-        let panel = phoneLeads && phoneAttributes != nil ? phonePanel : nil
-        return NowPlayingPanel(attributes: panel == nil ? attributes : phoneAttributes, mode: panel != nil || isLive ? .live : .lastKnown,
-                               songActions: panel == nil ? songActions : phoneSongActions, links: panel == nil ? macLinks : phoneLinks,
-                               showUpNext: { showsUpNext = true },
-                               attentionCard: cardInPanel ? AnyView(connectionCard) : nil,
-                               liveWording: liveWording, emptyMentionsPhone: phoneIsReadable && !isDemoLayout, phone: panel)
-    }
-
-    /// Continue Listening, the other device's session and the Lock Screen
-    /// button, on the floor.
-    private var floor: some View {
-        VStack(spacing: 0) {
-            if isDemoLayout {
-                // Both directions need the real Mac's Music, so the demo only says what they do.
-                Notice(symbol: nil, title: nil,
-                       text: "With Second Chair on your Mac, move what’s playing to Apple Music on this \(ThisDevice.name), and back again.",
-                       button: nil, action: nil)
-            } else {
-                // Asleep, the Mac's last song can still continue here (review §11).
-                if showsContinueArea { continueArea }
-                otherSession
-                // Without a song on the Mac, its card if it has one.
-                if phoneLeads, listening.mac == nil, showsCard { connectionCard.transition(.arrive) }
-                // Only while the player is turned off (first run, or after
-                // Stop Showing): opening Second Chair already shows it again
-                // and asks iOS to put it first, so a Refresh here repeated
-                // that. Refresh and Stop Showing stay in Settings
-                // (23 November 2026, from review).
-                if !phoneLeads, !model.isNowPlayingEnabled {
-                    ShowOnLockScreenButton(enabled: attributes != nil && isLive, sessionIsActive: sessionIsActive)
-                        .padding(.top, listening.iPhone == nil ? 0 : 12)
-                        .transition(.arrive)
-                }
-            }
-        }
-    }
-
     /// The session that doesn't lead, below Continue, playing or paused: its
     /// player opens from here (14 December 2026, from review).
     @ViewBuilder private var otherSession: some View {
@@ -946,7 +1027,7 @@ struct HomeView: View {
     /// This iPhone's song for Add to Library: its Apple Music ID is the
     /// one Music plays.
     private var phoneTrack: TrackMetadata? {
-        guard phoneLeads || showsPhoneSession, let track = listening.iPhone?.track else { return nil }
+        guard phoneLeads || showsPhoneSession || phoneInFront, let track = listening.iPhone?.track else { return nil }
         return TrackMetadata(id: track.key, title: track.title, artist: track.artist, album: track.album,
                              duration: track.duration ?? 0, catalogID: track.catalogID)
     }

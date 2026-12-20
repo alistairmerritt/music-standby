@@ -67,6 +67,10 @@ struct ContinueListeningArea: View {
     /// captions, which VoiceOver still reads as each button's hint.
     @Environment(\.continueInline) private var inline
     @Environment(\.continueButtonHeight) private var buttonHeight
+    /// Home's contained player (20 December 2026, Direction E.3): Open in
+    /// Apple Music is an icon on the player's first line, so it has no row
+    /// here unless it's the button.
+    @Environment(\.continueMusicAsIcon) private var musicAsIcon
     let runner: ContinueListeningRun
     /// The sessions, and which leads: the buttons are for its song.
     let listening: ListeningState
@@ -123,11 +127,24 @@ struct ContinueListeningArea: View {
     }
 
     private var liveOptions: ContinueOptions {
+        Self.options(model: model, listening: listening, device: device, macIsLive: macIsLive,
+                     macAwayReason: macAwayReason, macAway: macAway, status: status)
+    }
+
+    /// The buttons for `device`'s song, or the one that leads: also for
+    /// Home, which shows Open in Apple Music as an icon when it isn't the
+    /// button (Direction E.3).
+    static func options(model: AppModel, listening: ListeningState, device: ListeningDevice?, macIsLive: Bool,
+                        macAwayReason: String?, macAway: MacAway?, status: ContinueListeningStatus?) -> ContinueOptions {
         var canContinueOnPhone = model.canContinueOnPhone
         #if DEBUG
         // Screenshots of nothing playing hide the demo Mac's song, as a real Mac would have none.
         if HomeScreenshot.nothingPlaying { canContinueOnPhone = false }
         #endif
+        let blocked = switch status {
+        case .setUpOnMac?, .reconnectOnMac?, .allowAppleMusic?: true
+        default: false
+        }
         return .make(.init(listening: listening, macIsLive: macIsLive, macAwayReason: macAwayReason, macAway: macAway, blocked: blocked,
                            needsAppleMusic: status == .needsAppleMusic, canContinueOnPhone: canContinueOnPhone,
                            macSongHasNoCatalogID: model.macSongHasNoCatalogID,
@@ -199,7 +216,7 @@ struct ContinueListeningArea: View {
     /// The button, then the link, each in its place. Above them, only a
     /// problem, or what a hand-over ended with.
     @ViewBuilder private func column(_ options: ContinueOptions, problem: Notice?) -> some View {
-        let link = options.actions.first { $0 != options.prominent }
+        let link = options.actions.first { $0 != options.prominent && !(musicAsIcon && $0 == .openMusic) }
         if let problem {
             problem
                 .padding(.bottom, options.prominent == nil ? 4 : 14)
@@ -214,10 +231,18 @@ struct ContinueListeningArea: View {
                 // level with Continue.
                 .alignmentGuide(.continueMiddle) { $0[VerticalAlignment.center] }
                 // With no link's place under it, clear of the other device's card.
-                .padding(.bottom, link == nil && !keepsPlaces ? 12 : 0)
+                .padding(.bottom, link == nil && !keepsPlaces && !musicAsIcon ? 12 : 0)
                 .transition(.opacity)
         }
-        if link != nil || keepsPlaces {
+        if musicAsIcon {
+            // The player's card ends under Continue, with its inset of
+            // room; a greyed Continue keeps its row.
+            if let link {
+                linkPlace(link, options: options).padding(.vertical, 6)
+            } else {
+                Color.clear.frame(height: 24)
+            }
+        } else if link != nil || keepsPlaces {
             linkPlace(link, options: options)
                 // Room of its own above and below (20 December 2026, from
                 // review), where there's the height for it: an iPhone SE with a
@@ -616,4 +641,6 @@ extension EnvironmentValues {
     /// as the Settings capsule; 44 with the song alone. Always 44 to the
     /// finger (14 December 2026, from review).
     @Entry var continueButtonHeight: CGFloat = 44
+    /// Open in Apple Music as an icon elsewhere, not a row (`ContinueListeningArea`).
+    @Entry var continueMusicAsIcon = false
 }
