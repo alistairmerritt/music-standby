@@ -895,6 +895,9 @@ struct VolumeRow: View {
 /// the scrubber's other end (19 December 2026).
 struct VolumeLine<Line: View>: View {
     var active = false
+    /// The volume can't be set from here: the speakers greyed with the line,
+    /// so the row reads as one control that's off (21 December 2026).
+    var unavailable = false
     @ViewBuilder let line: () -> Line
     @ScaledMetric(relativeTo: .caption) private var speakerSize: CGFloat = 13
     @ScaledMetric(relativeTo: .subheadline) private var column: CGFloat = UpNextLine.column
@@ -923,7 +926,7 @@ struct VolumeLine<Line: View>: View {
     private func speaker(_ symbol: String) -> some View {
         Image(systemName: symbol)
             .font(.system(size: contained ? min(containedSpeaker, 20) : min(speakerSize, 21), weight: .medium))
-            .foregroundStyle(.primary.opacity(active ? 1 : contained ? 0.5 : 0.56))
+            .foregroundStyle(.primary.opacity(unavailable ? 0.22 : active ? 1 : contained ? 0.5 : 0.56))
             // Pictures, not buttons: VoiceOver adjusts the line itself.
             .accessibilityHidden(true)
     }

@@ -49,14 +49,17 @@ public enum PlayerDisplay: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Under each choice in Settings › Lock Screen & StandBy › Show Music As
+    /// (21 December 2026: shorter; what to do if it disappears is on the
+    /// page before).
     public var summary: String {
         switch self {
         case .automatic:
-            "Prefer Now Playing, with a Live Activity when your Mac resumes after a break. Opening Second Chair restores Now Playing."
+            "Now Playing, with a Live Activity when your Mac resumes after a break."
         case .nowPlaying:
-            "Use Apple’s full music player on your Lock Screen, in the Dynamic Island and StandBy, and on Apple Watch. If iOS replaces it, open Second Chair to bring it back."
+            "Apple’s full music player, on the Lock Screen, in the Dynamic Island and StandBy, and on Apple Watch."
         case .liveActivity:
-            "Show your Mac’s music and controls in a Live Activity on your Lock Screen and in the Dynamic Island, instead of Now Playing."
+            "Your Mac’s music and controls in a Live Activity, instead of Now Playing."
         }
     }
 }

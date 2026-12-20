@@ -65,12 +65,12 @@ public enum ContinueAction: String, Hashable, Sendable, CaseIterable {
 ///   (19 December 2026: under the Mac's song too, even while the Mac is
 ///   away, as opening a page asks nothing of the Mac).
 ///
-/// The prominent one is always something that works. Continue on Mac waits,
-/// quiet and greyed, while the Mac can't be asked; then Open
-/// in Apple Music is the prominent one. It is too under the last song of a
-/// Mac that's closed or out of reach, where it's all there is to do (19
-/// December 2026, from review). Under the song of a Mac that answers, with
-/// nothing to continue, it stays a link: the Mac's controls are right there.
+/// The prominent one is always a Continue that works. Continue on Mac
+/// waits, greyed in its own place, while the Mac can't be asked, and
+/// nothing takes its place: Open in Apple Music is never promoted (21
+/// December 2026, from use on the iPhone; from 19 December it
+/// had been the prominent one then, and under the last song of a Mac that's
+/// closed or out of reach).
 /// The song shown is the one that leads Home, or the other device's in its
 /// own sheet (`make(_:for:)`).
 public struct ContinueOptions: Equatable, Sendable {
@@ -115,8 +115,7 @@ public struct ContinueOptions: Equatable, Sendable {
     public var actions: [ContinueAction]
     /// Shown greyed: Continue on Mac while the Mac can't be asked.
     public var unavailable: Set<ContinueAction>
-    /// The one drawn prominent: Continue, if it can be used; otherwise Open
-    /// in Apple Music, except under the song of a Mac that answers.
+    /// The one drawn prominent: Continue, if it can be used; otherwise none.
     public var prominent: ContinueAction?
     /// What each will do, for VoiceOver, as the button's hint: nothing on
     /// Home spells it out (20 December 2026, from review). None for Open in
@@ -161,8 +160,10 @@ public struct ContinueOptions: Equatable, Sendable {
             // played).
             actions.insert(.openMusic, at: 0)
         }
+        // Only Continue is ever the prominent one (21 December 2026, from
+        // use on the iPhone): with it unavailable, nothing takes
+        // its blue; Open in Apple Music stays the quiet icon or link.
         let prominent = actions.first { $0 != .openMusic && !unavailable.contains($0) }
-            ?? (shown.device == .iPhone || !context.macIsLive ? actions.first { !unavailable.contains($0) } : nil)
 
         var captions: [ContinueAction: String] = [:]
         for action in actions {

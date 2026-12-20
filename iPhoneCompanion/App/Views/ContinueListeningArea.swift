@@ -47,9 +47,10 @@ private extension ContinueAction {
 ///
 /// Two places that never move (19 December 2026, Direction D.1, from
 /// review): a button, for what can be done now, and a link under it.
-/// Continue has the button and Open in Apple Music the link; when the Mac
-/// can't be asked to play, they change places. So the blue is always on
-/// something that works, and a greyed Continue is never louder than it.
+/// Continue has the button and Open in Apple Music the link. When the Mac
+/// can't be asked to play, Continue stays in its place, greyed, with why
+/// under it, and nothing takes its blue (21 December 2026, from use
+/// on the iPhone: Open in Apple Music had been promoted to the button).
 /// What Continue does isn't spelled out (20 December 2026, from review):
 /// VoiceOver says it as the button's hint, and a hand-over that would stop
 /// another song asks first.
@@ -93,6 +94,9 @@ struct ContinueListeningArea: View {
     /// title opens it (19 December 2026, `SongLinks.openInAppleMusic`).
     /// Without it, Apple Music itself opens.
     var openInMusic: ((ListeningDevice) async -> Void)? = nil
+    /// Reconnect, offered beside why Continue waits only where it can help:
+    /// not for a Mac that's asleep, nor while connecting (21 December 2026).
+    var reconnect: (() -> Void)? = nil
 
     /// A hand-over that would replace a different song, while it's asked about.
     @State private var confirming: ContinueAction?
@@ -216,7 +220,10 @@ struct ContinueListeningArea: View {
     /// The button, then the link, each in its place. Above them, only a
     /// problem, or what a hand-over ended with.
     @ViewBuilder private func column(_ options: ContinueOptions, problem: Notice?) -> some View {
-        let link = options.actions.first { $0 != options.prominent && !(musicAsIcon && $0 == .openMusic) }
+        let waiting = options.prominent == nil ? waitingContinue(options) : nil
+        // Why it waits, for a Continue that's offered; the Mac's own player says it otherwise.
+        let reason = waiting.flatMap { options.actions.contains($0) ? options.captions[$0] : nil }
+        let link = options.actions.first { $0 != options.prominent && $0 != waiting && !(musicAsIcon && $0 == .openMusic) }
         if let problem {
             problem
                 .padding(.bottom, options.prominent == nil ? 4 : 14)
@@ -233,13 +240,22 @@ struct ContinueListeningArea: View {
                 // With no link's place under it, clear of the other device's card.
                 .padding(.bottom, link == nil && !keepsPlaces && !musicAsIcon ? 12 : 0)
                 .transition(.opacity)
+        } else if let waiting {
+            waitingButton(waiting, options: options)
+                .transition(.opacity)
+            if let reason {
+                waitingReason(reason)
+                    .padding(.top, 10)
+                    .padding(.bottom, musicAsIcon && link == nil ? 16 : 4)
+                    .transition(.opacity)
+            }
         }
         if musicAsIcon {
             // The player's card ends under Continue, with its inset of
             // room; a greyed Continue keeps its row.
             if let link {
                 linkPlace(link, options: options).padding(.vertical, 6)
-            } else {
+            } else if reason == nil {
                 Color.clear.frame(height: 24)
             }
         } else if link != nil || keepsPlaces {
@@ -249,6 +265,58 @@ struct ContinueListeningArea: View {
                 // problem's note has none to spare.
                 .padding(.vertical, !keepsPlaces || (shortScreen && problem != nil) ? 0 : 12)
         }
+    }
+
+    /// Continue, when it's there but can't be used now: Continue on Mac
+    /// while the Mac can't be asked. Upright on Home, the Mac's own song too,
+    /// while its Mac is closed or out of reach: Continue on iPhone isn't
+    /// offered then (it couldn't pause the Mac), so it's drawn greyed in its
+    /// place, and the Mac's player above says why. Nothing here can run it.
+    private func waitingContinue(_ options: ContinueOptions) -> ContinueAction? {
+        if let greyed = options.actions.first(where: { $0 != .openMusic && !options.isEnabled($0) }) { return greyed }
+        guard musicAsIcon, shown?.device == .mac, !macIsLive, macAway != .asleep, !blocked, status != .needsAppleMusic,
+              model.canContinueOnPhone else { return nil }
+        return .macToPhone
+    }
+
+    /// The prominent button's place, greyed: it says what would happen here.
+    private func waitingButton(_ action: ContinueAction, options: ContinueOptions) -> some View {
+        Button {} label: {
+            label(action, title: action.title).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(ProminentButtonStyle(isWorking: false))
+        .disabled(true)
+        .accessibilityLabel(action.title)
+        .accessibilityHint(options.captions[action] ?? "")
+    }
+
+    /// Why Continue waits, in a line, with Reconnect beside it where that can help.
+    private func waitingReason(_ reason: String) -> some View {
+        let words = Text(reason)
+            .font(.footnote)
+            .foregroundStyle(Color.primary.opacity(0.68))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                words
+                if let reconnect { reconnectButton(reconnect) }
+            }
+            VStack(spacing: 8) {
+                words
+                if let reconnect { reconnectButton(reconnect) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func reconnectButton(_ action: @escaping () -> Void) -> some View {
+        Button("Reconnect", action: action)
+            .font(.footnote.weight(.semibold))
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .tint(.primary)
+            .accessibilityHint("Tries to reach your Mac again.")
     }
 
     /// An iPhone on its side hasn't the height to keep room for nothing.
@@ -541,21 +609,23 @@ struct ContinueListeningArea: View {
     }
 }
 
-/// The one accent on Home: the button for what can be done now.
+/// The one accent on Home: the button for what can be done now. Greyed,
+/// it's plainly unavailable, in no colour (21 December 2026): a faded blue
+/// still read as something to tap.
 private struct ProminentButtonStyle: ButtonStyle {
     /// A hand-over is on its way: the button waits, and keeps its colour.
     let isWorking: Bool
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
+        let lit = isEnabled || isWorking
         configuration.label
             .font(.body.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(lit ? Color.white : Color.primary.opacity(0.42))
             .padding(.horizontal, 20)
             .frame(minHeight: 50)
-            .background { Capsule().fill(Color.accentColor) }
+            .background { Capsule().fill(lit ? Color.accentColor : Color.primary.opacity(0.08)) }
             .contentShape(Capsule())
-            .opacity(isEnabled || isWorking ? 1 : 0.45)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.smooth(duration: 0.2), value: configuration.isPressed)
     }

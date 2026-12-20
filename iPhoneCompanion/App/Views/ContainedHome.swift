@@ -346,12 +346,16 @@ private struct ContainedGap: Equatable {
     static let header = ContainedGap(6, 10)
     static let cardTop = ContainedGap(16, 20)
     static let statusArt = ContainedGap(12, 14)
-    static let artWords = ContainedGap(14, 18)
+    /// The title and the artist and album are one group, with room of its
+    /// own above and below: 5 points more each side than E.3 shipped with
+    /// (21 December 2026, from use on the iPhone). The space
+    /// inside the group is unchanged.
+    static let artWords = ContainedGap(19, 22)
     /// The song to its scrubber.
-    static let wordsSeek = ContainedGap(14, 24)
+    static let wordsSeek = ContainedGap(18, 27)
     /// Under a full-width artwork the words take only their own height, so
     /// the scrubber comes a little closer.
-    static let wordsSeekFull = ContainedGap(8, 12)
+    static let wordsSeekFull = ContainedGap(13, 16)
     static let seekTransport = ContainedGap(10, 20)
     static let transportVolume = ContainedGap(10, 20)
     /// What's playing to what you can do with it.
@@ -826,7 +830,7 @@ private struct PlayerRest: View {
                 .environment(\.containedVolume, true)
                 .padding(.top, fit.gap(.transportVolume))
             } else if let note = session.note {
-                note.padding(.top, fit.gap(.wordsSeek))
+                note.padding(.top, fit.full ? fit.gap(.wordsSeekFull) + 4 : fit.gap(.wordsSeek))
             }
             // Continue only in the player showing: one at a time, as its
             // questions and hand-overs are.
@@ -1001,6 +1005,110 @@ private struct FoldedSession: View {
 private struct FoldedPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.6 : 1).animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+// MARK: The Mac away (21 December 2026)
+
+/// What Home says of a Mac it can't reach, in two lines: the state, then
+/// what happens or what to do. An asleep Mac is ordinary, so nothing here is
+/// in a warning colour, and Reconnect is offered only where it can help.
+struct MacAwayWords: Equatable {
+    let title: String
+    let detail: String?
+    let canReconnect: Bool
+
+    /// Nil while the Mac is connected: there's nothing to say.
+    init?(_ connection: ConnectionState, isDemo: Bool = false) {
+        if isDemo {
+            (title, detail, canReconnect) = ("Demo Mac", "A simulated Mac, with invented music.", false)
+            return
+        }
+        switch connection {
+        case .connected:
+            return nil
+        case .macOffline(_, away: .asleep):
+            (title, detail, canReconnect) = ("Mac asleep", "Second Chair will reconnect when your Mac wakes.", false)
+        case .macOffline(_, away: .quit):
+            (title, detail, canReconnect) = ("Mac unavailable", "Open Second Chair on your Mac.", true)
+        case .macOffline:
+            (title, detail, canReconnect) = ("Mac unavailable", "Wake your Mac and check Second Chair is open on it.", true)
+        case .connecting:
+            (title, detail, canReconnect) = ("Connecting…", nil, false)
+        case .reconnecting:
+            (title, detail, canReconnect) = ("Reconnecting…", nil, false)
+        case .disconnected:
+            (title, detail, canReconnect) = ("Not connected", "Check this \(ThisDevice.name) is online.", true)
+        case .failed(let reason):
+            (title, detail, canReconnect) = ("Can’t connect", reason, true)
+        }
+    }
+}
+
+/// In the Mac's open player, in place of its controls: why they're gone,
+/// aligned with the song above it, in the player's own two inks. No icon
+/// and no name: the card already says it's the Mac's.
+struct MacAwayNote: View {
+    let words: MacAwayWords
+    let reconnect: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(words.title)
+                .font(.subheadline.weight(.semibold))
+            if let detail = words.detail {
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.primary.opacity(0.68))
+            }
+            if words.canReconnect {
+                Button("Reconnect", action: reconnect)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(.primary)
+                    .padding(.top, 10)
+                    .accessibilityHint("Tries to reach your Mac again.")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The Mac with no song to show: a card shaped as the folded player, its
+/// first line the Mac and its state, as a folded card's is, then what to do.
+struct ContainedMacStatus: View {
+    @Environment(\.containedFit) private var fit
+    let words: MacAwayWords
+    let reconnect: () -> Void
+
+    var body: some View {
+        let fit = fit!
+        VStack(alignment: .leading, spacing: 4) {
+            SessionStatus(words: words.title, symbol: ListeningDevice.mac.symbol)
+            if let detail = words.detail {
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.primary.opacity(0.68))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if words.canReconnect {
+                Button("Reconnect", action: reconnect)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(.primary)
+                    .padding(.top, 8)
+                    .accessibilityHint("Tries to reach your Mac again.")
+            }
+        }
+        .padding(.vertical, fit.foldedVertical + 2)
+        .padding(.horizontal, fit.inset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(CardGround(radius: fit.foldedRadius))
+        .accessibilityElement(children: .contain)
     }
 }
 
