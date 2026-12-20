@@ -82,6 +82,9 @@ struct HomeView: View {
     /// that leads. Cleared whenever the lead changes, so the player open is
     /// the one with the music again.
     @State private var openedSession: ListeningDevice?
+    /// When Home last went to the background, so a card opened long ago
+    /// doesn't greet the person on their return (21 December 2026).
+    @State private var backgroundedAt: Date?
     /// Full Screen (14 December 2026; "Display Mode" in the brief): the
     /// wider layouts with Home's chrome put away, for a device left out
     /// beside the Mac. Never on its own: tapped in, tapped or turned out.
@@ -93,6 +96,9 @@ struct HomeView: View {
     /// `-screenshotConnectionCycle`: the connection's states in turn.
     @State private var cycledConnection: ConnectionState?
     #endif
+
+    /// How long a card opened by hand outlasts a trip away from the app.
+    static let openedCardKeeps: TimeInterval = 120
 
     /// Home's widest column: about an iPhone Pro Max's, held upright.
     static let widestColumn: CGFloat = 520
@@ -204,6 +210,14 @@ struct HomeView: View {
         // sheet while it's open, which asks it itself.
         .sheet(item: Binding(get: { showsPhoneSession ? nil : runner.libraryPrompt }, set: { runner.libraryPrompt = $0 }),
                onDismiss: { runner.libraryPromptClosed() }) { LibraryChoiceSheet(prompt: $0) }
+        // The folded session starting to play by itself (headphones, Control
+        // Centre, the Mac's keyboard) while the card opened by hand isn't
+        // playing: it opens, as music that starts should be in front. A
+        // playing card opened by hand stays.
+        .onChange(of: foldedStartedPlaying) { _, started in
+            guard started, let opened = openedSession, listening.session(opened)?.isPlaying != true else { return }
+            openedSession = nil
+        }
         .onChange(of: listening.primary) { _, primary in
             openedSession = nil
             // The Mac's player in a sheet is for while the iPhone leads: it
@@ -285,6 +299,15 @@ struct HomeView: View {
         .onChange(of: scenePhase) { _, phase in
             // The widgets get the latest look at Apple Music here.
             if phase != .active { phone.publishLatest() }
+            // Upright, a card opened by hand stays open while the person is
+            // here and for a short trip away (to Apple Music and back); after
+            // longer, Home opens on the session that leads, as at launch
+            // (21 December 2026, from use on the iPhone).
+            if phase == .background { backgroundedAt = Date() }
+            if phase == .active, let away = backgroundedAt {
+                if Date().timeIntervalSince(away) > Self.openedCardKeeps { openedSession = nil }
+                backgroundedAt = nil
+            }
             guard phase == .active, !model.isDemo else { return }
             Task {
                 await songActions.follow(model.macTrack, source: model.macUpNext?.source)
@@ -390,11 +413,11 @@ struct HomeView: View {
         var above: [AnyView] = []
         if isDemoLayout { above.append(AnyView(demoBanner)) }
         if !model.isDemo, !onboarding.progress.snapshot.playerHasShown { above.append(AnyView(finishSetupBanner)) }
-        if cardAtTop { above.append(AnyView(connectionCard.transition(.giveWay))) }
+        if cardAtTop { above.append(AnyView(macStatusCard.transition(.giveWay))) }
         var below: [AnyView] = []
         if !isDemoLayout {
             // Without a song on the Mac, its card if it has one.
-            if phoneLeads, listening.mac == nil, showsCard { below.append(AnyView(connectionCard.transition(.arrive))) }
+            if phoneLeads, listening.mac == nil, showsCard { below.append(AnyView(macStatusCard.transition(.arrive))) }
             // Only while the player is turned off (first run, or after Stop Showing).
             if !phoneLeads, !model.isNowPlayingEnabled {
                 below.append(AnyView(ShowOnLockScreenButton(enabled: attributes != nil && isLive, sessionIsActive: sessionIsActive)
@@ -429,15 +452,30 @@ struct HomeView: View {
         return sessions
     }
 
-    /// Open in Apple Music as the player's icon: one of the song's actions,
-    /// and not already its button. Not in the demo, whose songs are invented.
+    /// Open in Apple Music as the player's icon, wherever it's one of the
+    /// song's actions: it's never the blue button (21 December 2026). For
+    /// a Mac that's away, its last song opens from its catalogue ID here,
+    /// asking nothing of the Mac. Not in the demo, whose songs are invented.
     private func showsMusicIcon(_ device: ListeningDevice) -> Bool {
         guard !isDemoLayout else { return false }
         // As the card's own Continue asks: for the session that leads, nil.
         let options = ContinueListeningArea.options(model: model, listening: listening,
                                                     device: device == listening.primary ? nil : device, macIsLive: isLive,
                                                     macAwayReason: macAwayReason, macAway: macAway, status: continueListening)
-        return options.actions.contains(.openMusic) && options.prominent != .openMusic
+        return options.actions.contains(.openMusic)
+    }
+
+    /// Whether the folded session is playing and the open one isn't.
+    private var foldedStartedPlaying: Bool {
+        guard let open = openSession, let folded = listening.session(open.other) else { return false }
+        return folded.isPlaying && listening.session(open)?.isPlaying != true
+    }
+
+    /// The Mac with no song, upright: its state and what to do, shaped as a folded player.
+    private var macStatusCard: some View {
+        ContainedMacStatus(words: MacAwayWords(connection, isDemo: isDemoLayout) ?? MacAwayWords(.connecting)!) {
+            Task { await model.reconnect() }
+        }
     }
 
     /// Continue for the card's song: for the session that leads as it
@@ -470,8 +508,9 @@ struct HomeView: View {
             showUpNext: isLive ? { showsUpNext = true } : nil,
             openInMusic: { Task { await macLinks.openInAppleMusic(with: openURL) } },
             showsMusicIcon: showsMusicIcon(.mac), actions: cardActions(.mac),
-            note: isLive || isDemoLayout ? nil : AnyView(ConnectionCard(macName: model.pairedMac?.name ?? "Your Mac", connection: connection,
-                                                                        isOnHome: true, plain: true) { Task { await model.reconnect() } }))
+            note: isLive || isDemoLayout ? nil : MacAwayWords(connection).map { words in
+                AnyView(MacAwayNote(words: words) { Task { await model.reconnect() } })
+            })
     }
 
     private func phoneCard(_ iPhone: DeviceSession) -> ContainedSession {
@@ -897,7 +936,8 @@ struct HomeView: View {
                               openInMusic: { device in
                                   // The song of the session the button is under, as its title's link.
                                   await (device == .mac ? macLinks : phoneLinks).openInAppleMusic(with: openURL)
-                              })
+                              },
+                              reconnect: MacAwayWords(connection)?.canReconnect == true ? { Task { await model.reconnect() } } : nil)
     }
 
     /// Why the Mac said it went, while it's away.
@@ -1195,7 +1235,7 @@ extension ConnectionState {
 
 /// Shows the Mac's music on the Lock Screen, in StandBy and in Control
 /// Centre: asks iOS again, which is also how a dismissed player comes back.
-/// A long press offers Stop Showing, which Settings has too.
+/// A long press offers Hide Now Playing, which Settings has too.
 ///
 /// No "showing" status anywhere: iOS's `isSystemPrimary` read false while
 /// Second Chair was on the Lock Screen (8 and 17 November 2026).
@@ -1206,7 +1246,9 @@ private struct ShowOnLockScreenButton: View {
 
     var body: some View {
         Menu {
-            Button("Stop Showing", systemImage: "eye.slash", role: .destructive) {
+            // Hiding is undone by Restore, so it isn't drawn as destructive
+            // (21 December 2026, with Settings).
+            Button("Hide Now Playing", systemImage: "eye.slash") {
                 Task { await model.stopNowPlaying() }
             }
             .disabled(!sessionIsActive)
@@ -1242,8 +1284,9 @@ enum HomeScreenshot {
         return arguments[at + 1]
     }
 
+    /// `<state>-nothing` (`asleep-nothing`): that state, with no song on the Mac.
     static var connection: ConnectionState? {
-        switch state {
+        switch state.map({ $0.replacingOccurrences(of: "-nothing", with: "") }) {
         case "offline": .macOffline(macName: "MacBook Pro")
         case "asleep": .macOffline(macName: "MacBook Pro", away: .asleep)
         case "disconnected": .disconnected
@@ -1256,7 +1299,7 @@ enum HomeScreenshot {
         }
     }
 
-    static var nothingPlaying: Bool { state == "nothing" }
+    static var nothingPlaying: Bool { state == "nothing" || state?.hasSuffix("-nothing") == true }
 
     /// `-screenshotUpNextState loading|unavailable|empty|repeatOne`: Home's
     /// Up Next row in a state the demo Mac doesn't reach by itself.
