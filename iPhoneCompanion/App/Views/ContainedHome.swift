@@ -276,6 +276,14 @@ private struct ContainedFit: Equatable {
         (gap.least + (gap.most - gap.least) * open).rounded()
     }
 
+    /// Under a full-width artwork the scrubber, the controls, the volume
+    /// and Continue sit a little closer (21 December 2026). Which layout
+    /// Automatic chooses is unchanged.
+    static let fullControlsTrim: CGFloat = 3
+    func controlsGap(_ gap: ContainedGap) -> CGFloat {
+        self.gap(gap) - (full ? Self.fullControlsTrim : 0)
+    }
+
     @MainActor init(screen: GeometryProxy, typeSize: DynamicTypeSize, choice: ArtworkLayout) {
         let safe = screen.safeAreaInsets
         width = min(screen.size.width, HomeView.widestColumn)
@@ -818,7 +826,7 @@ private struct PlayerRest: View {
                 SeekBar(attributes: attributes, duration: track.duration, onSeek: session.seek, timesBeside: fit.timesBeside)
                     .foregroundStyle(Color.primary, Color.primary.opacity(0.68))
                     .padding(.top, fit.full ? fit.gap(.wordsSeekFull) : fit.gap(.wordsSeek))
-                FiveControls(session: session, isPlaying: attributes.isPlaying).padding(.top, fit.gap(.seekTransport))
+                FiveControls(session: session, isPlaying: attributes.isPlaying).padding(.top, fit.controlsGap(.seekTransport))
                 Group {
                     if let setVolume = session.setVolume {
                         if let level = attributes.volume { VolumeRow(level: level, onChange: setVolume) } else { Color.clear }
@@ -828,7 +836,7 @@ private struct PlayerRest: View {
                 }
                 .frame(height: ContainedFit.volume)
                 .environment(\.containedVolume, true)
-                .padding(.top, fit.gap(.transportVolume))
+                .padding(.top, fit.controlsGap(.transportVolume))
             } else if let note = session.note {
                 note.padding(.top, fit.full ? fit.gap(.wordsSeekFull) + 4 : fit.gap(.wordsSeek))
             }
@@ -842,7 +850,7 @@ private struct PlayerRest: View {
                 }
             }
             .environment(\.continueMusicAsIcon, true)
-            .padding(.top, fit.gap(.actions))
+            .padding(.top, fit.controlsGap(.actions))
         }
     }
 }
