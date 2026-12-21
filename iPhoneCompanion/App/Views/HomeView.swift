@@ -500,7 +500,7 @@ struct HomeView: View {
         return ContainedSession(
             device: .mac, track: mac.track, attributes: attributes, live: isLive,
             status: isLive ? liveWording.text : "Last played on Mac", statusSymbol: isLive ? "laptopcomputer" : "clock",
-            foldedStatus: folded, sameSong: macSameSongPosition.map(macSameSongWords), artwork: model.artwork,
+            foldedStatus: folded, sameSong: macSameSongPosition.flatMap(macSameSongWords), artwork: model.artwork,
             songActions: songActions, links: macLinks,
             transport: { kind in Task { await model.send(kind) } },
             seek: { seconds in Task { await model.seek(to: seconds) } },
@@ -517,27 +517,21 @@ struct HomeView: View {
         ContainedSession(
             device: .iPhone, track: iPhone.track, attributes: phoneAttributes, live: true,
             status: iPhone.label, statusSymbol: ThisDevice.symbol, foldedStatus: iPhone.label,
-            sameSong: phoneSameSongPosition.map { iPhone.isPlaying ? "Playing" : "Paused at \(Self.time($0))" },
+            sameSong: phoneSameSongPosition.flatMap { iPhone.isPlaying ? nil : "At \(Self.time($0))" },
             artwork: phoneArtwork, songActions: phoneSongActions, links: phoneLinks,
             transport: { phone.control($0) }, seek: { phone.seek(to: $0) }, setVolume: nil, showUpNext: nil,
             openInMusic: { Task { await phoneLinks.openInAppleMusic(with: openURL) } },
             showsMusicIcon: showsMusicIcon(.iPhone), actions: cardActions(.iPhone), note: nil)
     }
 
-    /// Where the Mac's song stands, while this iPhone has the same song.
-    private func macSameSongWords(_ position: TimeInterval) -> String {
-        let time = Self.time(position)
-        switch connection {
-        case .macOffline(_, away: .asleep): return "Asleep, paused at \(time)"
-        case .macOffline: return "Last at \(time)"
-        default:
-            guard let mac = listening.mac else { return "" }
-            switch mac.freshness {
-            case .live: return mac.playback == .playing ? "Playing" : "Paused at \(time)"
-            case .unconfirmed: return "At \(time)"
-            case .stale, .unavailable: return "Last at \(time)"
-            }
-        }
+    /// Where the Mac's song stands, while this iPhone has the same song:
+    /// "At 0:25", under the first line that says whether that's paused or
+    /// last played. While it's known to be playing the position moves, so
+    /// the artist stays instead (nil).
+    private func macSameSongWords(_ position: TimeInterval) -> String? {
+        if case .macOffline = connection { return "At \(Self.time(position))" }
+        if let mac = listening.mac, mac.freshness == .live, mac.playback == .playing { return nil }
+        return "At \(Self.time(position))"
     }
 
     private static func time(_ position: TimeInterval) -> String {
