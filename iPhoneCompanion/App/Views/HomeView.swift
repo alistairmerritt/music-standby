@@ -214,10 +214,11 @@ struct HomeView: View {
         // Centre, the Mac's keyboard) while the card opened by hand isn't
         // playing: it opens, as music that starts should be in front. A
         // playing card opened by hand stays.
-        .onChange(of: foldedStartedPlaying) { _, started in
-            guard started, let opened = openedSession, listening.session(opened)?.isPlaying != true else { return }
-            openedSession = nil
-        }
+        // Only the session itself starting counts: opening a paused card
+        // while the other plays isn't music starting, and mustn't undo the
+        // tap (21 December 2026, found on the iPhone).
+        .onChange(of: listening.mac?.isPlaying == true) { was, now in startedPlaying(.mac, was: was, now: now) }
+        .onChange(of: listening.iPhone?.isPlaying == true) { was, now in startedPlaying(.iPhone, was: was, now: now) }
         .onChange(of: listening.primary) { _, primary in
             openedSession = nil
             // The Mac's player in a sheet is for while the iPhone leads: it
@@ -465,10 +466,12 @@ struct HomeView: View {
         return options.actions.contains(.openMusic)
     }
 
-    /// Whether the folded session is playing and the open one isn't.
-    private var foldedStartedPlaying: Bool {
-        guard let open = openSession, let folded = listening.session(open.other) else { return false }
-        return folded.isPlaying && listening.session(open)?.isPlaying != true
+    /// A folded session started playing while the card opened by hand
+    /// isn't playing: the card opened by hand gives way.
+    private func startedPlaying(_ device: ListeningDevice, was: Bool, now: Bool) {
+        guard now, !was, let opened = openedSession, opened != device,
+              listening.session(opened)?.isPlaying != true else { return }
+        openedSession = nil
     }
 
     /// The Mac with no song, upright: its state and what to do, shaped as a folded player.

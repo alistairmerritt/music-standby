@@ -108,6 +108,11 @@ struct ContainedHome: View {
     /// (a tap, a hand-over, the other device taking the lead) the two cards
     /// trade places the same way.
     @State private var drawn: ListeningDevice?
+    /// The card the last trade set out to open. Two changes close together
+    /// (a tap, then the lead moving) mustn't leave the cards drawn for the
+    /// first while `open` says the second, or a tap on the folded card
+    /// would look like a tap on the open one and do nothing.
+    @State private var heading: ListeningDevice?
     /// While two cards trade places, each keeps both its forms, so what
     /// arrives rides in with its card; once they've settled, only the form
     /// showing is kept.
@@ -141,7 +146,9 @@ struct ContainedHome: View {
     /// moment later, the open one changes, animated, and once they've
     /// settled the forms not showing go.
     private func trade(to open: ListeningDevice?) {
-        guard open != drawn else { return }
+        guard open != heading else { return }
+        heading = open
+        guard open != drawn || settling else { return }
         guard drawn != nil, open != nil else {
             (drawn, both, settling, leaving) = (open, false, false, nil)
             return
@@ -156,6 +163,7 @@ struct ContainedHome: View {
                 await Task.yield()
                 withAnimation(.easeOut(duration: 0.2)) { hushed = false }
                 try? await Task.sleep(for: .seconds(0.22))
+                guard heading == open else { return }
                 settling = false
                 if let open { spoken = open }
             }
@@ -167,11 +175,15 @@ struct ContainedHome: View {
         // it, so the two never cross with their words or covers showing.
         Task {
             await Task.yield()
-            withAnimation(.easeOut(duration: 0.07)) { leaving = before }
+            // A newer trade has started: it draws the cards.
+            guard heading == open else { return }
+            withAnimation(.easeOut(duration: 0.07)) { leaving = before == open ? nil : before }
             withAnimation(.smooth(duration: 0.5)) { drawn = open }
             try? await Task.sleep(for: .seconds(0.32))
-            withAnimation(.easeOut(duration: 0.24)) { if leaving == before { leaving = nil } }
+            guard heading == open else { return }
+            withAnimation(.easeOut(duration: 0.24)) { leaving = nil }
             try? await Task.sleep(for: .seconds(0.23))
+            guard heading == open else { return }
             settling = false
             if let open { spoken = open }
             try? await Task.sleep(for: .seconds(0.2))
@@ -210,7 +222,7 @@ struct ContainedHome: View {
     }
 
     private func opened(_ device: ListeningDevice) {
-        guard !settling, device != open else { return }
+        guard !settling, device != (drawn ?? open) else { return }
         onOpen(device)
     }
 }
