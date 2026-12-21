@@ -11,7 +11,8 @@ import SwiftUI
 
 /// How the open player shows its artwork, chosen in Settings.
 enum ArtworkLayout: String, CaseIterable, Identifiable {
-    /// Large when everything fits on the screen, Compact otherwise.
+    /// Large on an iPhone 15's screen and up (and wherever it fits),
+    /// Compact otherwise.
     case automatic
     /// The artwork beside the song.
     case compact
@@ -283,6 +284,14 @@ private struct ContainedFit: Equatable {
         self.gap(gap) - (full ? Self.fullControlsTrim : 0)
     }
 
+    /// Whether Automatic gives this screen the full-width artwork whatever
+    /// the sums say: as wide as an iPhone 15 (393 points) or wider, with
+    /// text no larger than Extra Large. Past that the last card goes under
+    /// the screen's edge on an iPhone 15 Pro, so the fit decides.
+    static func roomyForLarge(width: CGFloat, typeSize: DynamicTypeSize) -> Bool {
+        width >= 393 && typeSize <= .xLarge
+    }
+
     @MainActor init(screen: GeometryProxy, typeSize: DynamicTypeSize, choice: ArtworkLayout) {
         let safe = screen.safeAreaInsets
         width = min(screen.size.width, HomeView.widestColumn)
@@ -333,9 +342,13 @@ private struct ContainedFit: Equatable {
         arrangement = switch choice {
         case .large: .full
         case .compact: .beside
-        // Automatic wants 24 points to spare, so it never picks the
-        // tightest full-width screen; Large still can, and scrolls.
-        case .automatic: !stacked && fullNeeds + 24 <= viewport ? .full : .beside
+        // An iPhone 15's width and up, at text up to Extra Large, has the
+        // full-width artwork (22 December 2026): it fits on the screen,
+        // though the sums above count a little more than it takes.
+        // Otherwise Automatic wants 24 points to spare, so it never picks
+        // the tightest full-width screen; Large still can, and scrolls.
+        case .automatic: !stacked && (Self.roomyForLarge(width: width, typeSize: typeSize) || fullNeeds + 24 <= viewport)
+            ? .full : .beside
         }
         art = arrangement == .full ? inner : besideArt
         let range = ContainedGap.all.map { $0.most - $0.least }.reduce(0, +) + 8
