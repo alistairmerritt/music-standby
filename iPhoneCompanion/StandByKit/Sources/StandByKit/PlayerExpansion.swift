@@ -57,9 +57,15 @@ public enum PlayerExpansion {
     /// is mostly open (`from` to `to`), so a folding player's controls go
     /// early and an opening one's come late, and nothing is ever drawn cut
     /// off by the card's edge.
-    public static func part(cardHeight: CGFloat, foot: CGFloat, openness: CGFloat,
+    ///
+    /// A part whose foot is the player's own (Continue, with the room under
+    /// its button) fades over the last `room` of the card's growth, so the
+    /// open player always shows everything in it.
+    public static func part(cardHeight: CGFloat, foot: CGFloat, openness: CGFloat, playerHeight: CGFloat,
                             from: CGFloat = 0.5, to: CGFloat = 0.85) -> CGFloat {
-        min(step(cardHeight, from: foot, to: foot + room), step(openness, from: from, to: to))
+        guard foot.isFinite, playerHeight > 0 else { return 0 }
+        let start = min(foot, playerHeight - room)
+        return min(step(cardHeight, from: start, to: start + room), step(openness, from: from, to: to))
     }
 
     /// Whether a card's player can be used: it's the card opened, and it's

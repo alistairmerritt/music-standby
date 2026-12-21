@@ -61,16 +61,31 @@ import Testing
 
     @Test func aPartNeverShowsCutOffByTheCardsEdge() {
         for height in stride(from: CGFloat(0), through: 600, by: 5) {
-            let shown = PlayerExpansion.part(cardHeight: height, foot: 400, openness: 1)
+            let shown = PlayerExpansion.part(cardHeight: height, foot: 400, openness: 1, playerHeight: 600)
             if height < 400 { #expect(shown == 0) }
         }
-        #expect(PlayerExpansion.part(cardHeight: 420, foot: 400, openness: 1) == 1)
+        #expect(PlayerExpansion.part(cardHeight: 420, foot: 400, openness: 1, playerHeight: 600) == 1)
+    }
+
+    /// 21 December, night: Continue's block ends at the player's own foot,
+    /// and was never shown, even with its player open (TestFlight 202612212236).
+    @Test func everyPartShowsInTheOpenPlayer() {
+        for foot in stride(from: CGFloat(10), through: 459, by: 7) {
+            #expect(PlayerExpansion.part(cardHeight: 459, foot: foot, openness: 1, playerHeight: 459) == 1)
+        }
+        #expect(PlayerExpansion.part(cardHeight: 459, foot: 459, openness: 1, playerHeight: 459) == 1)
+        #expect(PlayerExpansion.part(cardHeight: 300, foot: 459, openness: 1, playerHeight: 459) == 0)
+    }
+
+    @Test func aPartNotYetMeasuredStaysHidden() {
+        #expect(PlayerExpansion.part(cardHeight: 0, foot: .infinity, openness: 1, playerHeight: 0) == 0)
+        #expect(PlayerExpansion.part(cardHeight: 400, foot: .infinity, openness: 1, playerHeight: 400) == 0)
     }
 
     @Test func aFoldingPlayersControlsGoEarlyAndComeLate() {
         // Mostly folded: hidden however tall the card still is.
-        #expect(PlayerExpansion.part(cardHeight: 1000, foot: 100, openness: 0.5) == 0)
-        #expect(PlayerExpansion.part(cardHeight: 1000, foot: 100, openness: 0.85) == 1)
+        #expect(PlayerExpansion.part(cardHeight: 1000, foot: 100, openness: 0.5, playerHeight: 1000) == 0)
+        #expect(PlayerExpansion.part(cardHeight: 1000, foot: 100, openness: 0.85, playerHeight: 1000) == 1)
     }
 
     @Test func nothingHiddenCanBeUsed() {
@@ -78,7 +93,7 @@ import Testing
             #expect(!(PlayerExpansion.playerLive(isTarget: true, openness: t) && PlayerExpansion.foldedLive(isTarget: true, openness: t)))
             #expect(!PlayerExpansion.playerLive(isTarget: false, openness: t))
             #expect(!PlayerExpansion.foldedLive(isTarget: true, openness: t))
-            if PlayerExpansion.playerLive(isTarget: true, openness: t) { #expect(PlayerExpansion.part(cardHeight: 1000, foot: 0, openness: t) == 1) }
+            if PlayerExpansion.playerLive(isTarget: true, openness: t) { #expect(PlayerExpansion.part(cardHeight: 1000, foot: 0, openness: t, playerHeight: 1000) == 1) }
             if PlayerExpansion.foldedLive(isTarget: false, openness: t) { #expect(PlayerExpansion.folded(t) > 0.8) }
         }
     }
