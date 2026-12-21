@@ -111,10 +111,12 @@ struct NowPlayingPanel: View {
     var footer: AnyView? = nil
     /// An iPhone on its side: the song large, as StandBy's (alone, 36: two
     /// tenths down from 44, from review on an iPhone, 14 December 2026).
-    @ScaledMetric(relativeTo: .largeTitle) private var standTitle: CGFloat = 36
-    @ScaledMetric(relativeTo: .title2) private var standArtist: CGFloat = 26
-    @ScaledMetric(relativeTo: .largeTitle) private var besideTitle: CGFloat = 33
-    @ScaledMetric(relativeTo: .title2) private var besideArtist: CGFloat = 21
+    // On its side: the title 10% smaller and the artist 5% larger than
+    // before (21 December 2026, from review; were 36, 26, 33 and 21).
+    @ScaledMetric(relativeTo: .largeTitle) private var standTitle: CGFloat = 32.4
+    @ScaledMetric(relativeTo: .title2) private var standArtist: CGFloat = 27.3
+    @ScaledMetric(relativeTo: .largeTitle) private var besideTitle: CGFloat = 29.7
+    @ScaledMetric(relativeTo: .title2) private var besideArtist: CGFloat = 22
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
     @State private var seekBarHeight: CGFloat = 40
@@ -948,10 +950,11 @@ struct TransportControls: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // On its side, about 14% larger than upright (21 December 2026, from review).
-            button("backward.fill", "Previous", .previous, size: sideways ? 33 : 30)
-            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: sideways ? 48 : 43)
-            button("forward.fill", "Next", .next, size: sideways ? 33 : 30)
+            // On its side, larger (21 December 2026, from review: 14%, then
+            // 10% more).
+            button("backward.fill", "Previous", .previous, size: sideways ? 36.3 : 30)
+            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: sideways ? 52.8 : 43)
+            button("forward.fill", "Next", .next, size: sideways ? 36.3 : 30)
         }
         .frame(maxWidth: .infinity)
         .foregroundStyle(.primary)
