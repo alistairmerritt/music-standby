@@ -762,7 +762,8 @@ private struct PartShows: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         let height = ContainedMotion.mix(heights.folded, heights.player, openness)
-        let shown = PlayerExpansion.part(cardHeight: height, foot: foot, openness: openness, from: from, to: to)
+        let shown = PlayerExpansion.part(cardHeight: height, foot: foot, openness: openness, playerHeight: heights.player,
+                                         from: from, to: to)
         return content
             .opacity(shown)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(CardSpace.name)).maxY } action: { foot = $0 }
