@@ -54,8 +54,10 @@ struct ContainedSession {
     let statusSymbol: String
     /// The folded card's first line: the label, or why the Mac's away.
     let foldedStatus: String
-    /// Both devices have this song: the folded card says where it stands
-    /// there instead of naming it again.
+    /// Both devices have this song: the folded card's second line says
+    /// where it stands there ("At 0:25") in place of the artist. The title
+    /// and artwork stay (21 December 2026, from review: "Same song" read as
+    /// the app's state, not the listener's).
     let sameSong: String?
     let artwork: CGImage?
     let songActions: SongActions
@@ -593,15 +595,9 @@ private struct CardCover: View {
         LinkedArtwork(links: isOpen ? session.links : nil, trackID: session.trackID) {
             HandoffArtwork {
                 ZStack {
-                    if !isOpen && session.sameSong != nil {
-                        Rectangle().fill(Color.primary.opacity(0.07))
-                            .overlay { Image(systemName: session.device.symbol).font(.system(size: 19)).secondInk() }
-                            .transition(.opacity)
-                    } else {
-                        FillingArtwork(image: session.artwork)
-                            .id(session.track.key)
-                            .transition(.opacity.animation(.easeInOut(duration: 0.3)))
-                    }
+                    FillingArtwork(image: session.artwork)
+                        .id(session.track.key)
+                        .transition(.opacity.animation(.easeInOut(duration: 0.3)))
                 }
                 .clipShape(.rect(cornerRadius: radius))
                 .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(.separator, lineWidth: 0.5) }
@@ -969,7 +965,7 @@ private struct FoldedSession: View {
 
     var body: some View {
         let fit = fit!
-        let title = session.sameSong == nil ? session.track.title : "Same song"
+        let title = session.track.title
         let detail = session.sameSong ?? session.track.artist
         Button(action: open) {
             HStack(spacing: 12) {

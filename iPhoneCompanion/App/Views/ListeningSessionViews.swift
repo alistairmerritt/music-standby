@@ -22,40 +22,23 @@ private struct SessionCard: View {
     /// The words above the song, where they say more than the label does.
     let status: String
     let symbol: String
-    /// The same song as above: what to say instead.
-    var sameSong: (title: String, status: String)?
+    /// The same song as above: where it stands here ("At 0:25"), in place
+    /// of the artist. The title and artwork stay.
+    var position: String?
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .subheadline) private var artworkSide: CGFloat = 54
 
     var body: some View {
         let side = min(artworkSide, 72)
         HStack(spacing: 12) {
-            ZStack {
-                if sameSong == nil {
-                    Artwork(image: artwork, size: side, cornerRadius: 8)
-                } else {
-                    Image(systemName: symbol)
-                        .font(.system(size: 20))
-                        .secondInk()
-                        .frame(width: side, height: side)
-                        .background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 8))
-                }
-            }
-            ZStack(alignment: .leading) {
-                // Kept, unseen, for its height.
-                VStack(alignment: .leading, spacing: 1) {
-                    SessionWords(text: status, symbol: symbol).padding(.bottom, 1)
-                    ZStack(alignment: .leading) {
-                        lines(session.track.title, session.track.artist.isEmpty ? " " : session.track.artist)
-                            .id([session.track.title, session.track.artist])
-                            .transition(.giveWay)
-                    }
-                }
-                .opacity(sameSong == nil ? 1 : 0)
-                .animation(sameSong == nil ? .easeOut(duration: 0.28).delay(0.09) : .easeOut(duration: 0.12), value: sameSong == nil)
-                .accessibilityHidden(sameSong != nil)
-                if let sameSong {
-                    lines(sameSong.title, sameSong.status).transition(.giveWay)
+            Artwork(image: artwork, size: side, cornerRadius: 8)
+            VStack(alignment: .leading, spacing: 1) {
+                SessionWords(text: status, symbol: symbol).padding(.bottom, 1)
+                let detail = position ?? (session.track.artist.isEmpty ? " " : session.track.artist)
+                ZStack(alignment: .leading) {
+                    lines(session.track.title, detail)
+                        .id([session.track.title, detail])
+                        .transition(.giveWay)
                 }
             }
             .lineLimit(1)
@@ -92,28 +75,22 @@ struct MacSessionRow: View {
 
     var body: some View {
         Button(action: open) {
-            // The same song as above, so no song again: the Mac's session,
-            // and where it stands there. "Mac session", "Paused at 1:12".
+            // The same song as above: the song again, and where it stands
+            // there in place of the artist. "Paused on Mac", "At 1:12".
             SessionCard(session: session, artwork: artwork, status: status, symbol: "laptopcomputer",
-                        sameSong: sameSongPosition.map { ("Mac session", sameSongStatus(at: $0)) })
+                        position: sameSongPosition.flatMap(sameSongStatus))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Shows your Mac’s player.")
     }
 
-    private func sameSongStatus(at position: TimeInterval) -> String {
+    /// "At 1:12"; nil while it's known to be playing, as the position moves.
+    private func sameSongStatus(_ position: TimeInterval) -> String? {
         let time = Duration.seconds(max(0, position)).formatted(.time(pattern: .minuteSecond))
-        switch connection {
-        case .macOffline(_, away: .asleep): return "Asleep, paused at \(time)"
-        case .macOffline: return "Last at \(time)"
-        default:
-            switch session.freshness {
-            case .live: return session.playback == .playing ? "Playing" : "Paused at \(time)"
-            case .unconfirmed: return "At \(time)"
-            case .stale, .unavailable: return "Last at \(time)"
-            }
-        }
+        if case .macOffline = connection { return "At \(time)" }
+        if session.freshness == .live, session.playback == .playing { return nil }
+        return "At \(time)"
     }
 
     /// The label's words, or why the Mac can't be reached.
@@ -142,9 +119,7 @@ struct PhoneSessionRow: View {
     var body: some View {
         Button(action: open) {
             SessionCard(session: session, artwork: artwork, status: session.label, symbol: ThisDevice.symbol,
-                        sameSong: sameSongPosition.map {
-                            ("\(ThisDevice.name) session", session.isPlaying ? "Playing" : "Paused at \(Self.time($0))")
-                        })
+                        position: sameSongPosition.flatMap { session.isPlaying ? nil : "At \(Self.time($0))" })
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
