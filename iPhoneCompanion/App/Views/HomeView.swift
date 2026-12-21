@@ -338,13 +338,22 @@ struct HomeView: View {
         .task {
             // -screenshotOpenOther: upright, the folded card opens 4 s in, as a
             // tap opens it; with -screenshotOpenCycle, it folds and opens again
-            // every 3 s, four times, for recordings of the motion.
+            // every 3 s, four times, for recordings of the motion. With
+            // -screenshotOpenChangeMind, each opening is turned back after
+            // `-screenshotOpenChangeMind` milliseconds, as a second tap would.
             let arguments = ProcessInfo.processInfo.arguments
             guard arguments.contains("-screenshotOpenOther") else { return }
+            let changeMind = arguments.firstIndex(of: "-screenshotOpenChangeMind").flatMap { at in
+                arguments.count > at + 1 ? Double(arguments[at + 1]) : nil
+            }
             try? await Task.sleep(for: .seconds(4))
             for turn in 0..<(arguments.contains("-screenshotOpenCycle") ? 4 : 1) {
                 if turn > 0 { try? await Task.sleep(for: .seconds(3)) }
                 openedSession = openSession == listening.primary ? listening.primary?.other : nil
+                if let changeMind {
+                    try? await Task.sleep(for: .milliseconds(Int(changeMind)))
+                    openedSession = openSession == listening.primary ? listening.primary?.other : nil
+                }
             }
         }
         .task {
