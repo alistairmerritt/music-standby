@@ -128,9 +128,12 @@ struct ContainedHome: View {
         .onChange(of: open, initial: true) { before, open in turn(to: open, animated: before != open) }
     }
 
-    /// The motion: quick to start, soft to land, no bounce. About a third
-    /// of a second; a tap during it turns it round without a jump.
-    static let motion = Animation.smooth(duration: ContainedMotion.duration)
+    /// The motion: eases in, moves through the middle, lands softly, no
+    /// bounce. The old player's controls go, the cards change size, then
+    /// the new player's controls come, each step clear. A tap during it
+    /// turns it round without a jump.
+    static let motion = Animation.timingCurve(ContainedMotion.curve.0, 0, ContainedMotion.curve.1, 1,
+                                              duration: ContainedMotion.duration)
 
     private func turn(to open: ListeningDevice?, animated: Bool) {
         target = open
@@ -194,9 +197,13 @@ struct ContainedHome: View {
 
 /// The motion's numbers, in one place.
 enum ContainedMotion {
-    /// The spring's duration: the main movement, in seconds. Tried at 0.30
-    /// (abrupt against the words' crossing) and 0.42 (slow to settle).
-    static let duration: Double = 0.36
+    /// How long the change takes, in seconds. A 0.36 spring (21 December)
+    /// set off at full speed and felt abrupt; a 0.48 spring was slower but
+    /// still lurched at the start.
+    static let duration: Double = 0.55
+    /// The curve's two handles (x1, x2 of a cubic Bézier, y1 0, y2 1): a
+    /// gentle start and a long, soft landing.
+    static let curve: (Double, Double) = (0.5, 0.12)
 
     /// The folded row's title to the player's (Subheadline to Title 3), at
     /// the text size chosen.
