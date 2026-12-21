@@ -30,33 +30,51 @@ import Testing
         #expect(!PlayerExpansion.holdsActions(0))
     }
 
-    @Test func theArtworkTravelsOnceAndOnlyForwards() {
-        #expect(PlayerExpansion.cover(0) == 0)
-        #expect(PlayerExpansion.cover(1) == 1)
+    /// The artwork grows exactly as its card does: no easing of its own
+    /// on top of the motion's (it once did 60% of its growing in 63 ms).
+    @Test func theArtworkMovesWithItsCard() {
+        for t in samples {
+            #expect(PlayerExpansion.cover(t) == min(max(t, 0), 1))
+        }
+        let folded = CGRect(x: 20, y: 16, width: 48, height: 48), open = CGRect(x: 20, y: 50, width: 297, height: 297)
+        for t in samples where (0...1).contains(t) {
+            let art = PlayerExpansion.mix(folded, open, PlayerExpansion.cover(t))
+            let card = PlayerExpansion.mix(79, 617, t)
+            #expect(abs((art.width - 48) / 249 - (card - 79) / 538) < 0.0001)
+        }
+    }
+
+    /// The pacing is the same each way, so opening one card and folding
+    /// the other mirror, and the two always add up to one card's travel.
+    @Test func thePacingIsTheSameBothWays() {
+        #expect(PlayerExpansion.paced(0) == 0 && PlayerExpansion.paced(1) == 1)
         var last: CGFloat = -1
         for t in samples {
-            let value = PlayerExpansion.cover(t)
+            let value = PlayerExpansion.paced(t)
+            #expect(abs(value + PlayerExpansion.paced(1 - t) - 1) < 0.0001)
             #expect(value >= last)
             last = value
         }
-        // Folding, the artwork is at its folded size before the folded row's words return.
-        #expect(PlayerExpansion.cover(0.11) == 0)
     }
 
-    @Test func theFoldedRowShowsOnlyWhenTheArtworkHasLeftRoomForIt() {
-        #expect(PlayerExpansion.folded(0) == 1)
-        #expect(PlayerExpansion.folded(0.11) == 0)
-        for t in samples where PlayerExpansion.folded(t) > 0 {
-            #expect(PlayerExpansion.cover(t) == 0)
+    /// The folded row's words give way to the player's one after the
+    /// other: never both at once, and the row's only while there's room.
+    @Test func theWordsHandOverOneAfterTheOther() {
+        for t in samples {
+            let row = PlayerExpansion.rowWords(t, spare: 100), player = PlayerExpansion.playerWords(t)
+            #expect(row == 0 || player == 0)
         }
+        #expect(PlayerExpansion.rowWords(0, spare: 0) == 1)
+        #expect(PlayerExpansion.rowWords(0, spare: -32) == 0)
+        #expect(PlayerExpansion.rowWords(0.4, spare: 100) == 0)
+        #expect(PlayerExpansion.playerWords(0.3) == 0 && PlayerExpansion.playerWords(0.5) == 1)
     }
 
-    @Test func theWordsCrossQuicklyInTheMiddle() {
-        #expect(PlayerExpansion.wordsCrossing(0.3) == 0)
-        #expect(PlayerExpansion.wordsCrossing(0.8) == 1)
-        let crossing = samples.filter { (0.01...0.99).contains(PlayerExpansion.wordsCrossing($0)) }
-        #expect(crossing.count <= 6)
-        #expect(!PlayerExpansion.wordsMoving(0) && !PlayerExpansion.wordsMoving(1) && PlayerExpansion.wordsMoving(0.5))
+    @Test func aLabelOverTheArtworkGoesBeforeTheArtworkReachesIt() {
+        #expect(PlayerExpansion.clear(of: 60, foot: 40) == 1)
+        #expect(PlayerExpansion.clear(of: 40, foot: 40) == 0)
+        #expect(PlayerExpansion.clear(of: 20, foot: 40) == 0)
+        #expect(PlayerExpansion.clear(of: 60, foot: .infinity) == 0)
     }
 
     @Test func aPartNeverShowsCutOffByTheCardsEdge() {
@@ -82,10 +100,29 @@ import Testing
         #expect(PlayerExpansion.part(cardHeight: 400, foot: .infinity, openness: 1, playerHeight: 400) == 0)
     }
 
-    @Test func aFoldingPlayersControlsGoEarlyAndComeLate() {
-        // Mostly folded: hidden however tall the card still is.
-        #expect(PlayerExpansion.part(cardHeight: 1000, foot: 100, openness: 0.5, playerHeight: 1000) == 0)
-        #expect(PlayerExpansion.part(cardHeight: 1000, foot: 100, openness: 0.85, playerHeight: 1000) == 1)
+    @Test func aPlayersControlsComeLateAndGoEarly() {
+        // Before its window: hidden however tall the card already is.
+        #expect(PlayerExpansion.part(cardHeight: 1000, foot: 100, openness: 0.7, playerHeight: 1000, from: 0.8, to: 0.9) == 0)
+        #expect(PlayerExpansion.part(cardHeight: 1000, foot: 100, openness: 0.9, playerHeight: 1000, from: 0.8, to: 0.9) == 1)
+        // With no window, only the card's room decides.
+        #expect(PlayerExpansion.part(cardHeight: 1000, foot: 100, openness: 0.5, playerHeight: 1000) == 1)
+    }
+
+    /// A part riding under the artwork needs the card to reach where it is
+    /// now, not where it rests.
+    @Test func aRidingPartWaitsForTheCardToReachIt() {
+        #expect(PlayerExpansion.part(cardHeight: 430, foot: 400, rise: 0, openness: 1, playerHeight: 600) == 1)
+        #expect(PlayerExpansion.part(cardHeight: 430, foot: 400, rise: 50, openness: 1, playerHeight: 600) == 0)
+        #expect(PlayerExpansion.part(cardHeight: 380, foot: 400, rise: -50, openness: 1, playerHeight: 600) == 1)
+    }
+
+    /// Continue shows once its button is in the card: the room under it
+    /// (trim) needn't be, so it isn't held back to the motion's last frame.
+    @Test func continueShowsOnceItsButtonIsInTheCard() {
+        let playerHeight: CGFloat = 617, foot: CGFloat = 617, trim: CGFloat = 40
+        #expect(PlayerExpansion.part(cardHeight: 600, foot: foot, openness: 1, playerHeight: playerHeight, trim: trim) == 1)
+        #expect(PlayerExpansion.part(cardHeight: 540, foot: foot, openness: 1, playerHeight: playerHeight, trim: trim) == 0)
+        #expect(PlayerExpansion.part(cardHeight: playerHeight, foot: foot, openness: 1, playerHeight: playerHeight, trim: trim) == 1)
     }
 
     @Test func nothingHiddenCanBeUsed() {
@@ -94,7 +131,7 @@ import Testing
             #expect(!PlayerExpansion.playerLive(isTarget: false, openness: t))
             #expect(!PlayerExpansion.foldedLive(isTarget: true, openness: t))
             if PlayerExpansion.playerLive(isTarget: true, openness: t) { #expect(PlayerExpansion.part(cardHeight: 1000, foot: 0, openness: t, playerHeight: 1000) == 1) }
-            if PlayerExpansion.foldedLive(isTarget: false, openness: t) { #expect(PlayerExpansion.folded(t) > 0.8) }
+            if PlayerExpansion.foldedLive(isTarget: false, openness: t) { #expect(PlayerExpansion.rowWords(t, spare: 0) == 1) }
         }
     }
 

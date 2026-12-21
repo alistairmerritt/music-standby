@@ -16,6 +16,12 @@ public enum PlayerExpansion {
         return index == 1 ? second : 1 - second
     }
 
+    /// How open a card looks, from how far its spring has gone: eased in
+    /// and out (smoothstep), the same both ways. The spring keeps a change
+    /// of mind continuous (it carries its speed into the turn); this gives
+    /// the movement a soft start as well as a soft landing.
+    public static func paced(_ progress: CGFloat) -> CGFloat { step(progress, from: 0, to: 1) }
+
     /// `a` to `b`, `t` of the way, `t` held to 0...1.
     public static func mix(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * clamp(t) }
 
@@ -29,43 +35,56 @@ public enum PlayerExpansion {
         return t * t * (3 - 2 * t)
     }
 
-    /// How far the artwork (and the words that travel beside it) has gone
-    /// from its folded place to its open one. Opening, the card makes a
-    /// little room first and the artwork grows into it; folding, the
-    /// artwork is back to its folded size just before the card closes
-    /// round it, so the folded row's words always have room.
-    public static func cover(_ openness: CGFloat) -> CGFloat { step(openness, from: 0.12, to: 1) }
+    /// How far the artwork has gone from its folded place to its open one:
+    /// exactly as far as the card has, so the artwork and its card move as
+    /// one thing, at one speed (22 December 2026; before, the artwork had
+    /// its own easing on top of the motion's, and did most of its growing
+    /// in a tenth of a second).
+    public static func cover(_ openness: CGFloat) -> CGFloat { clamp(openness) }
 
-    /// How much of the folded row shows: it goes as soon as the card starts
-    /// to open, and comes back only as it finishes folding, once the artwork
-    /// is small enough to leave its words clear.
-    public static func folded(_ openness: CGFloat) -> CGFloat { 1 - step(openness, from: 0.02, to: 0.11) }
+    /// Over this stretch of openness the folded row's words give way to
+    /// the player's, one after the other, never both.
+    public static let rowWordsGo: ClosedRange<CGFloat> = 0.24...0.36
+    public static let playerWordsCome: ClosedRange<CGFloat> = 0.36...0.5
 
-    /// While the words travel, how far they've turned from the folded row's
-    /// to the player's: a quick crossing at the middle of the artwork's
-    /// travel, so the two are never both legible.
-    public static func wordsCrossing(_ openness: CGFloat) -> CGFloat { step(cover(openness), from: 0.46, to: 0.54) }
+    /// How much of the folded row's words show: while there's room for
+    /// them beside the artwork at their own width (`spare`, in points, what
+    /// they have beyond it), and until the player's words take over.
+    public static func rowWords(_ openness: CGFloat, spare: CGFloat) -> CGFloat {
+        min(step(spare, from: -32, to: 0), 1 - step(openness, from: rowWordsGo.lowerBound, to: rowWordsGo.upperBound))
+    }
 
-    /// Whether the words are on their way: neither form's own words show.
-    public static func wordsMoving(_ openness: CGFloat) -> Bool { openness > 0.001 && openness < 0.999 }
+    /// How much of the player's own words (the song) show, by openness.
+    public static func playerWords(_ openness: CGFloat) -> CGFloat {
+        step(openness, from: playerWordsCome.lowerBound, to: playerWordsCome.upperBound)
+    }
+
+    /// How much of something over the artwork shows: all of it while the
+    /// artwork's top is 8 points or more below its foot, none once it reaches it.
+    public static func clear(of top: CGFloat, foot: CGFloat) -> CGFloat {
+        guard foot.isFinite else { return 0 }
+        return step(top - foot, from: 0, to: 8)
+    }
 
     /// How far past a part's foot the card's edge goes while the part fades.
     public static let room: CGFloat = 20
 
-    /// How much of one of the player's parts shows, its foot `foot` down
-    /// the card: only once the card holds all of it, and only once the card
-    /// is mostly open (`from` to `to`), so a folding player's controls go
-    /// early and an opening one's come late, and nothing is ever drawn cut
-    /// off by the card's edge.
+    /// How much of one of the player's parts shows: only once the card
+    /// holds all of it, with the part `rise` points from where it rests
+    /// (moving with the artwork) and its foot at rest `foot` down the card;
+    /// and only once the card is open past `from` (to `to`), if given.
     ///
     /// A part whose foot is the player's own (Continue, with the room under
-    /// its button) fades over the last `room` of the card's growth, so the
-    /// open player always shows everything in it.
-    public static func part(cardHeight: CGFloat, foot: CGFloat, openness: CGFloat, playerHeight: CGFloat,
-                            from: CGFloat = 0.5, to: CGFloat = 0.85) -> CGFloat {
+    /// its button) needs only that room's worth less, so the open player
+    /// always shows everything in it. `trim` is room at the foot of a part
+    /// that needn't be inside the card for it to show (under Continue).
+    public static func part(cardHeight: CGFloat, foot: CGFloat, rise: CGFloat = 0, openness: CGFloat, playerHeight: CGFloat,
+                            from: CGFloat = 0, to: CGFloat = 0, trim: CGFloat = 0) -> CGFloat {
         guard foot.isFinite, playerHeight > 0 else { return 0 }
-        let start = min(foot, playerHeight - room)
-        return min(step(cardHeight, from: start, to: start + room), step(openness, from: from, to: to))
+        let foot = foot - trim
+        let start = foot + rise - max(0, foot - (playerHeight - room))
+        let held = step(cardHeight, from: start, to: start + room)
+        return to > from ? min(held, step(openness, from: from, to: to)) : held
     }
 
     /// Whether a card's player can be used: it's the card opened, and it's

@@ -111,6 +111,10 @@ struct ContainedHome: View {
     /// and controls come in, quickly.
     @State private var hushed = false
     @AccessibilityFocusState private var spoken: ListeningDevice?
+    /// The turn under way, 0 once the cards are still; a count, so an
+    /// earlier turn's end, arriving late, is told apart.
+    @State private var turning = 0
+    @State private var turns = 0
 
     var body: some View {
         let fit = ContainedFit(screen: screen, typeSize: typeSize, choice: layout)
@@ -129,13 +133,6 @@ struct ContainedHome: View {
         .onChange(of: open, initial: true) { before, open in turn(to: open, animated: before != open) }
     }
 
-    /// The motion: eases in, moves through the middle, lands softly, no
-    /// bounce. The old player's controls go, the cards change size, then
-    /// the new player's controls come, each step clear. A tap during it
-    /// turns it round without a jump.
-    static let motion = Animation.timingCurve(ContainedMotion.curve.0, 0, ContainedMotion.curve.1, 1,
-                                              duration: ContainedMotion.duration)
-
     private func turn(to open: ListeningDevice?, animated: Bool) {
         target = open
         let value: CGFloat = sessions.count == 2 && open == sessions[1].device ? 1 : 0
@@ -144,6 +141,7 @@ struct ContainedHome: View {
             var still = Transaction()
             still.disablesAnimations = true
             withTransaction(still) { second = value }
+            turning = 0
             return
         }
         if reduceMotion {
@@ -152,10 +150,23 @@ struct ContainedHome: View {
             var still = Transaction()
             still.disablesAnimations = true
             withTransaction(still) { (second, hushed) = (value, true) }
-            withAnimation(.easeOut(duration: 0.2).delay(0.02)) { hushed = false } completion: { speak(open) }
+            turning = 0
+            withAnimation(ContainedMotion.hushed) { hushed = false } completion: { speak(open) }
             return
         }
-        withAnimation(Self.motion, completionCriteria: .logicallyComplete) { second = value } completion: { speak(open) }
+        // Mid-way, a quicker spring takes over from where the cards are and
+        // as fast as they're going, so they turn round without a jump.
+        let fit = ContainedFit(screen: screen, typeSize: typeSize, choice: layout)
+        let motion = turning != 0 ? ContainedMotion.turnRound : ContainedMotion.motion(full: fit.full)
+        turns += 1
+        let turn = turns
+        turning = turn
+        withAnimation(motion, completionCriteria: .logicallyComplete) { second = value } completion: {
+            // Only the latest turn's end counts: an earlier one's is stale.
+            guard turning == turn else { return }
+            turning = 0
+            speak(open)
+        }
     }
 
     /// VoiceOver goes to the card opened, once it's there.
@@ -196,21 +207,24 @@ struct ContainedHome: View {
     }
 }
 
-/// The motion's numbers, in one place.
+/// The motion's numbers, in one place (22 December 2026, timed frame by
+/// frame in the Simulator).
+///
+/// One spring moves both cards, with no bounce, and every part reads it
+/// through `PlayerExpansion.paced`, an even S: the cards set off at once,
+/// the artwork grows in step with its card, and both land softly in about
+/// 0.4 seconds. The same curve each way, so opening and folding mirror.
+/// A spring, not a fixed curve, so a tap mid-way turns the cards round
+/// from where they are, at the speed they're going.
 enum ContainedMotion {
-    /// How long the change takes, in seconds. A 0.36 spring (21 December)
-    /// set off at full speed and felt abrupt; a 0.48 spring was slower but
-    /// still lurched at the start.
-    static let duration: Double = 0.55
-    /// The curve's two handles (x1, x2 of a cubic Bézier, y1 0, y2 1): a
-    /// gentle start and a long, soft landing.
-    static let curve: (Double, Double) = (0.5, 0.12)
-
-    /// The folded row's title to the player's (Subheadline to Title 3), at
-    /// the text size chosen.
-    @MainActor static var wordsScale: CGFloat {
-        UIFont.preferredFont(forTextStyle: .title3).pointSize / UIFont.preferredFont(forTextStyle: .subheadline).pointSize
-    }
+    /// Large artwork travels further, so it has a little longer: about 0.4
+    /// seconds to settle, artwork beside the song about 0.36.
+    static func motion(full: Bool) -> Animation { .spring(duration: full ? 0.5 : 0.45, bounce: 0) }
+    /// Mid-way, the way back: quicker, so the change of mind is felt at
+    /// once and nothing half-shown lingers.
+    static let turnRound = Animation.spring(duration: 0.3, bounce: 0)
+    /// Under Reduce Motion, only the words and controls come in.
+    static let hushed = Animation.easeOut(duration: 0.16).delay(0.02)
 }
 
 // MARK: - Fitting the screen
@@ -536,6 +550,7 @@ private struct CardShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
+        let openness = ContainedMotion.paced(self.openness)
         let radius = ContainedMotion.mix(folded, open, openness)
         return RoundedRectangle(cornerRadius: min(radius, rect.height / 2), style: .continuous).path(in: rect)
     }
@@ -554,6 +569,7 @@ private struct CoverShape: Shape, InsettableShape {
     }
 
     func path(in rect: CGRect) -> Path {
+        let openness = ContainedMotion.paced(self.openness)
         let radius = max(ContainedMotion.mix(folded, open, ContainedMotion.cover(openness)) - inset, 0)
         return RoundedRectangle(cornerRadius: radius).path(in: rect.insetBy(dx: inset, dy: inset))
     }
@@ -577,7 +593,8 @@ extension ContainedMotion {
     static func mix(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect { PlayerExpansion.mix(a, b, t) }
     static func step(_ value: CGFloat, from: CGFloat, to: CGFloat) -> CGFloat { PlayerExpansion.step(value, from: from, to: to) }
     static func cover(_ openness: CGFloat) -> CGFloat { PlayerExpansion.cover(openness) }
-    static func folded(_ openness: CGFloat) -> CGFloat { PlayerExpansion.folded(openness) }
+    /// Every part reads the card's openness through this one curve (see `PlayerExpansion.paced`).
+    static func paced(_ openness: CGFloat) -> CGFloat { PlayerExpansion.paced(openness) }
 }
 
 // MARK: - A session
@@ -599,31 +616,19 @@ private struct ContainedCard: View {
     /// Under Reduce Motion: the words and controls, just after the change.
     var hushed = false
     let open: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// The song's title and artist go from the folded row to beside the
-    /// player's artwork as one thing, wherever they can do it without
-    /// crossing the artwork: beside it, not under a full-width one or at
-    /// the largest text sizes, where they fade in place instead.
-    private var travels: Bool {
-        guard let fit, !reduceMotion else { return false }
-        return !fit.full && !fit.stacked
-    }
-
-    /// Where each form keeps the artwork, measured in the card.
-    @State private var playerCover: CGRect?
+    /// Where each form keeps the artwork, measured in the card. The
+    /// player's by the artwork's size: when the layout changes, the old
+    /// layout's place can report after the new one's, and mustn't win
+    /// (22 December 2026, Large to Compact on an iPhone 15 Pro).
+    @State private var playerCovers: [CGFloat: CGRect] = [:]
     @State private var foldedCover: CGRect?
     @State private var heights = CardHeights()
-    /// Where each form keeps the song's words, for them to travel between.
-    @State private var playerWords: CGRect?
-    @State private var foldedWords: CGRect?
 
     var body: some View {
         let fit = fit!
-        CardLayout(openness: openness,
-                   playerCover: playerCover ?? CGRect(x: fit.inset, y: 50, width: fit.art, height: fit.art),
-                   foldedCover: foldedCover ?? CGRect(x: fit.inset, y: (fit.foldedHeight - 48) / 2, width: 48, height: 48),
-                   playerWords: playerWords?.origin ?? .zero, foldedWords: foldedWords?.origin ?? .zero) {
+        let track = CoverTrack(folded: foldedCover ?? CGRect(x: fit.inset, y: (fit.foldedHeight - 48) / 2, width: 48, height: 48),
+                               player: playerCovers[fit.art] ?? CGRect(x: fit.inset, y: 50, width: fit.art, height: fit.art))
+        CardLayout(openness: openness, track: track) {
             CardGround(shape: CardShape(openness: openness, folded: fit.foldedRadius, open: fit.radius))
                 .contentShape(CardShape(openness: openness, folded: fit.foldedRadius, open: fit.radius))
                 // A tap anywhere the card has nothing live opens it, even
@@ -631,28 +636,23 @@ private struct ContainedCard: View {
                 .onTapGesture(perform: open)
                 .accessibilityHidden(true)
                 .layoutValue(key: CardPart.self, value: .ground)
-            ContainedPlayer(session: session, openness: openness, cover: $playerCover, words: $playerWords)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights.player = $0 }
+            ContainedPlayer(session: session, openness: openness, covers: $playerCovers)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if Measured.moved(heights.player, $0) { heights.player = $0 } }
                 .modifier(FormShows(openness: openness, form: .player, isTarget: isTarget))
                 .opacity(hushed ? 0 : 1)
                 .layoutValue(key: CardPart.self, value: .player)
             FoldedSession(session: session, openness: openness, chevron: upper ? "chevron.down" : "chevron.up",
-                          cover: $foldedCover, words: $foldedWords, open: open)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights.folded = $0 }
+                          cover: $foldedCover, open: open)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if Measured.moved(heights.folded, $0) { heights.folded = $0 } }
                 .modifier(FormShows(openness: openness, form: .folded, isTarget: isTarget))
                 .opacity(hushed ? 0 : 1)
                 .layoutValue(key: CardPart.self, value: .folded)
             CardCover(session: session, openness: openness, isTarget: isTarget)
                 .layoutValue(key: CardPart.self, value: .cover)
-            if travels, let playerWords, let foldedWords {
-                TravellingWords(session: session, openness: openness, folded: foldedWords.size, player: playerWords.size)
-                    .opacity(hushed ? 0 : 1)
-                    .layoutValue(key: CardPart.self, value: .words)
-            }
         }
         .coordinateSpace(.named(CardSpace.name))
         .environment(\.cardHeights, heights)
-        .environment(\.wordsTravel, travels)
+        .environment(\.coverTrack, track)
         .clipShape(CardShape(openness: openness, folded: fit.foldedRadius, open: fit.radius))
     }
 }
@@ -663,7 +663,7 @@ private enum CardSpace {
 
 private enum CardPart: LayoutValueKey {
     static let defaultValue = Kind.player
-    enum Kind { case ground, player, folded, cover, words }
+    enum Kind { case ground, player, folded, cover }
 }
 
 /// The card: as tall as it is open, between its folded row's height and
@@ -673,10 +673,7 @@ private enum CardPart: LayoutValueKey {
 /// animates, so every part is always where the same value puts it.
 private struct CardLayout: Layout {
     var openness: CGFloat
-    var playerCover: CGRect
-    var foldedCover: CGRect
-    var playerWords: CGPoint = .zero
-    var foldedWords: CGPoint = .zero
+    let track: CoverTrack
 
     var animatableData: CGFloat {
         get { openness }
@@ -696,11 +693,13 @@ private struct CardLayout: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let openness = ContainedMotion.paced(self.openness)
         let size = heights(subviews, width: proposal.width)
         return CGSize(width: proposal.width ?? 0, height: ContainedMotion.mix(size.folded, size.player, openness))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let openness = ContainedMotion.paced(self.openness)
         let size = heights(subviews, width: bounds.width)
         for subview in subviews {
             switch subview[CardPart.self] {
@@ -711,13 +710,9 @@ private struct CardLayout: Layout {
             case .folded:
                 subview.place(at: bounds.origin, anchor: .topLeading, proposal: .init(width: bounds.width, height: size.folded))
             case .cover:
-                let frame = ContainedMotion.mix(foldedCover, playerCover, ContainedMotion.cover(openness))
+                let frame = track.at(openness)
                 subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), anchor: .topLeading,
                               proposal: .init(frame.size))
-            case .words:
-                let x = ContainedMotion.mix(foldedWords.x, playerWords.x, ContainedMotion.cover(openness))
-                let y = ContainedMotion.mix(foldedWords.y, playerWords.y, ContainedMotion.cover(openness))
-                subview.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), anchor: .topLeading, proposal: .unspecified)
             }
         }
     }
@@ -740,11 +735,11 @@ private struct FormShows: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
+        let openness = ContainedMotion.paced(self.openness)
         let live = form == .player ? PlayerExpansion.playerLive(isTarget: isTarget, openness: openness)
             : PlayerExpansion.foldedLive(isTarget: isTarget, openness: openness)
         content
-            // The player's parts show by themselves (`PartShows`).
-            .opacity(form == .player ? 1 : ContainedMotion.folded(openness))
+            // Each form's parts show by themselves (`PartShows`, `RowShows`).
             .allowsHitTesting(live)
             .accessibilityHidden(!live)
     }
@@ -760,19 +755,91 @@ extension EnvironmentValues {
     @Entry fileprivate var cardHeights = CardHeights()
 }
 
-/// A part of the player, showing only once its card is tall enough to
-/// hold all of it, and going as the folding card's edge reaches it: so
-/// nothing is ever drawn cut off by the card. Parts at the top can also
-/// wait for the card to be some way open (`from`, `to`).
+/// Where a card's artwork is: between the place its folded row keeps for
+/// it and the place its player does, as far as the card is open. The card
+/// grows on the same line, so the artwork never leaves it or lags it.
+struct CoverTrack: Equatable {
+    var folded: CGRect
+    var player: CGRect
+
+    func at(_ openness: CGFloat) -> CGRect { ContainedMotion.mix(folded, player, ContainedMotion.cover(openness)) }
+}
+
+extension EnvironmentValues {
+    @Entry fileprivate var coverTrack = CoverTrack(folded: .zero, player: .zero)
+    /// Where the block that rides with the artwork rests, in the card, and
+    /// how it rides: under the artwork, or beside it.
+    @Entry fileprivate var ride = Ride(top: 0, way: .under)
+}
+
+/// A block of the player that moves with the artwork, so the song and the
+/// controls stay with their cover as it grows or shrinks.
+fileprivate struct Ride: Equatable {
+    enum Way { case under, beside }
+    /// The block's top, at rest, in the card.
+    var top: CGFloat
+    var way: Way
+
+    /// How far the block is from its resting place.
+    func offset(_ track: CoverTrack, _ openness: CGFloat) -> CGSize {
+        let now = track.at(openness)
+        switch way {
+        case .under: return CGSize(width: 0, height: now.maxY - track.player.maxY)
+        case .beside: return CGSize(width: now.maxX - track.player.maxX, height: now.midY - track.player.midY)
+        }
+    }
+}
+
+/// What's measured in a card as the cards move picks up a pixel's worth
+/// of rounding from frame to frame. Only a real change (more than that) is
+/// taken, so the motion never redraws the cards for nothing.
+private enum Measured {
+    static func moved(_ old: CGFloat, _ new: CGFloat) -> Bool { !old.isFinite || abs(old - new) > 0.75 }
+    static func moved(_ old: CGRect?, _ new: CGRect) -> Bool {
+        guard let old else { return true }
+        return moved(old.minX, new.minX) || moved(old.minY, new.minY) || moved(old.width, new.width) || moved(old.height, new.height)
+    }
+}
+
+private enum RideSpace {
+    static let name = "containedRide"
+}
+
+/// Moves a block of the player with the artwork (`Ride`). Its parts measure
+/// themselves in the block, so the move never feeds back into them.
+private struct Rides: ViewModifier, Animatable {
+    var openness: CGFloat
+    let ride: Ride
+    @Environment(\.coverTrack) private var track
+
+    var animatableData: CGFloat {
+        get { openness }
+        set { openness = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let openness = ContainedMotion.paced(self.openness)
+        content
+            .coordinateSpace(.named(RideSpace.name))
+            .environment(\.ride, ride)
+            .offset(ride.offset(track, openness))
+    }
+}
+
+/// A part of the player, showing only once its card holds all of it, as
+/// the card is now and the part has moved with the artwork: so nothing is
+/// ever drawn cut off by the card. Parts can also wait for the card to be
+/// some way open (`from`, `to`), to come in after one another.
 private struct PartShows: ViewModifier, Animatable {
     var openness: CGFloat
-    /// The stretch of openness over which the part fades, both ways: going,
-    /// a player's controls leave early, before the words have folded;
-    /// coming, they arrive once the card is mostly open.
-    var from: CGFloat = 0.5
-    var to: CGFloat = 0.85
+    var from: CGFloat = 0
+    var to: CGFloat = 0
+    /// Room at the part's foot that needn't be in the card for it to show.
+    var trim: CGFloat = 0
     @Environment(\.cardHeights) private var heights
-    /// The part's foot, in the card.
+    @Environment(\.coverTrack) private var track
+    @Environment(\.ride) private var ride
+    /// The part's foot, in the block it rides in.
     @State private var foot: CGFloat = .infinity
 
     var animatableData: CGFloat {
@@ -781,26 +848,24 @@ private struct PartShows: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
+        let openness = ContainedMotion.paced(self.openness)
         let height = ContainedMotion.mix(heights.folded, heights.player, openness)
-        let shown = PlayerExpansion.part(cardHeight: height, foot: foot, openness: openness, playerHeight: heights.player,
-                                         from: from, to: to)
+        let shown = PlayerExpansion.part(cardHeight: height, foot: ride.top + foot, rise: ride.offset(track, openness).height,
+                                         openness: openness, playerHeight: heights.player, from: from, to: to, trim: trim)
         return content
             .opacity(shown)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(CardSpace.name)).maxY } action: { foot = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(RideSpace.name)).maxY } action: { if Measured.moved(foot, $0) { foot = $0 } }
     }
 }
 
-extension EnvironmentValues {
-    @Entry fileprivate var wordsTravel = false
-}
-
-/// While the song's words travel, a form's own words show only when the
-/// card is all the way there (`at` 1 for the player, 0 for the folded row);
-/// on the way it's the travelling words that show.
-private struct StaysForTravel: ViewModifier, Animatable {
+/// The player's own words (the song): in once the folded row's have gone,
+/// out before they come back, so the two are never read together.
+private struct WordsShow: ViewModifier, Animatable {
     var openness: CGFloat
-    let at: CGFloat
-    @Environment(\.wordsTravel) private var travel
+    @Environment(\.cardHeights) private var heights
+    @Environment(\.coverTrack) private var track
+    @Environment(\.ride) private var ride
+    @State private var foot: CGFloat = .infinity
 
     var animatableData: CGFloat {
         get { openness }
@@ -808,49 +873,62 @@ private struct StaysForTravel: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        content.opacity(!travel || abs(openness - at) < 0.001 ? 1 : 0)
+        let openness = ContainedMotion.paced(self.openness)
+        let height = ContainedMotion.mix(heights.folded, heights.player, openness)
+        let held = PlayerExpansion.part(cardHeight: height, foot: ride.top + foot, rise: ride.offset(track, openness).height,
+                                        openness: openness, playerHeight: heights.player)
+        let shown = min(held, PlayerExpansion.playerWords(openness))
+        return content
+            .opacity(shown)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(RideSpace.name)).maxY } action: { if Measured.moved(foot, $0) { foot = $0 } }
     }
 }
 
-/// The song's title and artist on their way between the folded row and the
-/// player: the two as each form sets them, in the same place, each scaled
-/// to the other's size as it goes, so their letters lie over each other,
-/// and crossing over midway. Only seen on the way; at either end the form's
-/// own words are there, links and all.
-private struct TravellingWords: View, Animatable {
-    let session: ContainedSession
+/// "Playing on Mac", over the player: showing only while the artwork is
+/// clear of it.
+private struct StatusShows: ViewModifier, Animatable {
     var openness: CGFloat
-    let folded: CGSize
-    let player: CGSize
+    @Environment(\.coverTrack) private var track
+    @State private var foot: CGFloat = .infinity
 
     var animatableData: CGFloat {
         get { openness }
         set { openness = newValue }
     }
 
-    var body: some View {
-        let grow = ContainedMotion.wordsScale
-        let along = ContainedMotion.cover(openness)
-        let across = PlayerExpansion.wordsCrossing(openness)
-        let moving = PlayerExpansion.wordsMoving(openness)
-        let scale = ContainedMotion.mix(1, grow, along)
-        // The room the words have here, on their way: as they grow, the
-        // folded row's words truncate to it instead of running off the card.
-        let room = ContainedMotion.mix(folded.width, player.width, along)
-        ZStack(alignment: .topLeading) {
-            FoldedWords(session: session)
-                .frame(width: room / scale, alignment: .leading)
-                .scaleEffect(scale, anchor: .topLeading)
-                .opacity(1 - across)
-            SongWords(session: session, beside: true)
-                .frame(width: player.width, alignment: .leading)
-                .scaleEffect(ContainedMotion.mix(1 / grow, 1, along), anchor: .topLeading)
-                .opacity(across)
-        }
-        .frame(width: max(folded.width, player.width), height: max(folded.height, player.height), alignment: .topLeading)
-        .opacity(moving ? 1 : 0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    func body(content: Content) -> some View {
+        let openness = ContainedMotion.paced(self.openness)
+        let shown = PlayerExpansion.clear(of: track.at(openness).minY, foot: foot)
+        return content
+            .opacity(shown)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(CardSpace.name)).maxY } action: { if Measured.moved(foot, $0) { foot = $0 } }
+    }
+}
+
+/// The folded row's words (who's playing, the song) beside the artwork,
+/// moving with it: showing whenever there's room for them beside it at
+/// their own width, so they're never cut short, and handing over to the
+/// player's own words as the card opens.
+private struct RowShows: ViewModifier, Animatable {
+    var openness: CGFloat
+    /// Whether this is the row's words, which move, or its chevron, which stays.
+    var moves = true
+    let spare: CGFloat
+    @Environment(\.coverTrack) private var track
+
+    var animatableData: CGFloat {
+        get { openness }
+        set { openness = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let openness = ContainedMotion.paced(self.openness)
+        let now = track.at(openness)
+        let gone = now.maxX - track.folded.maxX
+        let shown = PlayerExpansion.rowWords(openness, spare: spare - gone)
+        return content
+            .opacity(shown)
+            .offset(moves ? CGSize(width: gone, height: now.midY - track.folded.midY) : .zero)
     }
 }
 
@@ -863,7 +941,7 @@ private struct CoverPlace: View {
     var body: some View {
         Color.clear
             .frame(width: size, height: size)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CardSpace.name)) } action: { frame = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CardSpace.name)) } action: { if Measured.moved(frame, $0) { frame = $0 } }
             .accessibilityHidden(true)
     }
 }
@@ -909,6 +987,7 @@ private struct CoverLive: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
+        let openness = ContainedMotion.paced(self.openness)
         content.allowsHitTesting(PlayerExpansion.playerLive(isTarget: isTarget, openness: openness))
     }
 }
@@ -958,10 +1037,12 @@ private struct SessionStatus: View {
 
 private struct ContainedPlayer: View {
     @Environment(\.containedFit) private var fit
+    @Environment(\.coverTrack) private var track
     let session: ContainedSession
     let openness: CGFloat
-    @Binding var cover: CGRect?
-    @Binding var words: CGRect?
+    @Binding var covers: [CGFloat: CGRect]
+    /// Under the artwork beside the song, where the controls rest in the card.
+    @State private var restTop: CGFloat = 0
 
     var body: some View {
         let fit = fit!
@@ -975,32 +1056,37 @@ private struct ContainedPlayer: View {
                     MusicIcon(action: session.openInMusic)
                 }
             }
-            // Only once the artwork has moved down past it.
-            .modifier(PartShows(openness: openness, from: 0.6, to: 0.92))
+            .modifier(StatusShows(openness: openness))
             .padding(.top, fit.gap(.cardTop))
-            if fit.full {
-                CoverPlace(size: fit.art, frame: $cover).padding(.top, fit.gap(.statusArt))
-                ZStack(alignment: .topLeading) {
-                    SongWords(session: session, beside: false).id(session.track.key).transition(.words)
+            if fit.full || fit.stacked {
+                CoverPlace(size: fit.art, frame: $covers[fit.art]).padding(.top, fit.gap(.statusArt))
+                // The song and everything under it move with the artwork.
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack(alignment: .topLeading) {
+                        SongWords(session: session, beside: !fit.full).id(session.track.key).transition(.words)
+                    }
+                    .modifier(WordsShow(openness: openness))
+                    .padding(.top, fit.full ? fit.gap(.artWords) : 16)
+                    PlayerRest(session: session, openness: openness)
                 }
-                .modifier(PartShows(openness: openness, from: 0.4, to: 0.8))
-                .padding(.top, fit.gap(.artWords))
+                .modifier(Rides(openness: openness, ride: Ride(top: track.player.maxY, way: .under)))
             } else {
-                let layout = fit.stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
-                                         : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
-                layout {
-                    CoverPlace(size: fit.art, frame: $cover)
+                HStack(alignment: .center, spacing: 16) {
+                    CoverPlace(size: fit.art, frame: $covers[fit.art])
                     ZStack(alignment: .leading) {
                         SongWords(session: session, beside: true).id(session.track.key).transition(.words)
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CardSpace.name)) } action: { words = $0 }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .modifier(PartShows(openness: openness, from: 0.4, to: 0.8))
-                    .modifier(StaysForTravel(openness: openness, at: 1))
+                    .modifier(WordsShow(openness: openness))
+                    // Beside the artwork, the song keeps to its middle.
+                    .modifier(Rides(openness: openness, ride: Ride(top: 0, way: .beside)))
                 }
                 .padding(.top, fit.gap(.statusArt))
+                Color.clear.frame(height: 0)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(CardSpace.name)).minY } action: { if Measured.moved(restTop, $0) { restTop = $0 } }
+                PlayerRest(session: session, openness: openness)
+                    .modifier(Rides(openness: openness, ride: Ride(top: restTop, way: .under)))
             }
-            PlayerRest(session: session, openness: openness)
         }
         .padding(.horizontal, fit.inset)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1113,10 +1199,11 @@ private struct PlayerRest: View {
             if session.live, let attributes = session.attributes, let track = attributes.track {
                 SeekBar(attributes: attributes, duration: track.duration, onSeek: session.seek, timesBeside: fit.timesBeside)
                     .foregroundStyle(Color.primary, Color.primary.opacity(0.68))
-                    .modifier(PartShows(openness: openness))
+                    // After the song's words, before them going.
+                    .modifier(PartShows(openness: openness, from: 0.6, to: 0.76))
                     .padding(.top, fit.full ? fit.gap(.wordsSeekFull) : fit.gap(.wordsSeek))
                 FiveControls(session: session, isPlaying: attributes.isPlaying)
-                    .modifier(PartShows(openness: openness))
+                    .modifier(PartShows(openness: openness, from: 0.8, to: 0.9))
                     .padding(.top, fit.controlsGap(.seekTransport))
                 Group {
                     if let setVolume = session.setVolume {
@@ -1127,14 +1214,15 @@ private struct PlayerRest: View {
                 }
                 .frame(height: ContainedFit.volume)
                 .environment(\.containedVolume, true)
-                .modifier(PartShows(openness: openness))
+                .modifier(PartShows(openness: openness, from: 0.84, to: 0.93))
                 .padding(.top, fit.controlsGap(.transportVolume))
             } else if let note = session.note {
                 note.modifier(PartShows(openness: openness)).padding(.top, fit.full ? fit.gap(.wordsSeekFull) + 4 : fit.gap(.wordsSeek))
             }
             ActionsPlace(actions: session.actions, openness: openness)
                 .environment(\.continueMusicAsIcon, true)
-                .modifier(PartShows(openness: openness))
+                // Once the button and a little room under it are in the card.
+                .modifier(PartShows(openness: openness, from: 0.91, to: 0.98, trim: ContainedFit.afterActions + 12))
                 .padding(.top, fit.controlsGap(.actions))
         }
     }
@@ -1155,6 +1243,7 @@ private struct ActionsPlace: View, Animatable {
     }
 
     var body: some View {
+        let openness = ContainedMotion.paced(self.openness)
         if PlayerExpansion.holdsActions(openness) {
             actions.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         } else {
@@ -1273,9 +1362,12 @@ private struct FoldedSession: View {
     /// Which way it opens: down for the upper card, up for the lower.
     let chevron: String
     @Binding var cover: CGRect?
-    @Binding var words: CGRect?
     let open: () -> Void
     @ScaledMetric(relativeTo: .subheadline) private var side: CGFloat = ContainedFit.folded
+    /// The words' room in the row, and the width they'd take on one line:
+    /// how far the artwork can grow beside them before they'd be cut short.
+    @State private var room: CGFloat = 0
+    @State private var natural: CGFloat = 0
 
     var body: some View {
         let fit = fit!
@@ -1284,16 +1376,17 @@ private struct FoldedSession: View {
         Button(action: open) {
             HStack(spacing: 12) {
                 CoverPlace(size: min(side, 64), frame: $cover)
-                VStack(alignment: .leading, spacing: 1) {
-                    SessionStatus(words: session.foldedStatus, symbol: session.device.symbol)
-                    ZStack(alignment: .leading) {
-                        FoldedWords(session: session).id(title + detail).transition(.words)
+                rowWords(title: title, detail: detail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if Measured.moved(room, $0) { room = $0 } }
+                    .background(alignment: .leading) {
+                        // The same words on one line, unseen, for their width.
+                        rowWords(title: title, detail: detail).fixedSize().hidden()
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if Measured.moved(natural, $0) { natural = $0 } }
                     }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CardSpace.name)) } action: { words = $0 }
-                    .modifier(StaysForTravel(openness: openness, at: 0))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                    .modifier(RowShows(openness: openness, spare: room - min(natural, room)))
                 Image(systemName: chevron).font(.footnote.weight(.semibold)).markInk()
+                    .modifier(RowShows(openness: openness, moves: false, spare: room - min(natural, room)))
             }
             .padding(.vertical, fit.foldedVertical)
             .padding(.horizontal, fit.inset)
@@ -1308,6 +1401,17 @@ private struct FoldedSession: View {
         .accessibilityAction(.default) { open() }
         .accessibilityHint(session.device == .mac ? "Shows your Mac’s player here. Nothing plays or pauses."
                                                   : "Shows this \(ThisDevice.name)’s player here. Nothing plays or pauses.")
+    }
+}
+
+private extension FoldedSession {
+    func rowWords(title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            SessionStatus(words: session.foldedStatus, symbol: session.device.symbol)
+            ZStack(alignment: .leading) {
+                FoldedWords(session: session).id(title + detail).transition(.words)
+            }
+        }
     }
 }
 
