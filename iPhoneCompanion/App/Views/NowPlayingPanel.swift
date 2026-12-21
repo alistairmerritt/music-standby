@@ -256,18 +256,17 @@ struct NowPlayingPanel: View {
             Spacer(minLength: 4)
             VStack(spacing: 6) {
                 // Links into Apple Music, as upright (18 December 2026).
+                // Always the same size; a name too long for the column
+                // scrolls, as Apple Music's does (21 December 2026, from
+                // review; until then it shrank to fit).
                 SongLink(links: links, trackID: track.id, target: .song) {
-                    Text(track.title)
-                        .font(.system(size: wide.besideArtwork ? besideTitle : standTitle, weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+                    MarqueeText(text: track.title,
+                                font: .system(size: wide.besideArtwork ? besideTitle : standTitle, weight: .bold))
                 }
                 SongLink(links: links, trackID: track.id, target: .artist) {
-                    Text(track.artist)
-                        .font(.system(size: wide.besideArtwork ? besideArtist : standArtist))
+                    MarqueeText(text: track.artist,
+                                font: .system(size: wide.besideArtwork ? besideArtist : standArtist))
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
                 }
             }
             .multilineTextAlignment(.center)
@@ -949,9 +948,10 @@ struct TransportControls: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            button("backward.fill", "Previous", .previous, size: sideways ? 29 : 30)
-            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: sideways ? 42 : 43)
-            button("forward.fill", "Next", .next, size: sideways ? 29 : 30)
+            // On its side, about 14% larger than upright (21 December 2026, from review).
+            button("backward.fill", "Previous", .previous, size: sideways ? 33 : 30)
+            button(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play", isPlaying ? .pause : .play, size: sideways ? 48 : 43)
+            button("forward.fill", "Next", .next, size: sideways ? 33 : 30)
         }
         .frame(maxWidth: .infinity)
         .foregroundStyle(.primary)
