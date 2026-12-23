@@ -2,6 +2,7 @@ import Foundation
 import NowPlaying
 import Observation
 import StandByKit
+import os
 
 /// The app's handle on the system remote session.
 @MainActor
@@ -10,6 +11,9 @@ final class RemoteSessionController: RemoteSessionControlling {
     private typealias Session = RemoteMediaSession<MacPlaybackAttributes>
 
     private var session: Session?
+    /// Two calls that both find no session must not both start one.
+    @ObservationIgnored private let turns = OneAtATime()
+    @ObservationIgnored private let logger = Logger(subsystem: "com.alistairmerritt.MusicStandBy", category: "session")
     private(set) var lastError: String?
     private(set) var lastPrimaryError: String?
 
@@ -20,9 +24,15 @@ final class RemoteSessionController: RemoteSessionControlling {
     /// Reuses a session that survived an app restart, otherwise starts one.
     /// Must run while the app is in the foreground for the primary request to count.
     func activate(with attributes: MacPlaybackAttributes, requestingPrimary: Bool) async {
+        await turns.run { await self.start(with: attributes, requestingPrimary: requestingPrimary) }
+    }
+
+    private func start(with attributes: MacPlaybackAttributes, requestingPrimary: Bool) async {
         do {
             let current: Session
-            if let existing = try await Session.sessions().first(where: { $0.id == attributes.id }) {
+            let known = try await Session.sessions()
+            logger.log("Asked to show the player; iOS has \(known.count), \(known.filter { $0.id == attributes.id }.count) of them this one")
+            if let existing = known.first(where: { $0.id == attributes.id }) {
                 try await existing.update(attributes)
                 current = existing
             } else {
@@ -46,6 +56,10 @@ final class RemoteSessionController: RemoteSessionControlling {
     }
 
     func publish(_ attributes: MacPlaybackAttributes) async {
+        await turns.run { await self.send(attributes) }
+    }
+
+    private func send(_ attributes: MacPlaybackAttributes) async {
         guard let session else { return }
         do {
             try await session.update(attributes)
@@ -59,6 +73,10 @@ final class RemoteSessionController: RemoteSessionControlling {
     }
 
     func deactivate() async {
+        await turns.run { await self.end() }
+    }
+
+    private func end() async {
         guard let session else { return }
         do {
             try await session.end()
