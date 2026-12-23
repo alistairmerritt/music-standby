@@ -102,6 +102,9 @@ struct HomeView: View {
 
     /// Home's widest column: about an iPhone Pro Max's, held upright.
     static let widestColumn: CGFloat = 520
+    /// At the accessibility text sizes, which keep the column on an iPad
+    /// too: wider, or a song's title takes a line for every word (v1.1).
+    static let widestColumnLargeText: CGFloat = 720
 
     var body: some View {
         // The composition for the space Home has (14 December 2026): the

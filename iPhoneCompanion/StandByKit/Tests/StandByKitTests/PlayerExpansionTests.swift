@@ -77,6 +77,17 @@ import Testing
         #expect(PlayerExpansion.clear(of: 60, foot: .infinity) == 0)
     }
 
+    /// At the largest text sizes the folded row's artwork sits well below
+    /// the player's first line, which was drawn over the row's.
+    @Test func inATallRowTheTwoFirstLinesAreNeverReadTogether() {
+        #expect(PlayerExpansion.status(0, clearOf: 90, foot: 40, tallRow: true) == 0)
+        #expect(PlayerExpansion.status(1, clearOf: 90, foot: 40, tallRow: true) == 1)
+        #expect(PlayerExpansion.status(0.1, clearOf: 90, foot: 40, tallRow: false) == 1)
+        for t in samples {
+            #expect(PlayerExpansion.rowWords(t, spare: 100) == 0 || PlayerExpansion.status(t, clearOf: 90, foot: 40, tallRow: true) == 0)
+        }
+    }
+
     @Test func aPartNeverShowsCutOffByTheCardsEdge() {
         for height in stride(from: CGFloat(0), through: 600, by: 5) {
             let shown = PlayerExpansion.part(cardHeight: height, foot: 400, openness: 1, playerHeight: 600)
