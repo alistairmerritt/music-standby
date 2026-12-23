@@ -17,6 +17,10 @@ public final class Companion {
     // MARK: Published state
 
     public private(set) var snapshot: MusicSnapshot?
+    /// For the menu bar icon, and set only when it changes. The icon read
+    /// `snapshot`, which is new every 2–5 s, and macOS drew it again each time:
+    /// most of what the app cost at rest (24 December 2026).
+    public private(set) var isAutomationDenied = false
     /// The last message produced for the relay.
     public private(set) var message: PlaybackMessage?
     /// Album art for the current track, when it has any.
@@ -709,6 +713,7 @@ public final class Companion {
         }
         let wasPlaying = self.snapshot?.state == .playing
         self.snapshot = snapshot
+        if isAutomationDenied != (snapshot.state == .automationDenied) { isAutomationDenied.toggle() }
         // Only Music starting here counts. A read taken just before Continue on
         // iPhone's pause took effect still says playing, and arrives just after
         // it: seen on the real Mac, 8 ms after the pause, 12 Nov 2026.

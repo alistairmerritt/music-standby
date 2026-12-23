@@ -88,7 +88,7 @@ struct MusicStandByApp: App {
             // While Continue from iPhone is under way, including while its
             // library dialog is open, so it doesn't look stuck once the
             // panel has closed (28 November 2026).
-            Image(systemName: companion.snapshot?.state == .automationDenied ? "exclamationmark.triangle"
+            Image(systemName: companion.isAutomationDenied ? "exclamationmark.triangle"
                   : companion.handBack?.isWaiting == true ? "iphone.and.arrow.forward" : "music.note")
                 .accessibilityLabel("Second Chair")
         }
