@@ -31,7 +31,7 @@ final class MacRemoteSession: RemoteMediaSessionRepresentable {
     init(attributes: MacPlaybackAttributes) {
         id = attributes.id
         self.attributes = attributes
-        logger.log("Session created for \(attributes.id, privacy: .public), revision \(attributes.revision)")
+        logger.log("Session created for \(attributes.id, privacy: .public), revision \(attributes.revision), build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?", privacy: .public)")
         startObservingPushToken()
         prefetchArtwork()
         WidgetSnapshot.publish(attributes)
@@ -242,16 +242,27 @@ final class MacRemoteSession: RemoteMediaSessionRepresentable {
         }
     }
 
+    /// The token being sent, or sent: iOS gives the current one and then
+    /// announces it as an update too.
+    @ObservationIgnored private var sentToken: Data?
+
     private func startObservingPushToken() {
-        let registrar = services.tokens
-        let sessionID = id
-        if let token = pushToken {
-            Task { try? await registrar.registerUpdateToken(token.hexString, forSessionID: sessionID) }
-        }
+        if let token = pushToken { send(token) }
         Task { [weak self] in
             guard let updates = self?.pushTokenUpdates else { return }
-            for await token in updates {
-                try? await registrar.registerUpdateToken(token.hexString, forSessionID: sessionID)
+            for await token in updates { self?.send(token) }
+        }
+    }
+
+    private func send(_ token: Data) {
+        guard token != sentToken else { return }
+        sentToken = token
+        let registrar = services.tokens, sessionID = id
+        Task {
+            do {
+                try await registrar.registerUpdateToken(token.hexString, forSessionID: sessionID)
+            } catch {
+                if sentToken == token { sentToken = nil }
             }
         }
     }
