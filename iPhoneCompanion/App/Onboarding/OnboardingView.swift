@@ -408,6 +408,7 @@ private struct CodeField: View {
                 .focused($focused)
                 .disabled(disabled)
                 .foregroundStyle(.clear).tint(.clear)
+                .focusEffectDisabled()   // the boxes show it
                 .accessibilityLabel("Six-digit pairing code")
                 .onChange(of: code) { _, new in
                     let clean = String(new.filter(\.isNumber).prefix(6))
