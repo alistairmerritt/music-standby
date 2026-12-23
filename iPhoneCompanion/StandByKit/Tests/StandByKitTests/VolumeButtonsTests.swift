@@ -149,4 +149,56 @@ import Testing
         await h.play()
         #expect(h.controller.primaryRequests == 1)
     }
+
+    // MARK: Left open through a long pause (24 December 2026)
+
+    private func pausedInFront(for seconds: TimeInterval, _ h: Harness) async {
+        await h.connected()
+        await h.play()
+        await h.model.listeningLeadChanged(to: .mac)
+        _ = await h.model.sceneDidBecomeActive()
+        await h.transport.emit(.playback(message(revision: 2, state: .paused)))
+        await eventually("paused") { h.model.attributes?.isPlaying == false }
+        h.clock.advance(seconds)
+    }
+
+    @Test func musicAfterALongPauseInFrontAsksOnce() async {
+        let h = Harness()
+        let task = await h.run()
+        defer { task.cancel() }
+        await pausedInFront(for: 500, h)
+        let before = h.controller.primaryRequests
+        await h.transport.emit(.playback(message(revision: 3)))
+        await eventually("asked") { h.controller.primaryRequests == before + 1 }
+        await h.transport.emit(.playback(message(revision: 4)))
+        await eventually("next song") { h.model.latestMessage?.revision == 4 }
+        #expect(h.controller.primaryRequests == before + 1, "once")
+    }
+
+    @Test(arguments: [false, true])
+    func musicAfterAPauseAsksNothing(whenThisIPhonePlays: Bool) async {
+        let h = Harness()
+        let task = await h.run()
+        defer { task.cancel() }
+        await pausedInFront(for: whenThisIPhonePlays ? 500 : 60, h)
+        h.model.phonePlaysMusic = { whenThisIPhonePlays }
+        let before = h.controller.primaryRequests
+        await h.transport.emit(.playback(message(revision: 3)))
+        await eventually("plays") { h.model.attributes?.isPlaying == true }
+        await h.transport.emit(.playback(message(revision: 4)))
+        await eventually("next song") { h.model.latestMessage?.revision == 4 }
+        #expect(h.controller.primaryRequests == before)
+    }
+
+    @Test func musicAfterALongPauseInTheBackgroundAsksNothing() async {
+        let h = Harness()
+        let task = await h.run()
+        defer { task.cancel() }
+        await pausedInFront(for: 500, h)
+        await h.model.sceneDidEnterBackground()
+        let before = h.controller.primaryRequests
+        await h.transport.emit(.playback(message(revision: 3)))
+        await eventually("plays") { h.model.attributes?.isPlaying == true }
+        #expect(h.controller.primaryRequests == before)
+    }
 }
