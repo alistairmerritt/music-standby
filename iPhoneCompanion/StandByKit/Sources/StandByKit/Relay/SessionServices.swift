@@ -224,7 +224,7 @@ public struct ExtensionServices: Sendable {
     public static func make(
         container: SharedContainer,
         credentials: any CredentialStore,
-        http: any HTTPSending = URLSessionHTTP(reuseConnections: false),
+        http: any HTTPSending = DirectHTTP.forExtension,
         allowMock: Bool = BuildFlavor.isDebug
     ) -> ExtensionServices {
         let credential: RelayCredential?

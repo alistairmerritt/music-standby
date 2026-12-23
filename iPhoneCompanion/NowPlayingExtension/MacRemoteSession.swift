@@ -103,8 +103,10 @@ final class MacRemoteSession: RemoteMediaSessionRepresentable {
         guard result == KERN_SUCCESS else { return "unknown" }
         // The peak too: the spike that kills the extension comes after a
         // handover, while the system works on the image.
-        return String(format: "%.2f MB (peak %.2f MB)", Double(info.phys_footprint) / 1_048_576,
-                      Double(info.ledger_phys_footprint_peak) / 1_048_576)
+        // Reusable: freed, held by malloc and not counted. If it falls as the
+        // footprint jumps, with the heap no bigger, iOS has begun to count it.
+        return String(format: "%.2f MB (peak %.2f MB), reusable %.2f, compressed %.2f", Double(info.phys_footprint) / 1_048_576,
+                      Double(info.ledger_phys_footprint_peak) / 1_048_576, Double(info.reusable) / 1_048_576, Double(info.compressed) / 1_048_576)
     }
 
     private func artworkCached(_ artworkID: String?) {
@@ -222,7 +224,7 @@ final class MacRemoteSession: RemoteMediaSessionRepresentable {
     /// the Mac's own result once the relay has it; only the development mock guesses.
     private func handle(_ command: RemoteCommand) async throws {
         let name = command.kind.rawValue
-        logger.log("Received command: \(name, privacy: .public), relay: \(self.services.usesRelay)")
+        logger.log("Received command: \(name, privacy: .public), relay: \(self.services.usesRelay); memory \(Self.footprint(), privacy: .public)")
         let started = Date()
         // Each command opens a connection and reads the state back; what
         // that frees goes back to the system, not left counted against the
