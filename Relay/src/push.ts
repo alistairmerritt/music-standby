@@ -381,9 +381,10 @@ export interface ProviderToken {
 }
 
 /**
- * Keeps the provider token across instances. A Durable Object is evicted
- * between pushes; without this, each wake would sign a new token, and APNs
- * answers 429 TooManyProviderTokenUpdates to more than one every 20 minutes.
+ * Where the provider token comes from: one for the whole relay, signed by the
+ * directory. APNs answers 429 TooManyProviderTokenUpdates to more than one new
+ * token for a key every 20 minutes, whoever sends it. Until 23 December 2026
+ * each pairing signed its own, and two Macs were enough to lose pushes.
  */
 export interface ProviderTokenStore {
   get(): Promise<ProviderToken | undefined>;
@@ -392,6 +393,9 @@ export interface ProviderTokenStore {
 
 /** Apple: refresh no more than once every 20 minutes, and within 60. */
 const PROVIDER_TOKEN_REUSE_MS = 30 * 60 * 1000;
+
+/** Before a push APNs couldn't take just then is sent once more. */
+const APNS_RETRY_MS = 1_000;
 
 export class APNsPushSender implements PushSender {
   private jwt?: ProviderToken;
@@ -480,6 +484,13 @@ export class APNsPushSender implements PushSender {
    * doesn't know the path.
    */
   async sendToChannel(channel: ActivityChannel, push: ActivityPush): Promise<PushResult> {
+    const result = await this.broadcast(channel, push);
+    if (!wasBusy(result)) return result;
+    await new Promise((resolve) => setTimeout(resolve, APNS_RETRY_MS));
+    return this.broadcast(channel, push);
+  }
+
+  private async broadcast(channel: ActivityChannel, push: ActivityPush): Promise<PushResult> {
     const init = { method: "POST", headers: this.channelHeaders(channel, push, await this.providerToken()), body: JSON.stringify(push.payload) };
     let response = await this.fetcher(`${broadcastHostFor(channel.environment)}/4/broadcasts/apps/${this.appTopic}`, init);
     if (response.status === 404) response = await this.fetcher(`${hostFor(channel.environment)}/4/broadcasts/apps/${this.appTopic}`, init);
@@ -566,7 +577,15 @@ export class APNsPushSender implements PushSender {
     return retry;
   }
 
+  /** Once more when APNs was busy: a lost update leaves the Lock Screen wrong until the next change. */
   private async attempt(environment: APNsEnvironment, token: string, headers: Record<string, string>, payload: unknown): Promise<PushResult> {
+    const result = await this.once(environment, token, headers, payload);
+    if (!wasBusy(result)) return result;
+    await new Promise((resolve) => setTimeout(resolve, APNS_RETRY_MS));
+    return this.once(environment, token, headers, payload);
+  }
+
+  private async once(environment: APNsEnvironment, token: string, headers: Record<string, string>, payload: unknown): Promise<PushResult> {
     const response = await this.fetcher(`${hostFor(environment)}/3/device/${token}`, {
       method: "POST",
       headers,
@@ -603,7 +622,7 @@ export class APNsPushSender implements PushSender {
     };
   }
 
-  /** ES256 JWT, reused for 30 minutes, from memory or the store. */
+  /** The relay's token, from memory or the store; signed here only when neither has one. */
   async providerToken(now = Date.now()): Promise<string> {
     if (this.usable(this.jwt, now)) return this.jwt.token;
     const stored = await this.store?.get();
@@ -611,22 +630,37 @@ export class APNsPushSender implements PushSender {
       this.jwt = stored;
       return stored.token;
     }
-    const header = base64url(new TextEncoder().encode(JSON.stringify({ alg: "ES256", kid: this.config.keyID })));
-    const claims = base64url(new TextEncoder().encode(JSON.stringify({ iss: this.config.teamID, iat: Math.floor(now / 1000) })));
-    const key = await crypto.subtle.importKey("pkcs8", pemToBytes(this.config.keyP8), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
-    // Web Crypto gives the raw r‖s signature JWS wants.
-    const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(`${header}.${claims}`));
-    const token = `${header}.${claims}.${base64url(signature)}`;
-    this.jwt = { token, issuedAt: now, keyID: this.config.keyID, teamID: this.config.teamID };
+    this.jwt = await signProviderToken(this.config, now);
     await this.store?.put(this.jwt);
-    return token;
+    return this.jwt.token;
   }
 
   private usable(token: ProviderToken | undefined, now: number): token is ProviderToken {
-    if (!token || token.keyID !== this.config.keyID || token.teamID !== this.config.teamID) return false;
-    const age = now - token.issuedAt;
-    return age >= 0 && age < PROVIDER_TOKEN_REUSE_MS;
+    return isUsable(token, this.config, now);
   }
+}
+
+/** Signed for this key and team, and not due for another yet. */
+export function isUsable(token: ProviderToken | undefined, { keyID, teamID }: { keyID: string; teamID: string }, now = Date.now()): token is ProviderToken {
+  if (!token || token.keyID !== keyID || token.teamID !== teamID) return false;
+  const age = now - token.issuedAt;
+  // A little ahead is another object's clock.
+  return age >= -60_000 && age < PROVIDER_TOKEN_REUSE_MS;
+}
+
+/** An ES256 JWT for APNs. */
+export async function signProviderToken({ keyP8, keyID, teamID }: { keyP8: string; keyID: string; teamID: string }, now = Date.now()): Promise<ProviderToken> {
+  const header = base64url(new TextEncoder().encode(JSON.stringify({ alg: "ES256", kid: keyID })));
+  const claims = base64url(new TextEncoder().encode(JSON.stringify({ iss: teamID, iat: Math.floor(now / 1000) })));
+  const key = await crypto.subtle.importKey("pkcs8", pemToBytes(keyP8), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  // Web Crypto gives the raw r‖s signature JWS wants.
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(`${header}.${claims}`));
+  return { token: `${header}.${claims}.${base64url(signature)}`, issuedAt: now, keyID, teamID };
+}
+
+/** Refused for now, not for what was sent. Not TooManyRequests: that's this device having had too many. */
+function wasBusy({ status, reason }: PushResult): boolean {
+  return status === 500 || status === 503 || reason === "TooManyProviderTokenUpdates";
 }
 
 function hostFor(environment: APNsEnvironment): string {

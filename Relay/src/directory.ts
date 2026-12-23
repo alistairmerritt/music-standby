@@ -1,8 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { sha256Hex } from "./crypto";
 import type { Env } from "./env";
+import { isUsable, signProviderToken, type ProviderToken } from "./push";
 
-// One instance, named "directory": live pairing codes and rate limits. Codes
+// One instance, named "directory": live pairing codes, rate limits and the
+// relay's one signed token for Apple's push service. Codes
 // are stored as SHA-256 hashes and consumed by the first claim. A rate-limit
 // count is keyed by IP address, so it's deleted as soon as its window ends:
 // the alarm always wakes for the next code or count due to go (privacy
@@ -66,6 +68,23 @@ export class Directory extends DurableObject<Env> {
   async removeCodeFor(pairingID: string): Promise<void> {
     const previous = await this.ctx.storage.get<string>(`pairing:${pairingID}`);
     if (previous) await this.ctx.storage.delete([`code:${previous}`, `pairing:${pairingID}`]);
+  }
+
+  private signing?: Promise<ProviderToken>;
+
+  /** The token every pairing signs its pushes with; see ProviderTokenStore. Undefined without a key. */
+  async pushToken(): Promise<ProviderToken | undefined> {
+    const { APNS_KEY_P8: keyP8, APNS_KEY_ID: keyID, APNS_TEAM_ID: teamID } = this.env;
+    if (!keyP8 || !keyID || !teamID) return undefined;
+    const held = await this.ctx.storage.get<ProviderToken>("apns");
+    if (isUsable(held, { keyID, teamID })) return held;
+    // Every pairing's runs out at the same moment: the first to ask has it signed.
+    return (this.signing ??= signProviderToken({ keyP8, keyID, teamID })
+      .then(async (made) => {
+        await this.ctx.storage.put("apns", made);
+        return made;
+      })
+      .finally(() => (this.signing = undefined)));
   }
 
   /**

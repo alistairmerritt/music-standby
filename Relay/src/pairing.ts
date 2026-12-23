@@ -37,6 +37,7 @@ import {
   makePush,
   makeReminder,
   tokenIsDead,
+  isUsable,
   type ActivityChannel,
   type ActivityContent,
   type ActivityPush,
@@ -1435,8 +1436,22 @@ export class Pairing extends DurableObject<Env> {
         },
         undefined,
         {
-          get: () => this.ctx.storage.get<ProviderToken>("apnsProviderToken"),
-          put: (token) => (token ? this.ctx.storage.put("apnsProviderToken", token) : this.ctx.storage.delete("apnsProviderToken").then(() => {})),
+          // The directory's, asked for when this room's copy is due.
+          get: async () => {
+            const held = await this.ctx.storage.get<ProviderToken>("apnsShared");
+            if (isUsable(held, { keyID: env.APNS_KEY_ID!, teamID: env.APNS_TEAM_ID! })) return held;
+            try {
+              const token = await directory(env).pushToken();
+              if (token) await this.ctx.storage.put("apnsShared", token);
+              // This room's own, from before it was shared.
+              await this.ctx.storage.delete("apnsProviderToken");
+              return token;
+            } catch (e) {
+              console.error(`push: the directory gave no token (${(e as Error).message}); signing one here`);
+              return undefined;
+            }
+          },
+          put: (token) => (token ? this.ctx.storage.put("apnsShared", token) : this.ctx.storage.delete("apnsShared").then(() => {})),
         },
         {
           get: () => this.ctx.storage.get<APNsEnvironment>("apnsEnvironment"),
