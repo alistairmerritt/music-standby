@@ -335,6 +335,7 @@ private struct PairScene: View {
             if let problemText {
                 Text(problemText).font(.subheadline).foregroundStyle(.red).frame(maxWidth: .infinity).multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isStaticText)
+                    .onAppear { AccessibilityNotification.Announcement(problemText).post() }
             } else if flow.isPairing {
                 HStack { Spacer(); ProgressView(); Spacer() }
             } else {
@@ -353,7 +354,7 @@ private struct PairScene: View {
         switch flow.pairingProblem {
         case .wrongCode?: "That code didn’t work. Check the code on your Mac, or choose \(MacMenuText.pairIPhone) again for a new one."
         case .offline?: "This iPhone isn’t online. Check Wi-Fi or mobile data, then try again."
-        case .tooManyTries?: "Too many tries. Wait a minute, then try again."
+        case .tooManyTries?: "Too many tries. Wait a few minutes, then try again."
         case .other(let message)?: message
         default: nil
         }
@@ -395,6 +396,9 @@ private struct CodeField: View {
     var paused = false
     var onComplete: () -> Void
     @FocusState private var focused: Bool
+    /// Being typed in when the code went off: the number pad goes then, as the
+    /// field is off, and comes back if there's another code to type.
+    @State private var wasTyping = false
 
     var body: some View {
         ZStack {
@@ -408,7 +412,10 @@ private struct CodeField: View {
                 .onChange(of: code) { _, new in
                     let clean = String(new.filter(\.isNumber).prefix(6))
                     if clean != new { code = clean }
-                    if clean.count == 6 { onComplete() }
+                    if clean.count == 6 {
+                        wasTyping = focused
+                        onComplete()
+                    }
                 }
             HStack(spacing: 8) {
                 ForEach(0..<6, id: \.self) { i in
@@ -424,6 +431,7 @@ private struct CodeField: View {
         .onTapGesture { focused = true }
         .onAppear { focused = !paused }
         .onChange(of: paused) { _, now in focused = !now }
+        .onChange(of: disabled) { _, now in if !now, wasTyping, !paused { focused = true } }
     }
 
     private func box(_ i: Int) -> some View {
