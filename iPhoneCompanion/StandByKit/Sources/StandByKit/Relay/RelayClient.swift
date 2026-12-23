@@ -29,7 +29,7 @@ public struct URLSessionHTTP: HTTPSending {
     /// 5.97 MB against its 6 MB (16 November 2026).
     public init(reuseConnections: Bool = true) {
         shared = reuseConnections ? URLSession(configuration: Self.configuration()) : nil
-        bursts = reuseConnections ? nil : BurstSessions()
+        bursts = reuseConnections ? nil : BurstSessions(released: { _ = malloc_zone_pressure_relief(nil, 0) })
     }
 
     static func configuration() -> URLSessionConfiguration {
