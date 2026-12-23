@@ -229,7 +229,7 @@ npx wrangler deploy
   constant time. Mac and phone credentials are separate, and unpairing revokes both.
 - **Pairing:** a code is six CSPRNG digits, valid for five minutes, used once, stored hashed,
   and grants nothing until the Mac approves.
-- **Rate limits:** ten claims a minute and five pairings an hour per address. Five wrong codes
+- **Rate limits:** ten claims a minute and thirty new pairings an hour per address. Five wrong codes
   clear every live code. A count is keyed by the IP address and deleted when its window ends.
 - **Logs:** tokens, codes, push tokens and device names are never logged; ids are logged
   truncated.
