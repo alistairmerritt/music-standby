@@ -140,23 +140,60 @@ describe("pairing", () => {
     expect((await call("GET", `/v1/pairing/claim/${claim.claimID}`, { token: claim.claimSecret })).status).toBe(410);
   });
 
-  it("kills live codes after five wrong guesses", async () => {
+  const claimFrom = (ip: string, code: string) =>
+    call("POST", "/v1/pairing/claim", { body: { code, phone: phoneDevice }, headers: { "CF-Connecting-IP": ip } });
+
+  it("stops an address after five wrong codes, even with a right one", async () => {
     const { macToken } = await createMac();
     const { code } = await (await call("POST", "/v1/pairing/code", { token: macToken })).json<{ code: string }>();
     const wrong = code === "000000" ? "000001" : "000000";
-    for (let i = 0; i < 5; i++) {
-      await call("POST", "/v1/pairing/claim", { body: { code: wrong, phone: phoneDevice }, headers: { "CF-Connecting-IP": `10.0.0.${i}` } });
-    }
-    expect((await call("POST", "/v1/pairing/claim", { body: { code, phone: phoneDevice } })).status).toBe(404);
+    for (let i = 0; i < 5; i++) expect((await claimFrom("10.0.1.1", wrong)).status).toBe(404);
+    const stopped = await claimFrom("10.0.1.1", code);
+    expect(stopped.status).toBe(429);
+    expect(Number(stopped.headers.get("Retry-After"))).toBeGreaterThan(0);
+    // Being stopped didn't use the code up: the person it belongs to still can.
+    expect((await claimFrom("10.0.1.2", code)).status).toBe(202);
   });
 
-  it("rate-limits claims per address", async () => {
+  it("never lets one person's wrong codes cancel anyone else's", async () => {
+    const macs = await Promise.all([createMac(), createMac(), createMac()]);
+    const codes: string[] = [];
+    for (const { macToken } of macs) codes.push((await (await call("POST", "/v1/pairing/code", { token: macToken })).json<{ code: string }>()).code);
+    let wrong = 0;
+    const next = () => { do wrong += 1; while (codes.includes(String(wrong).padStart(6, "0"))); return String(wrong).padStart(6, "0"); };
+    // Forty wrong codes: from one address, then from many.
+    for (let i = 0; i < 20; i++) await claimFrom("10.0.2.1", next());
+    for (let i = 0; i < 20; i++) await claimFrom(`10.0.3.${i}`, next());
+    for (const [i, code] of codes.entries()) expect((await claimFrom(`10.0.4.${i}`, code)).status).toBe(202);
+  });
+
+  it("counts an IPv6 network as one address", async () => {
+    const { macToken } = await createMac();
+    const { code } = await (await call("POST", "/v1/pairing/code", { token: macToken })).json<{ code: string }>();
+    const wrong = code === "000000" ? "000001" : "000000";
+    for (let i = 0; i < 5; i++) await claimFrom(`2001:db8:5:6:${i}::9`, wrong);
+    expect((await claimFrom("2001:0db8:0005:0006:ffff::1", code)).status).toBe(429);
+    expect((await claimFrom("2001:db8:5:7::1", code)).status).toBe(202);
+  });
+
+  it("keeps no address once its time is up", async () => {
+    await claimFrom("10.0.5.1", "000009");
+    const left = await runInDurableObject(directoryStub(), async (instance, state) => {
+      const all = await state.storage.list<{ until: number }>({ prefix: "rate:wrong:10.0.5.1" });
+      expect(all.size).toBe(1);
+      for (const [key, value] of all) await state.storage.put(key, { ...value, until: Date.now() - 1 });
+      await (instance as unknown as { alarm(): Promise<void> }).alarm();
+      return (await state.storage.list({ prefix: "rate:wrong:10.0.5.1" })).size;
+    });
+    expect(left).toBe(0);
+  });
+
+  it("rate-limits claims per address, whatever they hold", async () => {
+    const attempt = () => call("POST", "/v1/pairing/claim", { body: { code: "not a code", phone: phoneDevice }, headers: { "CF-Connecting-IP": "203.0.113.9" } });
     const statuses: number[] = [];
-    for (let i = 0; i < 11; i++) {
-      statuses.push((await call("POST", "/v1/pairing/claim", { body: { code: "123456", phone: phoneDevice }, headers: { "CF-Connecting-IP": "203.0.113.9" } })).status);
-    }
-    expect(statuses.slice(0, 10).every((s) => s === 404)).toBe(true);
-    const limited = await call("POST", "/v1/pairing/claim", { body: { code: "123456", phone: phoneDevice }, headers: { "CF-Connecting-IP": "203.0.113.9" } });
+    for (let i = 0; i < 10; i++) statuses.push((await attempt()).status);
+    expect(statuses.every((s) => s === 400)).toBe(true);
+    const limited = await attempt();
     expect(limited.status).toBe(429);
     expect((await limited.json<any>()).error.retryAfter).toBeGreaterThan(0);
   });

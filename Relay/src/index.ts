@@ -62,7 +62,9 @@ async function claim(request: Request, env: Env): Promise<Response> {
   if (typeof body?.code !== "string" || !/^\d{6}$/.test(body.code) || !isDevice(body.phone)) {
     throw new HttpError(400, "invalid_request", "a six-digit code and a phone DeviceIdentity are required");
   }
-  const pairingID = await directory(env).consumeCode(body.code);
+  const found = await directory(env).consumeCode(body.code, clientIP(request));
+  if (found && "wait" in found) throw new HttpError(429, "rate_limited", "too many wrong codes", found.wait);
+  const pairingID = found?.pairingID;
   if (!pairingID) throw new HttpError(404, "pairing_code_invalid");
   const claimID = newID();
   const claimSecret = newToken("claim", pairingID);

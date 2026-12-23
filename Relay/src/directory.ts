@@ -24,7 +24,7 @@ interface RateEntry {
 const LEGACY_RATE_KEEP_MS = 60 * 60 * 1000;
 
 export const CODE_TTL_MS = 5 * 60 * 1000;
-/** Wrong guesses inside one code lifetime before every live code is killed. */
+/** Wrong codes one address may send inside a code's lifetime. */
 export const MAX_FAILED_CLAIMS = 5;
 
 export class Directory extends DurableObject<Env> {
@@ -39,16 +39,27 @@ export class Directory extends DurableObject<Env> {
     return expiresAt;
   }
 
-  /** One-time: the code is gone after this, whether or not it was valid. */
-  async consumeCode(code: string, now = Date.now()): Promise<string | null> {
+  /**
+   * One-time: the code is gone after this, whether or not it was valid.
+   *
+   * A wrong code counts against the address that sent it, and nobody else.
+   * Until 23 December 2026 five wrong codes from anyone, in five minutes,
+   * cleared every live code: a few people mistyping could stop everyone
+   * pairing. A right guess still gives nothing by itself, as the person at
+   * the Mac has to allow the device.
+   */
+  async consumeCode(code: string, address: string, now = Date.now()): Promise<{ pairingID: string } | { wait: number } | null> {
     const hash = await sha256Hex(code);
+    const wrong = `wrong:${address}`;
+    const wait = await this.isOver(wrong, MAX_FAILED_CLAIMS, CODE_TTL_MS, now);
+    if (wait) return { wait };
     const entry = await this.ctx.storage.get<CodeEntry>(`code:${hash}`);
     if (entry) {
       await this.ctx.storage.delete([`code:${hash}`, `pairing:${entry.pairingID}`]);
-      if (entry.expiresAt > now) return entry.pairingID;
+      if (entry.expiresAt > now) return { pairingID: entry.pairingID };
       return null;
     }
-    await this.recordFailure(now);
+    await this.hit(wrong, MAX_FAILED_CLAIMS, CODE_TTL_MS / 1000, now);
     return null;
   }
 
@@ -71,19 +82,11 @@ export class Directory extends DurableObject<Env> {
     return count > limit ? Math.ceil((until - now) / 1000) : 0;
   }
 
-  /** Too many wrong codes: kill every live code. Each Mac must make a new one. */
-  private async recordFailure(now: number): Promise<void> {
-    const recent = ((await this.ctx.storage.get<number[]>("failures")) ?? []).filter((t) => now - t < CODE_TTL_MS);
-    recent.push(now);
-    if (recent.length >= MAX_FAILED_CLAIMS) {
-      const codes = await this.ctx.storage.list({ prefix: "code:" });
-      const pairings = await this.ctx.storage.list({ prefix: "pairing:" });
-      await this.ctx.storage.delete([...codes.keys(), ...pairings.keys()]);
-      await this.ctx.storage.put("failures", []);
-      console.log("directory: too many wrong pairing codes; all live codes cleared");
-      return;
-    }
-    await this.ctx.storage.put("failures", recent);
+  /** The seconds to wait when the count has already reached its limit, or 0. Counts nothing. */
+  private async isOver(key: string, limit: number, windowMs: number, now: number): Promise<number> {
+    const start = Math.floor(now / windowMs) * windowMs;
+    const count = rateCount(await this.ctx.storage.get<RateEntry | number>(`rate:${key}:${start}`));
+    return count >= limit ? Math.ceil((start + windowMs - now) / 1000) : 0;
   }
 
   private async scheduleCleanup(at: number): Promise<void> {
@@ -94,7 +97,8 @@ export class Directory extends DurableObject<Env> {
   /** Deletes every count and code whose time is up, then wakes again for the next. */
   async alarm(): Promise<void> {
     const now = Date.now();
-    const stale: string[] = [];
+    // "failures" held the times of wrong codes until 23 December 2026.
+    const stale: string[] = ["failures"];
     const later: number[] = [];
     for (const [key, value] of await this.ctx.storage.list<RateEntry | number>({ prefix: "rate:" })) {
       // An IPv6 address has colons of its own: the window's start is the last field.

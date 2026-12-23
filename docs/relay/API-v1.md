@@ -101,8 +101,9 @@ Mac                         Relay                            Phone
 - **Nothing is granted by the code alone.** The claim waits for the person at the Mac. A denial
   answers `{"status":"denied"}` once; an unanswered claim expires with the code.
 - **The phone token is handed over once.** After the approved poll, the claim answers `410`.
-- **Rate limits:** 5 wrong guesses kill a code. Per client IP: 10 claims a minute, 5 pairing
-  creations an hour. Over the limit: `429 rate_limited` with `retryAfter`.
+- **Rate limits:** Per client address: 5 wrong codes in five minutes, 10 claims a minute, 5 pairing
+  creations an hour. An IPv6 /64 counts as one address. One address's wrong codes never affect
+  another's, or cancel a code (23 December 2026; before, five from anyone cleared every code). Over the limit: `429 rate_limited` with `retryAfter`.
 - A Mac that isn't connected when the claim arrives gets the `pair-request` when it next
   connects, if the claim hasn't expired.
 
