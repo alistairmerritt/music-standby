@@ -104,6 +104,8 @@ struct MenuContent: View {
                 if let code = relay.pairingCode {
                     return .pairCode(code: code.code, expiresAt: code.expiresAt, renewing: relay.isRequestingCode)
                 }
+                // Before "Pair your iPhone": asked for just now, and Music is waiting for it.
+                if case .pairing(let code) = musicRemote.state { return .musicCode(code) }
                 return .pairStart(enabled: relay.isRegistered && companion.connection.phase == .connected && !relay.isRequestingCode)
             }
         }
@@ -150,7 +152,11 @@ struct MenuContent: View {
                     NSWorkspace.shared.open(url)
                 }
             },
-            pairIPhone: { if let relay { Task { await relay.requestPairingCode() } } },
+            // One code at a time: the one just asked for.
+            pairIPhone: {
+                musicRemote.cancelPairing()
+                if let relay { Task { await relay.requestPairingCode() } }
+            },
             allow: {
                 guard let request = companion.pairRequests.first else { return }
                 companion.decidePairing(request.claimID, approved: true)
@@ -167,7 +173,10 @@ struct MenuContent: View {
                 if let relay { Task { await relay.unpair() } }
             },
             cancelUnpair: { confirmingUnpair = false },
-            connectToMusic: { musicRemote.startPairing() },
+            connectToMusic: {
+                relay?.clearPairingCode()
+                musicRemote.startPairing()
+            },
             cancelMusicCode: { musicRemote.cancelPairing() },
             disconnectFromMusic: { musicRemote.forget() },
             dismissContinueListening: { continueListeningDismissed = true },
