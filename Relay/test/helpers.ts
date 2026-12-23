@@ -95,6 +95,32 @@ export class MacSocket {
   }
 }
 
+/** An open app's connection: every state it's sent. */
+export class PhoneSocket {
+  readonly states: any[] = [];
+  closed?: { code: number; reason: string };
+  private constructor(readonly ws: WebSocket) {
+    ws.addEventListener("message", (event) => void this.states.push(JSON.parse(event.data as string)));
+    ws.addEventListener("close", (event) => void (this.closed = { code: event.code, reason: event.reason }));
+  }
+
+  static async request(phoneToken: string): Promise<Response> {
+    return exports.default.fetch(new Request(`${BASE}/v1/session/socket`, { headers: { Upgrade: "websocket", Authorization: `Bearer ${phoneToken}` } }));
+  }
+
+  static async connect(phoneToken: string): Promise<PhoneSocket> {
+    const response = await PhoneSocket.request(phoneToken);
+    if (response.status !== 101 || !response.webSocket) throw new Error(`phone socket: ${response.status} ${await response.text()}`);
+    const phone = new PhoneSocket(response.webSocket);
+    response.webSocket.accept();
+    return phone;
+  }
+
+  async until(good: (p: PhoneSocket) => boolean, what: string, ms = 2000): Promise<void> {
+    for (const end = Date.now() + ms; !good(this); await new Promise((r) => setTimeout(r, 10))) if (Date.now() > end) throw new Error(`never: ${what}`);
+  }
+}
+
 /** Runs the whole pairing flow; returns the phone's credential. */
 export async function pairPhone(mac: MacSocket, macToken: string): Promise<string> {
   const code = (await (await call("POST", "/v1/pairing/code", { token: macToken })).json()) as { code: string };

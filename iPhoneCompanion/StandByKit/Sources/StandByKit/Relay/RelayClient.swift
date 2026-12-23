@@ -7,7 +7,8 @@ public protocol HTTPSending: Sendable {
 }
 
 /// Never follows a redirect, so a bearer token can't be carried to another host.
-private final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable {
+final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = RedirectRefusal()
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
         nil
     }
@@ -151,6 +152,15 @@ public struct RelayClient: CommandSender, SessionReading, Sendable {
     /// What the relay holds now: the session, if any, and the Mac's last state.
     public func fetchSession(timeout: TimeInterval = RelayClient.defaultTimeout) async throws -> SessionState {
         try decode(SessionState.self, from: try await perform(try makeRequest(RelayPath.session, method: "GET", timeout: timeout)).0)
+    }
+
+    /// Asks for the same as `fetchSession`, kept up to date over a connection.
+    func watchRequest() throws -> URLRequest {
+        try makeRequest(RelayPath.sessionSocket, method: "GET")
+    }
+
+    func sessionState(from data: Data) throws -> SessionState {
+        try decode(SessionState.self, from: data)
     }
 
     /// Ends the session at the relay. It then starts no new one for the same

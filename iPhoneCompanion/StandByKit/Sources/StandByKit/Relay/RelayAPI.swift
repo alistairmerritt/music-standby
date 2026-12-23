@@ -20,6 +20,7 @@ enum RelayPath {
     /// Player Display set to Live Activity: the card now (24 November 2026).
     static let activityStart = "v1/activity/start"
     static let session = "v1/session"
+    static let sessionSocket = "v1/session/socket"
     static let endSession = "v1/session/end"
     static let pairing = "v1/pairing"
     /// The bearer form of the artwork path. Pushes carry a signed URL instead.

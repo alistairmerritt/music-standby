@@ -51,7 +51,7 @@ enum AppEnvironment {
             }
             let http = URLSessionHTTP()
             let device = currentDevice(defaults: defaults)
-            transport = RelayTransport(configuration: relayConfiguration, credentials: credentials, http: http, device: { device })
+            transport = RelayTransport(configuration: relayConfiguration, credentials: credentials, http: http, watcher: URLSessionWatcher(), device: { device })
             registrar = RelayPushTokenRegistrar(container: container) {
                 (try? credentials.load()).flatMap { $0 }.map { RelayClient(credential: $0, http: http) }
             }

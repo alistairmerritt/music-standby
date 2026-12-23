@@ -4,8 +4,10 @@ import Foundation
 ///
 /// Only meaningful while the app is in the foreground. A suspended app is
 /// updated by APNs, which the system delivers to the extension. So this reads
-/// the relay's current session, retries with backoff when the network fails,
-/// and treats a rejected token as the end of the pairing.
+/// the relay's current session, then watches it over one connection. Where
+/// that can't be had (an older relay, a network that blocks it) it reads every
+/// 5 s, as it always did before 23 December 2026. It retries with backoff when
+/// the network fails, and treats a rejected token as the end of the pairing.
 public actor RelayTransport: PlaybackTransport {
     public struct Timing: Equatable, Sendable {
         public var pollInterval: TimeInterval
@@ -16,8 +18,19 @@ public actor RelayTransport: PlaybackTransport {
         public var refreshAfterCommand: TimeInterval?
         public var initialBackoff: TimeInterval
         public var maximumBackoff: TimeInterval
+        /// A watched session is read afresh this often, so that anything
+        /// missed can't stay on screen for long.
+        public var watchRenewal: TimeInterval
+        /// After a connection that didn't work, polling carries on this long
+        /// before another try; twice as long each time, up to the maximum.
+        public var watchRetry: TimeInterval
+        public var maximumWatchRetry: TimeInterval
 
-        public init(pollInterval: TimeInterval = 5, claimPollInterval: TimeInterval = 2, refreshAfterCommand: TimeInterval? = 0.7, initialBackoff: TimeInterval = 1, maximumBackoff: TimeInterval = 30) {
+        public init(pollInterval: TimeInterval = 5, claimPollInterval: TimeInterval = 2, refreshAfterCommand: TimeInterval? = 0.7, initialBackoff: TimeInterval = 1, maximumBackoff: TimeInterval = 30,
+                    watchRenewal: TimeInterval = 300, watchRetry: TimeInterval = 30, maximumWatchRetry: TimeInterval = 600) {
+            self.watchRenewal = watchRenewal
+            self.watchRetry = watchRetry
+            self.maximumWatchRetry = maximumWatchRetry
             self.pollInterval = pollInterval
             self.claimPollInterval = claimPollInterval
             self.refreshAfterCommand = refreshAfterCommand
@@ -39,6 +52,11 @@ public actor RelayTransport: PlaybackTransport {
     private let configuration: RelayConfiguration
     private let credentials: any CredentialStore
     private let http: any HTTPSending
+    private let watcher: (any SessionWatching)?
+    /// States heard over the connection. A read that was under way when one
+    /// arrived may be older than it, so it's dropped.
+    private var heard = 0
+    private var isWatching = false
     private let device: @Sendable () -> DeviceIdentity
     private let timing: Timing
     private let now: @Sendable () -> Date
@@ -51,6 +69,7 @@ public actor RelayTransport: PlaybackTransport {
         configuration: RelayConfiguration,
         credentials: any CredentialStore,
         http: any HTTPSending,
+        watcher: (any SessionWatching)? = nil,
         device: @escaping @Sendable () -> DeviceIdentity,
         timing: Timing = Timing(),
         now: @escaping @Sendable () -> Date = { Date() },
@@ -60,6 +79,7 @@ public actor RelayTransport: PlaybackTransport {
         self.configuration = configuration
         self.credentials = credentials
         self.http = http
+        self.watcher = watcher
         self.device = device
         self.timing = timing
         self.now = now
@@ -166,12 +186,23 @@ public actor RelayTransport: PlaybackTransport {
         let client = RelayClient(credential: credential, http: http)
         setConnection(.connecting)
         var failures = 0
+        var watchFailures = 0
+        var watchAgain = Date.distantPast
         while !Task.isCancelled {
             do {
                 let state = try await client.fetchSession()
                 guard !Task.isCancelled else { return }
                 failures = 0
                 apply(state)
+                if let watcher, now() >= watchAgain {
+                    if await watch(client, with: watcher) {
+                        watchFailures = 0
+                        continue // read afresh, and watch again
+                    }
+                    guard !Task.isCancelled else { return }
+                    watchFailures += 1
+                    watchAgain = now().addingTimeInterval(min(timing.watchRetry * pow(2, Double(min(watchFailures, 16) - 1)), timing.maximumWatchRetry))
+                }
                 try await sleep(timing.pollInterval)
             } catch TransportError.pairingRevoked {
                 pairingWasRevoked()
@@ -189,24 +220,55 @@ public actor RelayTransport: PlaybackTransport {
         }
     }
 
+    /// Shows each state as it comes, until the connection ends or is due to be
+    /// renewed. False when it never worked, or broke straight away.
+    private func watch(_ client: RelayClient, with watcher: any SessionWatching) async -> Bool {
+        guard let request = try? client.watchRequest() else { return false }
+        let before = heard
+        let started = now()
+        let (sleep, renewal) = (sleep, timing.watchRenewal)
+        let renewed = await withTaskGroup(of: Bool.self) { group in
+            group.addTask { [weak self] in
+                do {
+                    for try await data in watcher.watch(request) {
+                        let state = try client.sessionState(from: data)
+                        guard !Task.isCancelled else { return false }
+                        await self?.applyWatched(state)
+                    }
+                } catch {}
+                return false
+            }
+            group.addTask { (try? await sleep(renewal)) != nil }
+            let renewed = await group.next() ?? false
+            group.cancelAll()
+            return renewed
+        }
+        isWatching = false
+        return heard > before && (renewed || now().timeIntervalSince(started) >= timing.pollInterval)
+    }
+
+    private func applyWatched(_ state: SessionState) {
+        guard loop != nil, !Task.isCancelled else { return }
+        heard += 1
+        isWatching = true
+        apply(state)
+    }
+
     /// One extra read soon after a command, so the app shows its result
     /// without waiting for the next poll. Foreground only, like the loop.
     private func scheduleRefresh() {
-        guard loop != nil, let delay = timing.refreshAfterCommand, let client = try? makeClient() else { return }
+        // Watched, the result comes by itself.
+        guard !isWatching, loop != nil, let delay = timing.refreshAfterCommand else { return }
         Task { [weak self, sleep] in
             do { try await sleep(delay) } catch { return }
-            guard let state = try? await client.fetchSession() else { return }
-            await self?.applyIfRunning(state)
+            await self?.refreshState()
         }
     }
 
     public func refreshState() async {
+        let before = heard
         guard loop != nil, let client = try? makeClient(), let state = try? await client.fetchSession() else { return }
-        applyIfRunning(state)
-    }
-
-    private func applyIfRunning(_ state: SessionState) {
-        guard loop != nil else { return }
+        guard loop != nil, heard == before else { return }
         apply(state)
     }
 

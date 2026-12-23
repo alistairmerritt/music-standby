@@ -242,7 +242,27 @@ const ACTIVITY_START_GAP_MS = 30_000;
 const ACKS_KEEP = 50;
 const PUSHES_KEEP = 100;
 
+/** Open apps per pairing: one, and room for connections that died unnoticed. */
+const MAX_PHONE_SOCKETS = 4;
+
+/** Kept with a phone's socket through hibernation. */
+interface PhoneSocket {
+  since: number;
+  /** SHA-256 of the state last sent. */
+  sent?: string;
+}
+
+function closeSocket(ws: WebSocket, code: number, reason: string): void {
+  try {
+    ws.close(code, reason);
+  } catch {
+    // already closing
+  }
+}
+
 export class Pairing extends DurableObject<Env> {
+  /** The last telling of the phone, so the next waits for it. */
+  private telling: Promise<void> = Promise.resolve();
   /** Commands waiting for the Mac's ack, by lowercased command id. */
   private waiters = new Map<string, { promise: Promise<CommandAck>; resolve: (ack: CommandAck) => void }>();
   /** Artwork ids asked for since this instance woke, with when. */
@@ -337,6 +357,9 @@ export class Pairing extends DurableObject<Env> {
       if (e instanceof HttpError) return errorResponse(e);
       console.error(`pairing: unhandled ${(e as Error).message}`);
       return errorResponse(new HttpError(500, "internal"));
+    } finally {
+      // Reading changes nothing worth telling.
+      if (request.method !== "GET") await this.tellPhones();
     }
   }
 
@@ -384,6 +407,7 @@ export class Pairing extends DurableObject<Env> {
     // Phone
     if (method === "POST" && path === "/v1/commands") return this.command(request);
     if (method === "GET" && path === "/v1/session") return json(200, await this.sessionState(record));
+    if (path === "/v1/session/socket") return this.acceptPhone(request, hash);
     if (method === "PUT" && path === "/v1/tokens/start") return this.putStartToken(request);
     if (method === "PUT" && path === "/v1/tokens/alert") return this.putAlertToken(request);
     if (method === "DELETE" && path === "/v1/tokens/alert") return this.deleteAlertToken();
@@ -434,6 +458,7 @@ export class Pairing extends DurableObject<Env> {
     record.phone = claim.phone;
     record.phoneTokenHash = await sha256Hex(phoneToken);
     await this.ctx.storage.put("record", record);
+    this.closePhones(); // after the change, so the last phone can't slip back in
     this.sendToMac({ type: "paired", phone: claim.phone });
     console.log(`pairing ${short(record.pairingID)}: paired with a phone`);
     return json(200, { status: "approved", pairingID: record.pairingID, phoneToken, mac: { id: record.mac.id, name: record.mac.name } });
@@ -464,9 +489,71 @@ export class Pairing extends DurableObject<Env> {
     await directory(this.env).removeCodeFor(record.pairingID);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    this.closePhones();
     const why = by === "relay" ? "deleted after its Mac stayed away too long" : `unpaired by the ${by}`;
     console.log(`pairing ${short(record.pairingID)}: ${why}; all credentials revoked`);
     return empty();
+  }
+
+  // MARK: Phone WebSocket
+
+  /**
+   * The app's view of this pairing while it's open (23 December 2026): what
+   * `GET /v1/session` answers, once on connecting and then whenever it
+   * changes. Asking every 5 s took 720 requests an hour from each open app.
+   * The object hibernates in between, so an open app costs nothing while
+   * nothing changes. Nothing is read from the phone here.
+   */
+  private async acceptPhone(request: Request, tokenHash: string): Promise<Response> {
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      throw new HttpError(400, "invalid_request", "expected a WebSocket upgrade");
+    }
+    // One app is open at a time. A few more allow for a connection the phone
+    // lost that hasn't been noticed here; the oldest gives way.
+    const open = this.ctx.getWebSockets("phone").filter((s) => s.readyState === WebSocket.OPEN);
+    const since = (s: WebSocket) => (s.deserializeAttachment() as PhoneSocket | null)?.since ?? 0;
+    for (const old of open.sort((a, b) => since(b) - since(a)).slice(MAX_PHONE_SOCKETS - 1)) closeSocket(old, 4409, "replaced by a newer connection");
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server, ["phone"]);
+    server.serializeAttachment({ since: Date.now() } satisfies PhoneSocket);
+    // Unpaired or replaced while this was connecting.
+    if (!sameHash(tokenHash, (await this.record())?.phoneTokenHash)) closeSocket(server, 4410, "revoked");
+    else await this.tellPhones();
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /**
+   * Sends the state to each open app that hasn't had it. One at a time, each
+   * reading afresh, so a later one can't be overtaken by an earlier.
+   */
+  private tellPhones(): Promise<void> {
+    if (this.ctx.getWebSockets("phone").length === 0) return Promise.resolve();
+    this.telling = this.telling.then(async () => {
+      const record = await this.record();
+      if (!record) return;
+      const state = JSON.stringify(await this.sessionState(record));
+      const hash = await sha256Hex(state);
+      for (const ws of this.ctx.getWebSockets("phone")) {
+        const known = ws.deserializeAttachment() as PhoneSocket | null;
+        if (ws.readyState !== WebSocket.OPEN || known?.sent === hash) continue;
+        try {
+          ws.send(state);
+          ws.serializeAttachment({ since: known?.since ?? 0, sent: hash } satisfies PhoneSocket);
+        } catch {
+          // already closing
+        }
+      }
+    }).catch((e) => console.error(`pairing: couldn't tell the phone: ${(e as Error).message}`));
+    return this.telling;
+  }
+
+  /** A credential that no longer counts loses its open connections with it. */
+  private closePhones(): void {
+    for (const ws of this.ctx.getWebSockets("phone")) closeSocket(ws, 4410, "revoked");
+  }
+
+  private isPhone(ws: WebSocket): boolean {
+    return this.ctx.getTags(ws).includes("phone");
   }
 
   // MARK: Mac WebSocket
@@ -491,11 +578,21 @@ export class Pairing extends DurableObject<Env> {
     await this.ctx.storage.delete(["macDisconnectedAt", "goodbye", "macAway"]);
     await this.ctx.storage.put("macLastSeenAt", Date.now());
     await this.scheduleAlarm();
+    await this.tellPhones();
     console.log(`pairing ${short(record.pairingID)}: Mac connected`);
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
+    if (this.isPhone(ws)) return;
+    try {
+      await this.macSaid(ws, raw);
+    } finally {
+      await this.tellPhones();
+    }
+  }
+
+  private async macSaid(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
     let frame: MacFrame;
     try {
       frame = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw));
@@ -573,6 +670,7 @@ export class Pairing extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    if (this.isPhone(ws)) return;
     const others = this.ctx.getWebSockets("mac").filter((s) => s !== ws && s.readyState === WebSocket.OPEN);
     if (others.length > 0 || code === 4409) return;
     const said = await this.ctx.storage.get<boolean>("goodbye");
@@ -586,6 +684,7 @@ export class Pairing extends DurableObject<Env> {
     await this.ctx.storage.put("macLastSeenAt", Date.now());
     await this.scheduleAlarm(ws);
     console.log(`pairing: Mac disconnected (${code})${said ? " after goodbye" : ""}`);
+    await this.tellPhones();
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
@@ -602,6 +701,8 @@ export class Pairing extends DurableObject<Env> {
     const previous = await this.ctx.storage.get<PlaybackMessage>("playback");
     if (previous && message.revision < previous.revision) return; // stale (PROTOCOL.md §4)
     await this.ctx.storage.put("playback", message);
+    // An open app hears now, not after the pushes to Apple below.
+    void this.tellPhones();
 
     const art = message.track?.artworkID;
     if (art && ARTWORK_ID.test(art) && !this.requested.has(art) && !(await this.ctx.storage.get(`art:${art}`))) {
@@ -1610,6 +1711,11 @@ export class Pairing extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    await this.onAlarm();
+    await this.tellPhones();
+  }
+
+  private async onAlarm(): Promise<void> {
     const now = Date.now();
     const abandonedAt = await this.abandonedAt();
     if (abandonedAt !== undefined && now >= abandonedAt) {
