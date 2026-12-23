@@ -184,7 +184,13 @@ interface RecordedPush {
 }
 
 const ARTWORK_MAX_BYTES = 1024 * 1024;
-const ARTWORK_KEEP = 64;
+/**
+ * Covers kept for each Mac: enough for skipping back and forth. The phone keeps
+ * its own, and one that's gone is asked for again when its song plays. It was
+ * 64, about 6 MB for every Mac ever paired: the free plan's 5 GB would have
+ * been full at some 800 of them (24 December 2026).
+ */
+const ARTWORK_KEEP = 16;
 /**
  * A GET for artwork the Mac was asked for this recently waits for the upload
  * instead of answering 404 at once. The phone learns an artwork id from the
@@ -265,7 +271,7 @@ export class Pairing extends DurableObject<Env> {
   /** The last telling of the phone, so the next waits for it. */
   private telling: Promise<void> = Promise.resolve();
   /** Commands waiting for the Mac's ack, by lowercased command id. */
-  private waiters = new Map<string, { promise: Promise<CommandAck>; resolve: (ack: CommandAck) => void }>();
+  private waiters = new Map<string, { promise: Promise<CommandAck>; resolve: (ack: CommandAck) => void; forget: ReturnType<typeof setTimeout> }>();
   /** Artwork ids asked for since this instance woke, with when. */
   private requested = new Map<string, number>();
   /** Artwork GETs waiting for the Mac's upload, by artwork id. */
@@ -717,6 +723,7 @@ export class Pairing extends DurableObject<Env> {
       await this.startSessionIfPlaying(message);
       return;
     }
+    const before = JSON.stringify(session);
     // Stopped, quit or a new listening session: the same session, updated.
     const restarted = state === "playing" && session.pausedSince !== undefined && Date.now() - session.pausedSince >= this.remindAfter;
     session.listeningSessionID = message.listeningSessionID ?? session.listeningSessionID;
@@ -728,7 +735,7 @@ export class Pairing extends DurableObject<Env> {
     if (message.track) session.lastTrack = message.track;
     const wasAway = session.macAway === true;
     delete session.macAway;
-    await this.ctx.storage.put("session", session);
+    if (JSON.stringify(session) !== before) await this.ctx.storage.put("session", session);
     if (wasAway || message.revision > session.pushedRevision) await this.pushUpdate(session, message);
     // The push can find the player's token dead (iOS dropped the player, as
     // when Apple Music here has had the Lock Screen for hours), which ends the
@@ -1019,8 +1026,9 @@ export class Pairing extends DurableObject<Env> {
 
     let resolve!: (ack: CommandAck) => void;
     const promise = new Promise<CommandAck>((r) => (resolve = r));
-    this.waiters.set(id, { promise, resolve });
-    setTimeout(() => this.waiters.delete(id), 30_000);
+    // For a Mac that never answers. Cleared by its answer: a timer pending keeps
+    // this object from hibernating, and each command was charged as 30 s of it.
+    this.waiters.set(id, { promise, resolve, forget: setTimeout(() => this.waiters.delete(id), 30_000) });
     this.send(mac, { type: "command", command });
     console.log(`${session ? `session ${short(session.sessionID)}` : "no session"}: command ${command.kind} sent to the Mac${body.sessionID === undefined ? " (no session named)" : ""}`);
     return this.awaitAck(promise);
@@ -1043,8 +1051,12 @@ export class Pairing extends DurableObject<Env> {
       acks.push([id, ack]);
       await this.ctx.storage.put("acks", acks.slice(-ACKS_KEEP));
     }
-    this.waiters.get(id)?.resolve(ack);
-    this.waiters.delete(id);
+    const waiter = this.waiters.get(id);
+    if (waiter) {
+      clearTimeout(waiter.forget);
+      waiter.resolve(ack);
+      this.waiters.delete(id);
+    }
     console.log(`command ${short(id)}: ${ack.accepted ? "accepted" : `rejected (${ack.error?.code ?? "?"})`}`);
   }
 
@@ -1527,7 +1539,12 @@ export class Pairing extends DurableObject<Env> {
     await this.ctx.storage.put(`art:${artworkID}`, { contentType, data } satisfies StoredArtwork);
     const index = ((await this.ctx.storage.get<string[]>("artIndex")) ?? []).filter((id) => id !== artworkID);
     index.push(artworkID);
-    while (index.length > ARTWORK_KEEP) await this.ctx.storage.delete(`art:${index.shift()!}`);
+    while (index.length > ARTWORK_KEEP) {
+      const gone = index.shift()!;
+      await this.ctx.storage.delete(`art:${gone}`);
+      // To be asked for again, should its song come back.
+      this.requested.delete(gone);
+    }
     await this.ctx.storage.put("artIndex", index);
     this.releaseArtworkWaiters(artworkID);
     return json(201, { artworkID, contentType, byteCount: data.byteLength });
@@ -1799,7 +1816,9 @@ export class Pairing extends DurableObject<Env> {
       await this.ctx.storage.deleteAlarm();
       return;
     }
-    await this.ctx.storage.setAlarm(Math.min(...deadlines));
+    // Setting one is charged as a row written, reading it a thousandth of that; most changes leave it where it was.
+    const due = Math.min(...deadlines);
+    if ((await this.ctx.storage.getAlarm()) !== due) await this.ctx.storage.setAlarm(due);
   }
 
   // MARK: Helpers

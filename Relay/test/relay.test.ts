@@ -1,5 +1,5 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MacSocket,
   call,
@@ -635,6 +635,44 @@ describe("artwork follow-up", () => {
     await new Promise((r) => setTimeout(r, 900));
     const sent = (await pushes(phoneToken)).slice(before);
     expect(sent.map((p) => p.payload.aps.attributes.revision)).toEqual([withArt.revision, next.revision]);
+  });
+
+  describe("what the relay is charged for (24 December 2026)", () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const cover = (n: number) => n.toString(16).padStart(64, "0");
+    const upload = (macToken: string, id: string) => call("PUT", `/v1/artwork/${id}`, { token: macToken, raw: jpeg, headers: { "Content-Type": "image/jpeg" } });
+
+    it("keeps 16 covers, and asks again for one that's gone when its song comes back", async () => {
+      const { mac, macToken, phoneToken, pairingID } = await playingSetup();
+      const song = (n: number) => playback({ track: { id: `pid:C-${n}`, title: `Song ${n}`, artist: "A", album: "B", duration: 200, artworkID: cover(n) } });
+      mac.send({ type: "state", message: song(1) });
+      expect((await mac.next("artwork-request")).artworkID).toBe(cover(1));
+      for (let n = 1; n <= 17; n++) expect((await upload(macToken, cover(n))).status).toBe(201);
+      const kept = (n: number) => call("GET", `/v1/artwork/${pairingID}/${cover(n)}`, { token: phoneToken });
+      expect((await kept(2)).status).toBe(200);
+      expect((await kept(17)).status).toBe(200);
+      const back = song(1);
+      mac.send({ type: "state", message: back });
+      expect((await mac.next("artwork-request")).artworkID).toBe(cover(1));
+    });
+
+    it("leaves no timer running once the Mac has answered a command", async () => {
+      const { mac, phoneToken } = await playingSetup();
+      const started = vi.spyOn(globalThis, "setTimeout"), cleared = vi.spyOn(globalThis, "clearTimeout");
+      try {
+        const id = crypto.randomUUID();
+        const answer = call("POST", "/v1/commands", { token: phoneToken, headers: { "Idempotency-Key": id }, body: { command: { id, kind: "pause", issuedAt: new Date().toISOString() } } });
+        await mac.next("command");
+        mac.send({ type: "ack", ack: { commandID: id, accepted: true, revision: 1 } });
+        expect((await answer).status).toBe(200);
+        const long = started.mock.calls.map(([, ms], i) => ({ ms, timer: started.mock.results[i].value })).filter(({ ms }) => ms === 30_000);
+        expect(long).toHaveLength(1);
+        expect(cleared.mock.calls.map(([t]) => t)).toContain(long[0].timer);
+      } finally {
+        started.mockRestore();
+        cleared.mockRestore();
+      }
+    });
   });
 
   describe("after the phone downloads the artwork", () => {
