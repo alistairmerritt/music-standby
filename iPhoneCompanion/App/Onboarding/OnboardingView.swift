@@ -586,7 +586,7 @@ private struct ContinueIntroScene: View {
             if noSubscription {
                 PrimaryButton("Done") { flow.finish() }
             } else {
-                PrimaryButton("Set Up Continue Listening") { flow.go(.continueMusic) }
+                PrimaryButton("Set Up Continue Listening") { flow.goOn(to: .continueMusic, model) }
                 SecondaryButton("Maybe Later") { flow.finish() }
             }
         }
@@ -624,7 +624,8 @@ private struct ContinueMusicScene: View {
                 }
             }
         } actions: {
-            EmptyView()
+            // Here again with Back.
+            if connected { PrimaryButton("Continue") { flow.goOn(to: .continueMusic, model) } }
         }
         .task {
             // Both halves of the step in turn: the menu item, then where the code goes.

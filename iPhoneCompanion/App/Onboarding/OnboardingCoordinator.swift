@@ -101,6 +101,13 @@ final class OnboardingCoordinator {
         if next == .success { progress.markPlayerShown() }
     }
 
+    /// On to a step, or past it when what it asks for is done already. `update`
+    /// moves on only when something changes: with Music connected before setup,
+    /// as on a second device, the Music step stayed for good (24 December 2026).
+    func goOn(to step: OnboardingRoute, _ model: AppModel) {
+        go(Onboarding.advance(step, with: facts(for: model)))
+    }
+
     func back() {
         guard let route else { return }
         switch route {
@@ -129,9 +136,9 @@ final class OnboardingCoordinator {
     }
 
     /// From Home's rows: carry on with the player, or set up Continue Listening.
-    func resume(_ at: OnboardingRoute) {
+    func resume(_ at: OnboardingRoute, _ model: AppModel) {
         resumed = at == .play
-        go(at)
+        if at == .play { go(at) } else { goOn(to: at, model) }
     }
 
     /// After unpairing or leaving the demo: wherever a launch would start.

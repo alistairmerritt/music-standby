@@ -941,7 +941,7 @@ struct HomeView: View {
     private func continueArea(for device: ListeningDevice?) -> some View {
         ContinueListeningArea(runner: runner, listening: listening, device: device, macIsLive: isLive, macAwayReason: macAwayReason,
                               macAway: macAway, status: continueListening, allowAppleMusic: allowAppleMusic,
-                              setUp: { onboarding.resume(.continueMusic) },
+                              setUp: { onboarding.resume(.continueMusic, model) },
                               openInMusic: { device in
                                   // The song of the session the button is under, as its title's link.
                                   await (device == .mac ? macLinks : phoneLinks).openInAppleMusic(with: openURL)
@@ -1221,7 +1221,7 @@ struct HomeView: View {
     private var finishSetupBanner: some View {
         Notice(symbol: "checklist", title: "Finish setting up",
                text: "Play something on \(model.pairedMac?.name ?? "your Mac"). Your music shows up here and on your Lock Screen once it’s playing.",
-               button: "Continue") { onboarding.resume(.play) }
+               button: "Continue") { onboarding.resume(.play, model) }
     }
 }
 

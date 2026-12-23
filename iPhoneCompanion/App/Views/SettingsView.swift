@@ -452,7 +452,7 @@ struct ContinueListeningSettingsPage: View {
                 Section {
                     LabeledContent("Status", value: status.title)
                     if status == .setUpOnMac || status == .reconnectOnMac {
-                        Button("Set Up Continue Listening") { onboarding.resume(.continueMusic) }
+                        Button("Set Up Continue Listening") { onboarding.resume(.continueMusic, model) }
                     }
                     if case .allowAppleMusic(let canAsk) = status {
                         Button(canAsk ? "Allow Apple Music Access" : "Open Settings") {
