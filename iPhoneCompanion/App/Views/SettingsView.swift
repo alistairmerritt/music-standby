@@ -46,6 +46,9 @@ struct SettingsView: View {
                 ExternalRow(title: "Setup Guide", url: URL(string: "https://madewithmerritt.com/second-chair/getting-started/")!,
                             hint: "Opens the guide in Safari.")
                 NavigationLink("Diagnostics") { DiagnosticsView() }
+                // App Review Guideline 5.1.1(i): the policy is within the app too.
+                ExternalRow(title: "Privacy Policy", url: URL(string: "https://madewithmerritt.com/privacy/#second-chair")!,
+                            hint: "Opens the policy in Safari.")
             } header: {
                 Text("Help")
             } footer: {
