@@ -139,7 +139,7 @@ private final class Wire: @unchecked Sendable {
     func exchange(_ bytes: Data, maxBytes: Int?, timeout: TimeInterval) async throws -> HTTPResponseReader {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                queue.async {
+                queue.async { [self] in
                     self.answer = continuation
                     self.reader = HTTPResponseReader(maxBytes: maxBytes)
                     self.lastProgress = .now()

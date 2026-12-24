@@ -684,13 +684,12 @@ struct Harness {
         await h.play()
         await h.transport.emit(.playback(message(revision: 2, state: .paused)))
         await eventually("paused") { h.model.attributes?.isPlaying == false }
-        var phonePlays = true
-        h.model.phonePlaysMusic = { phonePlays }
+        h.model.phonePlaysMusic = { true }
         let before = h.controller.primaryRequests
         #expect(await h.model.sceneDidBecomeActive() == .deferredToPhone)
         #expect(h.controller.primaryRequests == before, "the phone's music keeps it")
         #expect(h.controller.isActive, "the session stays, and still updates")
-        phonePlays = false
+        h.model.phonePlaysMusic = { false }
         #expect(await h.model.sceneDidBecomeActive() == .requested(refused: nil))
         #expect(h.controller.primaryRequests == before + 1, "a paused phone: Second Chair asks, as before")
     }

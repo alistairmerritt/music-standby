@@ -676,7 +676,7 @@ public struct Handover {
         // Playing or paused here: a paused song is still the phone's to hand on.
         guard let here = player.nowPlaying(), let catalogID = here.catalogID else { return .nothingPlayingHere }
         if let expected, !here.isSong(expected) {
-            record("Send back to Mac: Apple Music here has moved on from \(expected.title) to \(here.title); nothing moved")
+            record("Send back to Mac: Apple Music here has moved on from \(expected.title) to \(here.title ?? "another song"); nothing moved")
             return .songChanged
         }
         if !replacing.allowed, macAway() == nil, let mac = latest(), mac.state == .playing, let theirs = mac.track,

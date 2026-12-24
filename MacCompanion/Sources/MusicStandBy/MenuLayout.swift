@@ -656,7 +656,7 @@ private struct StatusFooter: View {
 
     private var gear: some View {
         Menu {
-            Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin }, set: actions.setLaunchAtLogin))
+            Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin }, set: { actions.setLaunchAtLogin($0) }))
             Divider()
             Text(model.phonePaired ? "iPhone: Paired" : "iPhone: Not Paired")
             if model.hasRelay {

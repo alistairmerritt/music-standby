@@ -840,9 +840,9 @@ struct HomeView: View {
     @ViewBuilder private func landscapeLibraryButton(diameter: CGFloat) -> some View {
         let actions = phoneLeads ? phoneSongActions : songActions
         if let trackID = phoneLeads ? phoneAttributes?.track?.id : (isLive ? attributes?.track?.id : nil) {
-            LibraryButton(state: actions.libraryControl(for: trackID), circle: diameter) {
+            LibraryButton(state: actions.libraryControl(for: trackID), action: {
                 Task { await actions.addToLibrary(expecting: trackID) }
-            }
+            }, circle: diameter)
         }
     }
 

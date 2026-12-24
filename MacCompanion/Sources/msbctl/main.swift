@@ -295,11 +295,11 @@ case "watch":
                 case "shuffle":   // a kind this build doesn't know
                     await mock.simulateJSON(Data(#"{"type":"command","command":{"id":"\#(UUID().uuidString)","kind":"shuffle"}}"#.utf8))
                 case let w where w.hasPrefix("seek "):
-                    if let seconds = Double(w.dropFirst(5)) { await mock.simulate(.seek(to: seconds)) }
+                    if let seconds = Double(w.dropFirst(5)) { _ = await mock.simulate(.seek(to: seconds)) }
                 case let w where w.hasPrefix("volume "):
-                    if let level = Double(w.dropFirst(7)) { await mock.simulate(.setVolume(level / 100)) }
+                    if let level = Double(w.dropFirst(7)) { _ = await mock.simulate(.setVolume(level / 100)) }
                 case let w where w.hasPrefix("output "):
-                    await mock.simulate(.selectOutput(String(line.trimmingCharacters(in: .whitespaces).dropFirst(7))))
+                    _ = await mock.simulate(.selectOutput(String(line.trimmingCharacters(in: .whitespaces).dropFirst(7))))
                 case "read":
                     await companion.refresh()
                 case "drop":

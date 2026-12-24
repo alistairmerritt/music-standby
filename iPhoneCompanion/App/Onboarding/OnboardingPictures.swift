@@ -129,7 +129,7 @@ struct NowPlayingPicture: View {
                 HStack {
                     Text(Duration.seconds(elapsed), format: .time(pattern: .minuteSecond))
                     Spacer()
-                    Text("−") + Text(Duration.seconds(max(0, duration - elapsed)), format: .time(pattern: .minuteSecond))
+                    Text("−\(Text(Duration.seconds(max(0, duration - elapsed)), format: .time(pattern: .minuteSecond)))")
                 }
                 .font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.6))
             }

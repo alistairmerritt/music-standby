@@ -133,7 +133,9 @@ struct HandoffBackgroundRipple: ViewModifier {
     private let moment = HandoffMoment.shared
 
     func body(content: Content) -> some View {
-        content
+        // A copy: the effect is worked out off the main actor.
+        let reduceMotion = reduceMotion
+        return content
             .keyframeAnimator(initialValue: 0.0, trigger: moment.landings) { view, progress in
                 view.visualEffect { view, proxy in
                     view.layerEffect(
@@ -221,7 +223,7 @@ struct HandoffArtwork<Content: View>: View {
 
     var body: some View {
         content()
-            .keyframeAnimator(initialValue: 1.0, trigger: moment.landings) { view, scale in
+            .keyframeAnimator(initialValue: 1.0, trigger: moment.landings) { [reduceMotion] view, scale in
                 view.scaleEffect(reduceMotion ? 1 : scale)
             } keyframes: { _ in
                 LinearKeyframe(1.0, duration: 0.15)
