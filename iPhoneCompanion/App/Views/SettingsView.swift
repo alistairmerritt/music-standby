@@ -470,12 +470,12 @@ struct ContinueListeningSettingsPage: View {
                           isSelected: libraryPreference == .ask) { libraryPreference = .ask }
                 ChoiceRow(title: "Add to Library", detail: "Add the playlist or album, so your Mac can play it in order.",
                           isSelected: libraryPreference == .add) { libraryPreference = .add }
-                ChoiceRow(title: "Play Song Station", detail: "Play a station based on the song instead.",
+                ChoiceRow(title: "Don’t Add", detail: "Continue with the song. Its own album plays next.",
                           isSelected: libraryPreference == .station) { libraryPreference = .station }
             } header: {
                 Text("When Continuing on Mac")
             } footer: {
-                Text("Your Mac can play a playlist or album in order only if it’s in your library. Shortcuts and widgets play a song station when Ask Every Time is selected.")
+                Text("Your Mac can play a playlist or album in order only if it’s in your library. Shortcuts and widgets don’t add anything when Ask Every Time is selected.")
             }
         }
         .navigationTitle("Continue Listening")

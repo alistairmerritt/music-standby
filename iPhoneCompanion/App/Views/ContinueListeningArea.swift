@@ -573,7 +573,6 @@ struct ContinueListeningArea: View {
         let stillHere = player.nowPlaying()?.isPlaying == true ? " Music is still playing on your \(ThisDevice.name)." : ""
         if [.cancelled, .needsLibraryChoice, .libraryAddFailed].contains(outcome) { runner.stoppedQuietly = true }
         return switch outcome {
-        case .sentAsStation: .init(text: "Your Mac is playing the station, which started with another song.", isFailure: false)
         // Only the song that moved pauses (14 December 2026).
         case .sentKeptHere: .init(text: SendBackOutcome.keptHereMessage, isFailure: false)
         case .macPlaysOther: .init(text: SendBackOutcome.macPlaysOtherMessage + stillHere, isFailure: true)

@@ -18,7 +18,7 @@ import CompanionCore
 /// (ITMS-90626, seen on the iPhone app), so this one avoids them too.
 struct ContinueFromPhoneIntent: AppIntent {
     static let title: LocalizedStringResource = "Continue from iPhone"
-    static let description: IntentDescription? = IntentDescription("Brings the music playing on your phone to this computer, from the same point, and pauses it on the phone. The phone has to be playing a song from this computer’s queue, as it is after continuing on the phone. When a playlist or album isn’t in your library, automated handoffs use the song’s station unless you’ve chosen Add to Library in Settings. Gives back whether it has continued here, or is waiting for you to answer on your phone.", resultValueName: "Continue Result")
+    static let description: IntentDescription? = IntentDescription("Brings the music playing on your phone to this computer, from the same point, and pauses it on the phone. A playlist or album that isn’t in your library is only added if you’ve chosen Add to Library in Settings. Gives back whether it has continued here, or is waiting for you to answer on your phone.", resultValueName: "Continue Result")
 
     @Dependency private var companion: Companion
 

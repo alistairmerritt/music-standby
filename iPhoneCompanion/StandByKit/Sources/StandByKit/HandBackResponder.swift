@@ -80,7 +80,7 @@ public final class HandBackResponder {
     static func status(for outcome: SendBackOutcome) -> HandBackStatus {
         switch outcome {
         // The Mac plays it; Apple Music here, if it moved on meanwhile, plays on.
-        case .sentBack, .sentAsStation, .sentKeptHere: .done
+        case .sentBack, .sentKeptHere: .done
         case .nothingPlayingHere: .nothingPlaying
         // Another hand-over was running (14 December 2026): the Mac's
         // dialog says it didn't work, as the wire has no word for busy.

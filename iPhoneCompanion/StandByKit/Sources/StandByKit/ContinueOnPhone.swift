@@ -240,9 +240,6 @@ public enum SendBackOutcome: Equatable, Sendable {
     case sentBack
     /// Apple Music here has no song with a catalogue ID loaded.
     case nothingPlayingHere
-    /// The song wasn't in the Mac's queue, so the Mac plays its station,
-    /// which started with another song. Apple Music here is paused.
-    case sentAsStation
     /// The Mac refused a step, or couldn't be reached. Apple Music here carries on.
     case macRefused
     /// The Mac didn't get to the song in time. Apple Music here carries on.
@@ -261,10 +258,10 @@ public enum SendBackOutcome: Equatable, Sendable {
     /// Apple Music here no longer has the song the person was shown
     /// (`expecting`). Nothing moved.
     case songChanged
-    /// Playing on the Mac (the song, or with `asStation` its station), but
+    /// Playing on the Mac, but
     /// Apple Music here had moved on to another song of the person's own by
     /// then, so it wasn't paused (14 December 2026).
-    case sentKeptHere(asStation: Bool)
+    case sentKeptHere
     /// The Mac plays a song that is neither this one nor its station, as
     /// when its own queue moved on: not what was asked. Apple Music here
     /// carries on (14 December 2026).

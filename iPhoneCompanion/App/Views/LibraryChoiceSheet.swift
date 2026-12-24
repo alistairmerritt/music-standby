@@ -14,7 +14,7 @@ struct LibraryChoiceSheet: View {
     static let title = "Add to your library?"
     static let message = "To continue this playlist or album on your Mac, Second Chair may need to add it to your Apple Music library. Anything added stays there until you remove it."
     static let failedTitle = "Couldn’t add it to your library"
-    static let failedMessage = "Second Chair couldn’t add this playlist or album to your Apple Music library. Try again, or continue with a station based on the current song."
+    static let failedMessage = "Second Chair couldn’t add this playlist or album to your Apple Music library. Try again, or continue with the song without adding anything."
 
     private var failed: Bool { prompt.question.addFailed }
 
@@ -49,7 +49,7 @@ struct LibraryChoiceSheet: View {
                 Button {
                     finish(.station(remember: remember && !failed))
                 } label: {
-                    Text("Play Song Station Instead").frame(maxWidth: .infinity, minHeight: 34)
+                    Text("Continue Without Adding").frame(maxWidth: .infinity, minHeight: 34)
                 }
                 .buttonStyle(.bordered)
                 Button("Cancel", role: .cancel) { finish(.cancel) }

@@ -139,7 +139,7 @@ import StandByProtocol
         // The person picks Allotment here while the Mac starts.
         mac.onSend = { if $0.kind == .playStation { phone.current = Self.allotmentHere } }
         let outcome = await mac.handover(memory: memory).sendBackToMac(with: phone)
-        #expect(outcome == .sentKeptHere(asStation: false), "on the Mac, and said so")
+        #expect(outcome == .sentKeptHere, "on the Mac, and said so")
         #expect(phone.pauses == 0, "Allotment plays on")
     }
 
@@ -148,7 +148,7 @@ import StandByProtocol
         let phone = FakePhoneMusic()
         phone.current = Self.here(playing: false)
         mac.onSend = { if $0.kind == .playStation { phone.current = Self.allotmentHere } }
-        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone) == .sentKeptHere(asStation: false))
+        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone) == .sentKeptHere)
         #expect(phone.pauses == 0)
         // Nor does the Mac take Allotment's point: it starts where the song was.
         #expect(mac.sent.first?.positionIsPaused == true)
@@ -187,19 +187,22 @@ import StandByProtocol
         let phone = FakePhoneMusic()
         phone.current = Self.here()
         mac.onSend = { if $0.kind == .play { phone.current = Self.allotmentHere } }
-        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone) == .sentKeptHere(asStation: false))
+        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone) == .sentKeptHere)
         #expect(mac.sent.map(\.kind) == [.next, .seek, .play])
         #expect(phone.pauses == 0)
     }
 
     // MARK: 3. The destination plays what was asked
 
-    @Test func aStationStartingOnAnotherSongStillCounts() async {
+    /// An older Mac app plays the song's station, which can begin with
+    /// another song: never a hand-over, and not left playing over this one.
+    @Test func aStationStartingOnAnotherSongIsNotTheSong() async {
         let mac = macTakingTheStation(startsWith: "1000000555", title: "First Light")
         let phone = FakePhoneMusic()
         phone.current = Self.here()
-        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone) == .sentAsStation)
-        #expect(phone.pauses == 1, "the station fallback, as before")
+        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone) == .macRefused)
+        #expect(phone.pauses == 0, "Ticket Hall plays on here")
+        #expect(mac.sent.map(\.kind) == [.playStation, .pause])
     }
 
     @Test func theMacsOwnQueueMovingOnIsNotTakenForTheStation() async {
@@ -383,7 +386,7 @@ import StandByProtocol
     // MARK: Reports
 
     @Test func theMacsRequestCountsAnIPhoneThatPlaysOnAsDone() {
-        #expect(HandBackResponder.status(for: .sentKeptHere(asStation: true)) == .done)
+        #expect(HandBackResponder.status(for: .sentKeptHere) == .done)
         #expect(HandBackResponder.status(for: .macPlaysOther) == .failed)
     }
 }

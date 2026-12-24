@@ -1,0 +1,307 @@
+import Foundation
+
+/// An Apple Music album, in the order Music plays it: what's needed to start
+/// one of its songs on a Mac whose library doesn't have it.
+public struct CatalogAlbum: Equatable, Sendable {
+    public struct Song: Equatable, Sendable {
+        public var catalogID: String
+        public var title: String
+        public var duration: TimeInterval
+
+        public init(catalogID: String, title: String, duration: TimeInterval) {
+            self.catalogID = catalogID
+            self.title = title
+            self.duration = duration
+        }
+    }
+
+    /// The catalogue's album ID: digits only.
+    public var id: String
+    public var songs: [Song]
+
+    public init(id: String, songs: [Song]) {
+        self.id = id
+        self.songs = songs
+    }
+}
+
+public protocol CatalogAlbumLookup: Sendable {
+    /// The album this song belongs to. Nil when the catalogue doesn't have
+    /// the song here, or didn't answer.
+    func album(withSong catalogID: String) async -> CatalogAlbum?
+}
+
+/// Apple's public lookup, as `ITunesCatalogIDs` uses its search: the song, for
+/// its album, then the album's songs. It sends the song's ID and nothing else.
+public struct ITunesCatalogAlbums: CatalogAlbumLookup {
+    private let country: String
+    private let fetch: @Sendable (URL) async throws -> Data
+
+    public init(country: String = Locale.current.region?.identifier ?? "US", fetch: (@Sendable (URL) async throws -> Data)? = nil) {
+        self.country = country
+        if let fetch {
+            self.fetch = fetch
+        } else {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 4
+            configuration.waitsForConnectivity = false
+            let session = URLSession(configuration: configuration)
+            self.fetch = { url in
+                let (data, response) = try await session.data(from: url)
+                try ITunesCatalogArtwork.check(response)
+                return data
+            }
+        }
+    }
+
+    private struct Answer: Decodable {
+        struct Row: Decodable {
+            var wrapperType: String?
+            var kind: String?
+            var trackId: Int?
+            var collectionId: Int?
+            var trackName: String?
+            var trackTimeMillis: Int?
+            var discNumber: Int?
+            var trackNumber: Int?
+            var isStreamable: Bool?
+        }
+        var results: [Row]
+    }
+
+    public func album(withSong catalogID: String) async -> CatalogAlbum? {
+        guard Self.isID(catalogID),
+              let song = await rows(id: catalogID, songs: false)?.first(where: { $0.trackId.map(String.init) == catalogID }),
+              let albumID = song.collectionId, let rows = await rows(id: String(albumID), songs: true) else { return nil }
+        let songs = rows.filter { $0.wrapperType == "track" && $0.kind == "song" && $0.isStreamable != false && $0.trackId != nil }
+            .sorted { ($0.discNumber ?? 1, $0.trackNumber ?? 0) < ($1.discNumber ?? 1, $1.trackNumber ?? 0) }
+            .map { CatalogAlbum.Song(catalogID: String($0.trackId!), title: $0.trackName ?? "", duration: Double($0.trackTimeMillis ?? 0) / 1000) }
+        guard songs.contains(where: { $0.catalogID == catalogID }) else { return nil }
+        return CatalogAlbum(id: String(albumID), songs: songs)
+    }
+
+    private func rows(id: String, songs: Bool) async -> [Answer.Row]? {
+        guard let region = country.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let url = URL(string: "https://itunes.apple.com/lookup?id=\(id)\(songs ? "&entity=song&limit=200" : "")&country=\(region)"),
+              let data = try? await fetch(url) else { return nil }
+        return try? JSONDecoder().decode(Answer.self, from: data).results
+    }
+
+    static func isID(_ text: String) -> Bool {
+        !text.isEmpty && text.count <= 20 && text.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+}
+
+/// Starts one exact Apple Music song that isn't in the library (24 December
+/// 2026).
+///
+/// Music has no command for it: AppleScript plays library songs only, and a
+/// song's link only shows it. Its station was used instead, and started with
+/// another song about half the time. But with nothing loaded (after `stop`),
+/// Music's `play` plays the page it shows. So: stop, open the song's album,
+/// play, and pause at once, which leaves the album's first song at 0:00
+/// without a sound; then go to the song, check that it is the song, play it,
+/// and move to the phone's point.
+///
+/// The album is Music's queue afterwards, so it carries on from the song.
+/// Whatever can't be confirmed is stopped, never left playing.
+struct CatalogStart {
+    enum Outcome: Equatable, Sendable {
+        /// Playing the song asked for, from the point asked for.
+        case playing(steps: Int)
+        /// Music was stopped: it didn't get to the song. Never another song.
+        case failed(String)
+        /// Someone chose something else meanwhile.
+        case cancelled
+    }
+
+    let controller: MusicController
+    /// Goes straight to a song in Up Next; without it, one song at a time.
+    let queue: (any MusicRemoteQueueing)?
+    /// When to give up, before the phone does.
+    let deadline: Date
+    var now: @Sendable () -> Date = { Date() }
+    var poll: Duration = .milliseconds(60)
+    /// Each step as it happens, for the log: never a name.
+    var trace: @Sendable (String) -> Void = { _ in }
+    /// Music ignores `play` until the page is ready (0.5 to 4 s measured).
+    var playAgainAfter: TimeInterval = 0.5
+    /// How long one skip may take to show (0.4 to 0.8 s measured).
+    var stepWait: TimeInterval = 4
+
+    /// How long to try: the phone waits 15 s from when it asked.
+    static let allowance: TimeInterval = 13
+
+    /// How long a seek must hold to count.
+    var holdsFor: TimeInterval = 0.8
+
+    /// Songs one at a time takes too long past this many.
+    static let stepsAtMost = 10
+
+    static func albumURL(id: String, region: String? = Locale.current.region?.identifier) -> String? {
+        guard ITunesCatalogAlbums.isID(id) else { return nil }
+        let storefront = (region ?? "us").lowercased().filter { $0.isASCII && $0.isLetter }
+        return "music://music.apple.com/\(storefront.count == 2 ? storefront : "us")/album/\(id)"
+    }
+
+    /// Whether it's worth stopping what's loaded for: false when the song is
+    /// too far into its album to be reached in time.
+    static func canReach(_ index: Int, connected: Bool) -> Bool {
+        connected ? index < PlaybackReach.jump : index <= stepsAtMost
+    }
+
+    private enum PlaybackReach { static let jump = 200 }
+
+    func start(_ catalogID: String, title: String?, in album: CatalogAlbum, position: @escaping @Sendable () -> TimeInterval) async -> Outcome {
+        guard let index = album.songs.firstIndex(where: { $0.catalogID == catalogID }), let url = Self.albumURL(id: album.id) else {
+            return .failed("the song isn't in its album's list")
+        }
+        let wanted = album.songs[index]
+        let titles = [wanted.title, title].compactMap { $0 }
+
+        // Nothing loaded, or `play` would resume that instead of the page.
+        guard await controller.perform(.stop) == .performed else { return .failed("Music didn't stop") }
+        guard await wait(until: { $0.state == .stopped || $0.track == nil }, for: 2) != nil else { return await giveUp("Music didn't stop") }
+        trace("stopped")
+        _ = await controller.setShuffle(false)
+        guard case .performed = await controller.openLocation(url) else { return await giveUp("Music didn't open the album") }
+
+        // The album's first song, paused before it makes a sound. `play` can
+        // come while Music still shows the page before this one, and plays
+        // that: unload it and ask again.
+        let inAlbum = { (track: MusicTrack) in
+            Self.isSong(track, titles: titles, duration: wanted.duration)
+                || album.songs.contains { Self.isSong(track, titles: [$0.title], duration: $0.duration) }
+        }
+        var askedAt = Date.distantPast
+        var first: MusicTrack?
+        while first == nil {
+            if let end = over() { return await giveUp(end) }
+            if now().timeIntervalSince(askedAt) >= playAgainAfter {
+                _ = await controller.perform(.play)
+                askedAt = now()
+            }
+            if let track = await controller.snapshot().track {
+                _ = await controller.perform(.pause)
+                if inAlbum(track) { first = track; break }
+                _ = await controller.perform(.stop)
+                askedAt = now()
+            }
+            try? await Task.sleep(for: poll)
+        }
+        guard let first else { return await giveUp("Music didn't start the album") }
+
+        trace("the album is loaded")
+        var steps = 0
+        // Songs before it that can't be told from it: an album can have the
+        // same recording twice.
+        var alike = album.songs[..<index].filter { song in
+            titles.contains { ITunesCatalogArtwork.normalized($0) == ITunesCatalogArtwork.normalized(song.title) }
+                && abs(song.duration - wanted.duration) <= ITunesCatalogArtwork.durationTolerance
+        }.count
+        let isWanted = { (track: MusicTrack) in
+            guard Self.isSong(track, titles: titles, duration: wanted.duration) else { return false }
+            if alike > 0 { alike -= 1; return false }
+            return true
+        }
+        let there = { (read: MusicSnapshot) in read.track.map { Self.isSong($0, titles: titles, duration: wanted.duration) } ?? false }
+        if !isWanted(first) {
+            var arrived = false
+            var jump: QueueEditOutcome?
+            if index > 0, let queue { jump = await queue.playUpNext(at: index - 1, title: wanted.title, catalogID: nil) }
+            trace("jump to song \(index + 1): \(jump.map(String.init(describing:)) ?? "not connected")")
+            if jump == .done {
+                // It plays at once. Left playing: a pause here throws away
+                // what has loaded, and costs seconds.
+                steps = 1
+                arrived = await wait(until: there, for: stepWait) != nil
+                trace(arrived ? "there" : "not there: \(Self.gap(await controller.snapshot().track, wanted))")
+            }
+            // One at a time, each seen before the next: Music drops skips
+            // sent faster than it moves.
+            var current = first
+            while !arrived {
+                if let end = over() { return await giveUp(end) }
+                guard steps <= Self.stepsAtMost, case .performed = await controller.perform(.next) else { return await giveUp("the song wasn't found in the album") }
+                steps += 1
+                let last = current
+                // While a song loads, its name and length can be the last
+                // one's for a moment: only two reads alike count.
+                guard let next = await settled(after: last) else { return await giveUp("Music didn't move to the next song") }
+                current = next
+                arrived = isWanted(current)
+            }
+        }
+        if let end = over() { return await giveUp(end) }
+
+        _ = await controller.perform(.play)
+        // A seek before a streamed song is under way is lost, so once it moves.
+        guard await wait(until: { $0.state == .playing && $0.position > 0 && there($0) }, for: Self.allowance) != nil else {
+            return await giveUp("Music didn't play the song")
+        }
+        trace("the song is moving")
+        // And one just after can be undone as it goes on loading (seen to
+        // start again from 0:00), so until it has held for a moment.
+        for _ in 0..<4 {
+            let target = position()
+            guard target > 1, wanted.duration <= 0 || target < wanted.duration - 2, over() == nil else { break }
+            _ = await controller.seek(to: target)
+            trace("seek")
+            let near = { (read: MusicSnapshot) in abs(read.position - position()) <= 2 }
+            guard await wait(until: near, for: 1) != nil else { continue }
+            if await wait(until: { !near($0) }, for: holdsFor) == nil { break }
+        }
+        // The last word is Music's.
+        guard await wait(until: there, for: 1) != nil else { return await giveUp("Music plays another song") }
+        return .playing(steps: steps)
+    }
+
+    /// The same title and about the same length. Titles alone aren't enough:
+    /// an album can have two songs of one name.
+    static func isSong(_ track: MusicTrack, titles: [String], duration: TimeInterval) -> Bool {
+        let mine = ITunesCatalogArtwork.normalized(track.title)
+        guard titles.contains(where: { $0.compare(track.title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+            || (!mine.isEmpty && ITunesCatalogArtwork.normalized($0) == mine) }) else { return false }
+        return duration <= 0 || track.duration <= 0 || abs(track.duration - duration) <= ITunesCatalogArtwork.durationTolerance
+    }
+
+    /// How a song differs from the one wanted, without naming either.
+    private static func gap(_ track: MusicTrack?, _ wanted: CatalogAlbum.Song) -> String {
+        guard let track else { return "nothing loaded" }
+        let same = ITunesCatalogArtwork.normalized(track.title) == ITunesCatalogArtwork.normalized(wanted.title)
+        return "\(same ? "same" : "another") title, \(Int(track.duration)) s for \(Int(wanted.duration)) s"
+    }
+
+    private func over() -> String? {
+        Task.isCancelled ? "cancelled" : now() >= deadline ? "out of time" : nil
+    }
+
+    /// The next song, once two reads in a row agree on it.
+    private func settled(after last: MusicTrack) async -> MusicTrack? {
+        var seen: MusicTrack?
+        return await wait(until: { read in
+            guard let track = read.track, track.title != last.title || track.trackID != last.trackID else { seen = nil; return false }
+            defer { seen = track }
+            return seen == track
+        }, for: stepWait)?.track
+    }
+
+    private func wait(until done: (MusicSnapshot) -> Bool, for limit: TimeInterval) async -> MusicSnapshot? {
+        let end = min(now().addingTimeInterval(limit), deadline)
+        repeat {
+            let read = await controller.snapshot()
+            if done(read) { return read }
+            if Task.isCancelled { return nil }
+            try? await Task.sleep(for: poll)
+        } while now() < end
+        return nil
+    }
+
+    /// Never leaves Music playing a song nobody asked for. Cancelled means
+    /// someone chose something else, which is left alone.
+    private func giveUp(_ reason: String) async -> Outcome {
+        if Task.isCancelled { return .cancelled }
+        _ = await controller.perform(.stop)
+        return .failed(reason)
+    }
+}

@@ -5,6 +5,8 @@ import StandByProtocol
 /// `CommandKind`: the menu also offers a play/pause toggle.
 public enum MusicCommand: String, Sendable, CaseIterable {
     case play, pause, playPause, next, previous
+    /// Unloads the song and its queue: for `CatalogStart` only.
+    case stop
 
     /// The AppleScript verb, as verified in the spike's `selftest.sh`.
     var verb: String {
@@ -14,6 +16,7 @@ public enum MusicCommand: String, Sendable, CaseIterable {
         case .playPause: "playpause"
         case .next: "next track"
         case .previous: "previous track"
+        case .stop: "stop"
         }
     }
 }
