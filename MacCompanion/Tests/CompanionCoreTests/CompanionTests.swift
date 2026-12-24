@@ -628,6 +628,72 @@ import StandByProtocol
         #expect(await eventually { await self.states(r.relay).last?.state == .playing }, "and the phone hears it play")
     }
 
+    // From the review of 24 December 2026.
+
+    /// Music waiting for `play`, as while a page loads: a start that lasts.
+    private func starting(volume: Int = 64) async -> Rig {
+        let r = await rig(state: "playing")
+        r.music.volume = volume
+        r.companion.remote = SlowRemote(music: r.music)
+        _ = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", issuedAt: Date()))
+        #expect(await eventually { r.music.volume == 0 && r.music.current.pid.hasPrefix("9") && r.music.playerState == "playing" })
+        return r
+    }
+
+    @Test func aStartEndedOnTheWayIsNeverHeard() async throws {
+        let r = await starting()
+        let id = await r.relay.simulate(RemoteCommand(kind: .pause, issuedAt: Date()))
+        await eventually { await r.relay.ack(for: id) != nil }
+        #expect(await eventually { r.music.volume == 64 })
+        #expect(r.music.playerState != "playing" && r.music.heard.isEmpty, "\(r.music.heard)")
+    }
+
+    @Test func repeatAndPlayDontEndAStart() async throws {
+        let r = await starting()
+        let id = await r.relay.simulate(.setRepeat(.all, issuedAt: Date()))
+        let play = await r.relay.simulate(RemoteCommand(kind: .play, issuedAt: Date()))
+        await eventually { await r.relay.ack(for: play) != nil }
+        #expect(await r.relay.ack(for: id)?.accepted == false)
+        #expect(await r.relay.ack(for: play)?.accepted == true)
+        #expect(await eventually(within: 10) { r.music.heard == ["Notquiteyet"] })
+        #expect(r.music.volume == 64)
+    }
+
+    @Test func theMacsOwnButtonsEndAStart() async throws {
+        let r = await starting()
+        r.companion.perform(.pause)
+        #expect(await eventually { r.music.volume == 64 })
+        try? await Task.sleep(for: .milliseconds(700))
+        #expect(r.music.playerState != "playing" && r.music.heard.isEmpty)
+    }
+
+    @Test func quittingSecondChairOnTheWayGivesTheVolumeBack() async throws {
+        let r = await starting()
+        await r.companion.stop()
+        #expect(r.music.volume == 64 && r.music.heard.isEmpty)
+    }
+
+    /// Music quit on the way, and is opened again: silent until 24 December.
+    @Test func theVolumeComesBackWithMusic() async throws {
+        let r = await starting()
+        r.music.running = false
+        #expect(await eventually { r.companion.events.contains { $0.text.contains("couldn't start the song") } })
+        #expect(CompanionStore(defaults: r.defaults).quietedVolume == 64)
+        r.music.state = "paused"
+        r.music.running = true
+        r.companion.refresh()
+        #expect(await eventually { r.music.volume == 64 })
+        #expect(CompanionStore(defaults: r.defaults).quietedVolume == nil)
+    }
+
+    @Test func aVolumeLeftToGoBackDoesntHoldThePhonesSlider() async throws {
+        let r = await rig(state: "playing")
+        CompanionStore(defaults: r.defaults).quietedVolume = 64
+        let id = await r.relay.simulate(.setVolume(0.3, issuedAt: Date()))
+        await eventually { await r.relay.ack(for: id)?.accepted == true }
+        #expect(await eventually { r.music.volume == 30 && CompanionStore(defaults: r.defaults).quietedVolume == nil })
+    }
+
     /// Silent on the way, and at the level it had once it's the song, or not.
     @Test func musicsVolumeComesBackHoweverItEnds() async throws {
         let r = await rig(state: "playing")
@@ -863,8 +929,7 @@ import StandByProtocol
     @Test func anAlbumThatStartsOnAnotherSongIsNotTakenForTheSong() async throws {
         let r = await rig(state: "paused")   // the next song is "Notquiteyet", 542CEB17C137B3A5
         r.companion.remote = PlaylistRemote(.played(index: 9), music: r.music, ids: ["00000000000000AB"])
-        let id = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", album: Self.album,
-                                                     issuedAt: Date()))
+        let id = await r.relay.simulate(RemoteCommand.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", album: Self.album, issuedAt: Date()))
         await eventually { await r.relay.ack(for: id)?.accepted == true }
         #expect(await eventually { r.companion.events.contains { $0.text.contains("started another song, not the one asked for") } })
         #expect(await eventually { r.music.position > 60 }, "then the song itself")

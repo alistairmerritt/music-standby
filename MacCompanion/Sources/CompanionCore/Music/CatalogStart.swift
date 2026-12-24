@@ -131,6 +131,8 @@ struct CatalogStart {
 
     /// How long to try: the phone waits 15 s from when it asked.
     static let allowance: TimeInterval = 13
+    /// With less than this left there's no point in stopping what plays now.
+    static let leastTime: TimeInterval = 5
 
     /// How long a seek must hold to count.
     var holdsFor: TimeInterval = 0.8
@@ -160,6 +162,7 @@ struct CatalogStart {
         let wanted = album.songs[index]
         let titles = [wanted.title, title].compactMap { $0 }
 
+        if Task.isCancelled { return .cancelled }
         // Nothing loaded, or `play` would resume that instead of the page.
         guard await controller.perform(.stop) == .performed else { return .failed("Music didn't stop") }
         guard await wait(until: { $0.state == .stopped || $0.track == nil }, for: 2) != nil else { return await giveUp("Music didn't stop") }
@@ -179,7 +182,7 @@ struct CatalogStart {
         while first == nil {
             if let end = over() { return await giveUp(end) }
             if now().timeIntervalSince(askedAt) >= playAgainAfter {
-                _ = await controller.perform(.play)
+                if await controller.perform(.play) == .notRunning { return await giveUp("Music quit") }
                 askedAt = now()
             }
             if let track = await controller.snapshot().track {
@@ -241,17 +244,17 @@ struct CatalogStart {
                 arrived = isWanted(current)
             }
         }
-        if let end = over() { return await giveUp(end) }
+        if let end = over() { return await giveUp(at: there, end) }
 
         // A seek before a streamed song is under way is lost, so once it
         // moves. Music can miss the `play` too, so while it stays paused
         // it's asked again.
         var moving = false
         while !moving, over() == nil {
-            if await controller.snapshot().state != .playing { _ = await controller.perform(.play) }
+            if await controller.snapshot().state != .playing, await controller.perform(.play) == .notRunning { return await giveUp("Music quit") }
             moving = await wait(until: { $0.state == .playing && $0.position > 0 && there($0) }, for: 1.5) != nil
         }
-        guard moving else { return await giveUp("Music didn't play the song") }
+        guard moving else { return await giveUp(at: there, "Music didn't play the song") }
         trace("the song is moving")
         // And one just after can be undone as it goes on loading (seen to
         // start again from 0:00), so until it has held for a moment.
@@ -269,11 +272,12 @@ struct CatalogStart {
         // (24 December 2026, with a real iPhone, which never heard it play).
         var before: TimeInterval?
         var asked = now()
+        var replays = 0
         while over() == nil {
             let read = await controller.snapshot()
             guard there(read) else {
                 // A moment's flicker while it loads, or another song.
-                guard await wait(until: there, for: 1) != nil else { return await giveUp("Music plays another song") }
+                guard read.state != .notRunning, await wait(until: there, for: 1) != nil else { return await giveUp(at: there, "Music plays another song") }
                 continue
             }
             if read.state == .playing {
@@ -282,6 +286,9 @@ struct CatalogStart {
             } else {
                 before = nil
                 if now().timeIntervalSince(asked) >= 0.5 {
+                    // More than that and it's someone here who keeps pausing it.
+                    guard replays < 3 else { return await giveUp(at: there, "Music was paused here") }
+                    replays += 1
                     trace("stopped short; play again")
                     _ = await controller.perform(.play)
                     asked = now()
@@ -289,7 +296,7 @@ struct CatalogStart {
             }
             try? await Task.sleep(for: poll)
         }
-        return await giveUp(over() ?? "out of time")
+        return await giveUp(at: there, over() ?? "out of time")
     }
 
     /// The same title and about the same length. Titles alone aren't enough:
@@ -327,17 +334,19 @@ struct CatalogStart {
         repeat {
             let read = await controller.snapshot()
             if done(read) { return read }
-            if Task.isCancelled { return nil }
+            if Task.isCancelled || read.state == .notRunning { return nil }
             try? await Task.sleep(for: poll)
         } while now() < end
         return nil
     }
 
-    /// Never leaves Music playing a song nobody asked for. Cancelled means
-    /// someone chose something else, which is left alone.
-    private func giveUp(_ reason: String) async -> Outcome {
-        if Task.isCancelled { return .cancelled }
+    /// Never leaves Music playing a song nobody asked for, whether this ran
+    /// out of time or was cancelled: the volume is about to come back.
+    /// Cancelled at the song itself, it's left for whatever cancelled it, as a
+    /// pause there should find it.
+    private func giveUp(at there: ((MusicSnapshot) -> Bool)? = nil, _ reason: String) async -> Outcome {
+        if Task.isCancelled, let there, await there(controller.snapshot()) { return .cancelled }
         _ = await controller.perform(.stop)
-        return .failed(reason)
+        return Task.isCancelled ? .cancelled : .failed(reason)
     }
 }
