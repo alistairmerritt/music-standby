@@ -214,7 +214,17 @@ struct CatalogStart {
                 // It plays at once. Left playing: a pause here throws away
                 // what has loaded, and costs seconds.
                 steps = 1
-                arrived = await wait(until: there, for: stepWait) != nil
+                // The jump is confirmed, so however slowly the song loads it's
+                // waited for: a skip now would go past it. Only another song
+                // that is really playing means the jump went elsewhere.
+                var elsewhere: MusicTrack?
+                let read = await wait(until: { read in
+                    if there(read) { return true }
+                    guard let track = read.track, read.state == .playing, read.position > 0.3 else { elsewhere = nil; return false }
+                    defer { elsewhere = track }
+                    return elsewhere == track
+                }, for: Self.allowance)
+                arrived = read.map(there) ?? false
                 trace(arrived ? "there" : "not there: \(Self.gap(await controller.snapshot().track, wanted))")
             }
             // One at a time, each seen before the next: Music drops skips
