@@ -63,6 +63,7 @@ struct HomeView: View {
     /// the Mac's player and sheet take the Mac's, this iPhone's take its own.
     @State private var macLinks = SongLinks()
     @State private var phoneLinks = SongLinks()
+    @State private var transportFailure: TransportFailure?
     @State private var showsUpNext = false
     /// Home's first moments, before the app has asked the relay to connect:
     /// the model starts out disconnected, which showed "Not Connected" and
@@ -150,6 +151,7 @@ struct HomeView: View {
                 .modifier(HandoffBackgroundRipple())
         }
         .environment(\.colorScheme, homeScheme)
+        .transportAlert($transportFailure)
         // No bar: the title row holds Settings and scrolls with Home. The
         // title stays the back button's word in Settings.
         .toolbar(.hidden, for: .navigationBar)
@@ -517,7 +519,7 @@ struct HomeView: View {
             status: isLive ? liveWording.text : "Last played on Mac", statusSymbol: isLive ? "laptopcomputer" : "clock",
             foldedStatus: folded, sameSong: macSameSongPosition.flatMap(macSameSongWords), artwork: model.artwork,
             songActions: songActions, links: macLinks,
-            transport: { kind in Task { await model.send(kind) } },
+            transport: { kind in Task { if let failure = await model.send(kind) { transportFailure = failure } } },
             seek: { seconds in Task { await model.seek(to: seconds) } },
             setVolume: { level in Task { await model.setVolume(level) } },
             showUpNext: isLive ? { showsUpNext = true } : nil,

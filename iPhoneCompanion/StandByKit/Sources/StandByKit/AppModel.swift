@@ -408,8 +408,16 @@ public final class AppModel {
         await endSession(.userStopped)
     }
 
-    public func send(_ kind: CommandKind) async {
-        await send(RemoteCommand(kind: kind, issuedAt: now()))
+    /// Answers why it didn't happen, for an alert, when the person should know.
+    @discardableResult
+    public func send(_ kind: CommandKind) async -> TransportFailure? {
+        let before = attributes?.revision
+        guard let error = await send(RemoteCommand(kind: kind, issuedAt: now())) else { return nil }
+        // The relay waits 1.2 s for the Mac's answer, and Music can take
+        // longer: a Mac that did it says so in its next state.
+        if case TransportError.macUnreachable = error { try? await sleep(Self.lateAnswer) }
+        guard attributes?.revision == before else { return nil }
+        return TransportFailure(kind, error: error, mac: nil)
     }
 
     /// Jump to `seconds` into the current track on the Mac.
@@ -482,17 +490,20 @@ public final class AppModel {
         return handover
     }
 
-    public func send(_ command: RemoteCommand) async {
+    @discardableResult
+    public func send(_ command: RemoteCommand) async -> (any Error)? {
         let name = command.kind.rawValue
         do {
             let ack = try await transport.send(command)
             if ack.accepted {
                 record("Sent \(name); acknowledged at revision \(ack.revision)")
-            } else {
-                record("Command \(name) refused: \(ack.error?.code.rawValue ?? "no reason given")")
+                return nil
             }
+            record("Command \(name) refused: \(ack.error?.code.rawValue ?? "no reason given")")
+            return ack.error.map { TransportError.commandRejected($0.code) }
         } catch {
             record("Command \(name) failed: \(error.localizedDescription)")
+            return error
         }
     }
 
@@ -518,6 +529,7 @@ public final class AppModel {
     /// agreeing: the app reads the Mac's state 0.7 s after the Mac
     /// acknowledges, then every 5 s.
     static let queueHold: TimeInterval = 8
+    static let lateAnswer: TimeInterval = 2
 
     /// Sends one of the queue's controls to the Mac, showing it done at
     /// once. Nil when the Mac took it; otherwise why not, for an alert, and
