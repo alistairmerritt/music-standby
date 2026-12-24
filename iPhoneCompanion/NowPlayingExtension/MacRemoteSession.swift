@@ -31,7 +31,7 @@ final class MacRemoteSession: RemoteMediaSessionRepresentable {
     init(attributes: MacPlaybackAttributes) {
         id = attributes.id
         self.attributes = attributes
-        logger.log("Session created for \(attributes.id, privacy: .public), revision \(attributes.revision)")
+        logger.log("Session created for \(attributes.id, privacy: .public), revision \(attributes.revision), build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?", privacy: .public)")
         startObservingPushToken()
         prefetchArtwork()
         WidgetSnapshot.publish(attributes)
@@ -103,8 +103,10 @@ final class MacRemoteSession: RemoteMediaSessionRepresentable {
         guard result == KERN_SUCCESS else { return "unknown" }
         // The peak too: the spike that kills the extension comes after a
         // handover, while the system works on the image.
-        return String(format: "%.2f MB (peak %.2f MB)", Double(info.phys_footprint) / 1_048_576,
-                      Double(info.ledger_phys_footprint_peak) / 1_048_576)
+        // Reusable: freed, held by malloc and not counted. If it falls as the
+        // footprint jumps, with the heap no bigger, iOS has begun to count it.
+        return String(format: "%.2f MB (peak %.2f MB), reusable %.2f, compressed %.2f", Double(info.phys_footprint) / 1_048_576,
+                      Double(info.ledger_phys_footprint_peak) / 1_048_576, Double(info.reusable) / 1_048_576, Double(info.compressed) / 1_048_576)
     }
 
     private func artworkCached(_ artworkID: String?) {
@@ -222,7 +224,7 @@ final class MacRemoteSession: RemoteMediaSessionRepresentable {
     /// the Mac's own result once the relay has it; only the development mock guesses.
     private func handle(_ command: RemoteCommand) async throws {
         let name = command.kind.rawValue
-        logger.log("Received command: \(name, privacy: .public), relay: \(self.services.usesRelay)")
+        logger.log("Received command: \(name, privacy: .public), relay: \(self.services.usesRelay); memory \(Self.footprint(), privacy: .public)")
         let started = Date()
         // Each command opens a connection and reads the state back; what
         // that frees goes back to the system, not left counted against the
@@ -242,16 +244,27 @@ final class MacRemoteSession: RemoteMediaSessionRepresentable {
         }
     }
 
+    /// The token being sent, or sent: iOS gives the current one and then
+    /// announces it as an update too.
+    @ObservationIgnored private var sentToken: Data?
+
     private func startObservingPushToken() {
-        let registrar = services.tokens
-        let sessionID = id
-        if let token = pushToken {
-            Task { try? await registrar.registerUpdateToken(token.hexString, forSessionID: sessionID) }
-        }
+        if let token = pushToken { send(token) }
         Task { [weak self] in
             guard let updates = self?.pushTokenUpdates else { return }
-            for await token in updates {
-                try? await registrar.registerUpdateToken(token.hexString, forSessionID: sessionID)
+            for await token in updates { self?.send(token) }
+        }
+    }
+
+    private func send(_ token: Data) {
+        guard token != sentToken else { return }
+        sentToken = token
+        let registrar = services.tokens, sessionID = id
+        Task {
+            do {
+                try await registrar.registerUpdateToken(token.hexString, forSessionID: sessionID)
+            } catch {
+                if sentToken == token { sentToken = nil }
             }
         }
     }

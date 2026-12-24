@@ -102,6 +102,9 @@ struct HomeView: View {
 
     /// Home's widest column: about an iPhone Pro Max's, held upright.
     static let widestColumn: CGFloat = 520
+    /// At the accessibility text sizes, which keep the column on an iPad
+    /// too: wider, or a song's title takes a line for every word (v1.1).
+    static let widestColumnLargeText: CGFloat = 720
 
     var body: some View {
         // The composition for the space Home has (14 December 2026): the
@@ -938,7 +941,7 @@ struct HomeView: View {
     private func continueArea(for device: ListeningDevice?) -> some View {
         ContinueListeningArea(runner: runner, listening: listening, device: device, macIsLive: isLive, macAwayReason: macAwayReason,
                               macAway: macAway, status: continueListening, allowAppleMusic: allowAppleMusic,
-                              setUp: { onboarding.resume(.continueMusic) },
+                              setUp: { onboarding.resume(.continueMusic, model) },
                               openInMusic: { device in
                                   // The song of the session the button is under, as its title's link.
                                   await (device == .mac ? macLinks : phoneLinks).openInAppleMusic(with: openURL)
@@ -1210,7 +1213,7 @@ struct HomeView: View {
     /// What the demo is, for App Review above all, and the way out.
     private var demoBanner: some View {
         Notice(symbol: "sparkles", title: "Demo",
-               text: "You’re trying a simulated Mac. Its songs are invented, and nothing plays aloud. Tap Show on Lock Screen, then lock your iPhone or stand it on a charger for StandBy.",
+               text: "You’re trying a simulated Mac. Its songs are invented, and nothing plays aloud. Tap Show on Lock Screen, then lock your \(ThisDevice.name == "iPhone" ? "iPhone or stand it on a charger for StandBy" : ThisDevice.name).",
                button: "Leave Demo") { Task { await model.leaveDemo() } }
     }
 
@@ -1218,7 +1221,7 @@ struct HomeView: View {
     private var finishSetupBanner: some View {
         Notice(symbol: "checklist", title: "Finish setting up",
                text: "Play something on \(model.pairedMac?.name ?? "your Mac"). Your music shows up here and on your Lock Screen once it’s playing.",
-               button: "Continue") { onboarding.resume(.play) }
+               button: "Continue") { onboarding.resume(.play, model) }
     }
 }
 

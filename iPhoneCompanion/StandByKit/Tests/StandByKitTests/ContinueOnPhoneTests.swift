@@ -221,6 +221,28 @@ private func continuable(state: PlaybackState = .playing, revision: UInt64 = 1) 
         #expect(try StandByWire.makeDecoder().decode(SessionState.self, from: Data(old.utf8)).macAway == nil)
     }
 
+    /// Apple Music passes over a song it can't play and starts the next in the queue.
+    @Test func aSongNobodyAskedForDoesNotPlayOn() async {
+        let (h, task) = await ready()
+        defer { task.cancel() }
+        let phone = FakePhoneMusic()
+        phone.starts = false
+        phone.holdPlay = { phone.current = PhoneNowPlaying(catalogID: "1000000994", position: 42, isPlaying: true, title: "Ticket Hall") }
+        #expect(await h.model.continueOnPhone(with: phone) == .didNotStart)
+        #expect(phone.pauses == 1)
+        #expect(ContinueOutcome.didNotStartMessage(here: phone.nowPlaying()).contains("didn’t start this song"))
+    }
+
+    @Test func whatPlayedHereBeforePlaysOnWhenTheSongDoesNotStart() async {
+        let (h, task) = await ready()
+        defer { task.cancel() }
+        let phone = FakePhoneMusic()
+        phone.starts = false
+        phone.current = PhoneNowPlaying(catalogID: "1000000994", position: 10, isPlaying: true, title: "Ticket Hall")
+        _ = await h.model.continueOnPhone(with: phone)
+        #expect(phone.pauses == 0)
+    }
+
     @Test func leavesTheMacPlayingWhenAppleMusicDoesntStart() async {
         let (h, task) = await ready()
         defer { task.cancel() }

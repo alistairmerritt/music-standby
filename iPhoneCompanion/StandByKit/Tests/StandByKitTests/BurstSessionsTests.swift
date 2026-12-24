@@ -28,4 +28,35 @@ import Testing
         #expect(later !== command, "after the window: the old socket may be dead")
         bursts.end()
     }
+
+    /// A connection held between songs took the extension to its memory limit (23 December 2026).
+    @Test func theSessionIsLetGoOnceTheBurstIsOver() async {
+        let clock = Clock()
+        let (releases, release) = AsyncStream.makeStream(of: Void.self)
+        let bursts = BurstSessions(window: 1, now: { clock.now }, sleep: { clock.advance($0) }, released: { release.yield() },
+                                   make: { URLSession(configuration: .ephemeral) })
+        _ = bursts.begin()
+        #expect(bursts.holdsSession)
+        bursts.end()
+        for await _ in releases { break }
+        #expect(!bursts.holdsSession)
+    }
+
+    @Test func aRequestThatStartsWithinTheWindowKeepsTheSession() async {
+        let clock = Clock()
+        let (gates, gate) = AsyncStream.makeStream(of: CheckedContinuation<Void, Never>.self)
+        let bursts = BurstSessions(window: 1, now: { clock.now }, sleep: { _ in await withCheckedContinuation { gate.yield($0) } },
+                                   make: { URLSession(configuration: .ephemeral) })
+        let first = bursts.begin()
+        bursts.end()
+        var waiting = gates.makeAsyncIterator()
+        let wake = await waiting.next()
+        clock.advance(0.9)
+        let second = bursts.begin()
+        #expect(first === second)
+        clock.advance(0.2)
+        wake?.resume()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(bursts.holdsSession, "a request is under way on it")
+    }
 }

@@ -569,6 +569,31 @@ private struct FailingCredentialStore: CredentialStore {
         #expect(await http.requests.count == 2)
     }
 
+    @Test func theExtensionStartedAfreshDoesntSendWhatTheRelayHas() async throws {
+        let http = FakeHTTP([.noContent]), shared = container()
+        // A new registrar each time, as in a new process.
+        func fresh(after seconds: TimeInterval = 0) -> RelayPushTokenRegistrar {
+            RelayPushTokenRegistrar(container: shared, client: { client(http) }, remembersDelivery: true,
+                                    now: { Date(timeIntervalSince1970: 1_000_000 + seconds) })
+        }
+        try await fresh().registerUpdateToken("bb", forSessionID: "s")
+        try await fresh(after: 60).registerUpdateToken("bb", forSessionID: "s")
+        #expect(await http.requests.count == 1)
+        try await fresh(after: 61).registerUpdateToken("cc", forSessionID: "s")    // a new token
+        try await fresh(after: 62).registerUpdateToken("cc", forSessionID: "t")    // a new session
+        try await fresh(after: 62 + 3601).registerUpdateToken("cc", forSessionID: "t")   // an hour on
+        #expect(await http.requests.count == 4)
+    }
+
+    @Test func aTokenThatDidntArriveIsSentAgain() async throws {
+        let http = FakeHTTP([.network(.notConnectedToInternet)]), shared = container()
+        let registrar = RelayPushTokenRegistrar(container: shared, client: { client(http) }, remembersDelivery: true)
+        try? await registrar.registerUpdateToken("bb", forSessionID: "s")
+        await http.script([.noContent])
+        try await registrar.registerUpdateToken("bb", forSessionID: "s")
+        #expect(await http.requests.count == 2)
+    }
+
     @Test func aTokenForASessionTheRelayHasEndedIsDropped() async throws {
         let http = FakeHTTP([.network(.notConnectedToInternet)])
         let registrar = RelayPushTokenRegistrar(container: container(), client: { client(http) })

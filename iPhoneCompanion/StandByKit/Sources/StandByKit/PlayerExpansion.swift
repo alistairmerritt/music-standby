@@ -66,6 +66,16 @@ public enum PlayerExpansion {
         return step(top - foot, from: 0, to: 8)
     }
 
+    /// How much of the player's first line ("Playing on Mac") shows. The
+    /// artwork covers its place in a folded row of ordinary height. At the
+    /// accessibility text sizes the row is taller, its artwork in the middle
+    /// is clear of that place, and the line showed through the row's own
+    /// (`tallRow`): there it also waits for the row's words to go (v1.1).
+    public static func status(_ openness: CGFloat, clearOf top: CGFloat, foot: CGFloat, tallRow: Bool) -> CGFloat {
+        let shown = clear(of: top, foot: foot)
+        return tallRow ? min(shown, playerWords(openness)) : shown
+    }
+
     /// How far past a part's foot the card's edge goes while the part fades.
     public static let room: CGFloat = 20
 

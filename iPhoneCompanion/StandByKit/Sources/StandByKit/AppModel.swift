@@ -84,7 +84,7 @@ public final class AppModel {
     @ObservationIgnored private var handledCommandIDs: Set<UUID>
     @ObservationIgnored private var commandSignal: CrossProcessSignal?
     @ObservationIgnored private var didSetUp = false
-    @ObservationIgnored private var latestMessage: PlaybackMessage?
+    @ObservationIgnored private(set) var latestMessage: PlaybackMessage?
     @ObservationIgnored private var assignedSessionID: String?
     @ObservationIgnored private var graceDeadline: Date?
     @ObservationIgnored private var graceTask: Task<Void, Never>?
@@ -134,7 +134,11 @@ public final class AppModel {
     /// Drains the transport until cancelled. Safe to call again afterwards: each
     /// run takes a fresh stream, which begins with the transport's current state.
     public func start() async {
-        guard !isConsumingEvents else { return }
+        // Followed already, perhaps by an action that ends in a moment: this
+        // takes over then, or the open app would hear nothing more.
+        while isConsumingEvents {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+        }
         isConsumingEvents = true
         defer { isConsumingEvents = false }
         setUpOnce()
@@ -374,9 +378,11 @@ public final class AppModel {
     /// showed the player on the Lock Screen about 20 s after the Mac started
     /// playing, without opening the app.
     public func activateNowPlaying(waitingForTheMacFor timeout: Duration) async -> Bool {
-        // Already running when the app is open; then this ends at once.
+        // Already followed when the app is open; then this only waits its turn.
         let listening = Task { await start() }
         defer { listening.cancel() }
+        await wake()
+        defer { Task { await rest() } }
         let step = Duration.milliseconds(50)
         var waited = Duration.zero
         while attributes?.track == nil, waited < timeout {
@@ -643,6 +649,7 @@ public final class AppModel {
         latestMessage = message
         macTrack = message.track
         macIsPlaying = message.state == .playing
+        notePause(playing: macIsPlaying)
         macActivity = DeviceActivity.mac(after: macActivity, playing: macIsPlaying,
                                          trackKey: WidgetSnapshot.activityKey(title: message.track?.title, artist: message.track?.artist),
                                          position: message.elapsedTime, capturedAt: message.capturedAt)
@@ -682,6 +689,36 @@ public final class AppModel {
         } else {
             await sessionController.publish(updated)
         }
+        await askAgainAfterLongPause()
+    }
+
+    /// About 8 minutes into a pause iOS gives the system's player to Apple
+    /// Music, and an update never brings it back: only asking while in front
+    /// does. With Second Chair left open through the pause, as on a stand,
+    /// nothing asked, and the Live Activity was ended as if the player showed
+    /// (24 December 2026, seen on an iPhone).
+    static let longPause: TimeInterval = 7 * 60
+    @ObservationIgnored private var pausedSince: Date?
+    @ObservationIgnored private var playsAfterLongPause = false
+
+    private func notePause(playing: Bool) {
+        if playing {
+            if let pausedSince, now().timeIntervalSince(pausedSince) >= Self.longPause { playsAfterLongPause = true }
+            pausedSince = nil
+        } else {
+            if pausedSince == nil { pausedSince = now() }
+            playsAfterLongPause = false
+        }
+    }
+
+    /// Once, when the music starts again. This iPhone's own music, playing or
+    /// leading, keeps the player.
+    private func askAgainAfterLongPause() async {
+        guard playsAfterLongPause, isInFront, asksForTheMac, !phonePlaysMusic(),
+              isNowPlayingEnabled, usesNowPlaying(), sessionController.isActive else { return }
+        playsAfterLongPause = false
+        await sessionController.requestPrimary()
+        record("Music plays again after a long pause; asked iOS for its player")
     }
 
     /// Set only on a change: every poll re-applies the same state. A state
@@ -757,6 +794,22 @@ public final class AppModel {
         }
         pushTokens = registrar.current()
         record("Now Playing session ended: \(reason.rawValue)")
+    }
+
+    /// Going to the background stops the reads, so what's here is from then:
+    /// reads the Mac once more, for work iOS has woken the app to do.
+    func wake() async {
+        guard !isInFront, pairedMac != nil, attributes != nil || isConsumingEvents else { return }
+        await transport.connect()
+        await transport.refreshState()
+        // What was read arrives by the same way as everything else, in its turn.
+        try? await Task.sleep(for: .milliseconds(100))
+    }
+
+    /// The work is done, and the app isn't in front.
+    func rest() async {
+        guard !isInFront else { return }
+        await transport.suspend()
     }
 
     private func uploadTokens() async {

@@ -1,3 +1,5 @@
+import { runInDurableObject } from "cloudflare:test";
+import { directoryStub } from "./helpers";
 import { afterEach, describe, expect, it } from "vitest";
 import { APNsPushSender, makeActivityEnd, makeActivityStart, makeActivityUpdate, makeHandBackAlert, makeHandBackWake, makePush, makeReminder, tokenIsDead, type APNsEnvironment, type EnvironmentStore, type ProviderToken, type ProviderTokenStore } from "../src/push";
 import type { NowPlayingAttributes } from "../src/protocol";
@@ -213,7 +215,7 @@ describe("APNsPushSender", () => {
         const { seen, fetcher } = apns({ "api.sandbox.push.apple.com": () => new Response(JSON.stringify({ reason }), { status }) });
         const sender = new APNsPushSender({ keyP8: pem, keyID: "K", teamID: "T", topic: "t", environment: "development" }, fetcher, undefined, memoryEnvironments());
         expect(await sender.send(makePush("update", "ab", attributes))).toEqual({ status, reason });
-        expect(seen).toEqual(["api.sandbox.push.apple.com"]);
+        expect([...new Set(seen)]).toEqual(["api.sandbox.push.apple.com"]);
       }
     });
   });
@@ -267,6 +269,47 @@ describe("APNsPushSender", () => {
       const renewed = await new APNsPushSender(config, undefined, store).providerToken(t0 + 31 * 60_000);
       expect(renewed).not.toBe(jwt);
       expect(store.saved?.token).toBe(renewed);
+    });
+
+    // Two Macs, each signing its own, lost pushes on 23 December 2026.
+    it("is one for the whole relay: the directory signs it once, however many ask at once", async () => {
+      const { pem } = await testKey();
+      const tokens: any = await (runInDurableObject as any)(directoryStub(), async (instance: any, state: DurableObjectState) => {
+        const real = instance.env;
+        instance.env = { ...real, APNS_KEY_P8: pem, APNS_KEY_ID: "MAIN", APNS_TEAM_ID: "T" };
+        const first = await Promise.all(Array.from({ length: 20 }, () => instance.pushToken()));
+        const again = await instance.pushToken();
+        // Due: one new one, for all of them.
+        await state.storage.put("apns", { ...again, issuedAt: Date.now() - 31 * 60_000 });
+        const next = await Promise.all(Array.from({ length: 20 }, () => instance.pushToken()));
+        instance.env = { ...real, APNS_KEY_P8: undefined };
+        const none = await instance.pushToken();
+        instance.env = real;
+        await state.storage.delete("apns");
+        return { first, again, next, none };
+      });
+      expect(new Set([...tokens.first, tokens.again].map((t) => t.token)).size).toBe(1);
+      expect(new Set(tokens.next.map((t: any) => t.token)).size).toBe(1);
+      expect(tokens.next[0].token).not.toBe(tokens.first[0].token);
+      expect(tokens.none).toBeUndefined();
+    });
+
+    it("a push APNs was too busy for goes once more; one it refused doesn't", async () => {
+      const { pem } = await testKey();
+      const send = async (answers: [number, string?][]) => {
+        let sent = 0;
+        const fetcher = (async () => {
+          const [status, reason] = answers[Math.min(sent++, answers.length - 1)];
+          return new Response(status === 200 ? null : JSON.stringify({ reason }), { status });
+        }) as typeof fetch;
+        const sender = new APNsPushSender({ keyP8: pem, keyID: "K", teamID: "T", topic: "t", environment: "development" }, fetcher);
+        return [(await sender.send(makePush("update", "ab", attributes))).status, sent];
+      };
+      const all = await Promise.all([
+        send([[429, "TooManyProviderTokenUpdates"], [200]]), send([[503, "ServiceUnavailable"], [200]]), send([[500, "InternalServerError"]]),
+        send([[429, "TooManyRequests"], [200]]), send([[410, "Unregistered"], [200]]),
+      ]);
+      expect(all).toEqual([[200, 2], [200, 2], [500, 2], [429, 1], [410, 1]]);
     });
 
     it("isn't reused for a different key or team", async () => {

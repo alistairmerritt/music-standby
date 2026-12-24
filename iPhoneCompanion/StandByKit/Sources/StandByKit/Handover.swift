@@ -373,8 +373,17 @@ public struct Handover {
             record("Continue on iPhone: found \(upNext.foundCount) of the \(upNext.asked) next songs the Mac has no catalogue ID for")
         }
         let queue = [catalogID] + next
+        let before = player.nowPlaying()
         let started = await player.play(catalogIDs: queue, position: position, timeout: remaining(timeout, floor: 3))
         guard started else {
+            // Apple Music passes over a song it can't play and starts the
+            // next of the queue: one nobody asked for, beside the Mac
+            // (seen on an iPad, 23 December 2026).
+            if let here = player.nowPlaying(), here.isPlaying, let id = here.catalogID, next.contains(id),
+               before?.isPlaying != true || before?.catalogID != id {
+                player.pause()
+                record("Continue on iPhone: Apple Music passed over the song and started the one after; paused")
+            }
             record("Continue on iPhone: Apple Music didn't start \(message.track?.title ?? "the song")")
             return .didNotStart
         }

@@ -49,7 +49,7 @@ struct AddMacSongToLibraryIntent: AppIntent {
             throw ShortcutError("Turn on Sync Library in Settings, under Apps and then Music, to add songs to your library.")
         }
         guard let found = await SongActions.find(track) else {
-            throw ShortcutError("Apple Music couldn’t be reached to find \(song). Check this iPhone is online and try again.")
+            throw ShortcutError("Apple Music couldn’t be reached to find \(song). Check this \(ThisDevice.name) is online and try again.")
         }
         let catalogSong: Song
         switch found {
@@ -63,7 +63,7 @@ struct AddMacSongToLibraryIntent: AppIntent {
             switch await SongActions.fetch(id) {
             case .song(let fetched)?: catalogSong = fetched
             case .absent?: throw ShortcutError("\(song) isn’t in Apple Music, so it can’t be added to your library.")
-            case .macID?, nil: throw ShortcutError("Apple Music couldn’t be reached to add \(song). Check this iPhone is online and try again.")
+            case .macID?, nil: throw ShortcutError("Apple Music couldn’t be reached to add \(song). Check this \(ThisDevice.name) is online and try again.")
             }
         }
         do {

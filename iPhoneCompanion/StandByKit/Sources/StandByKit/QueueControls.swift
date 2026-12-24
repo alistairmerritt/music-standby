@@ -53,7 +53,7 @@ public struct QueueFailure: Equatable, Sendable, Identifiable {
         case TransportError.macUnreachable: self.init(action, code: .macUnreachable)
         case TransportError.notConnected: self.init(action, code: nil, message: "Your Mac isn’t connected.")
         case TransportError.timedOut, TransportError.network:
-            self.init(action, code: nil, message: "Second Chair couldn’t reach its server. Check this iPhone is online and try again.")
+            self.init(action, code: nil, message: "Second Chair couldn’t reach its server. Check this \(ThisDevice.name) is online and try again.")
         default: self.init(action, code: nil)
         }
     }

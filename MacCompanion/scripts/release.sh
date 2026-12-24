@@ -25,6 +25,8 @@ fail() { echo "✗ $*" >&2; exit 1; }
 
 host=${MSB_RELAY_HOST:-$(head -n 1 "$HOME/.config/second-chair/relay-host" 2>/dev/null | tr -d '[:space:]' || true)}
 [[ -n "$host" ]] || fail "no relay host: set MSB_RELAY_HOST or write it to ~/.config/second-chair/relay-host"
+lab=$(head -n 1 "$HOME/.config/second-chair/lab-relay-host" 2>/dev/null | tr -d '[:space:]' || true)
+[[ -z "$lab" || "$host" != "$lab" ]] || fail "that's the lab's relay: every Mac that updated would come up unpaired. Unset MSB_RELAY_HOST"
 echo "› relay host: found"
 
 identity=${MSB_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/"Developer ID Application: / { print $2; exit }')}

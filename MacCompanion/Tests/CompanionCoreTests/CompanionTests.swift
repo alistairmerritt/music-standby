@@ -1,4 +1,6 @@
 import Foundation
+import os
+import Observation
 import Testing
 import StandByProtocol
 @testable import CompanionCore
@@ -80,6 +82,41 @@ import StandByProtocol
         #expect(!r.companion.isAsleep)
         #expect(await r.relay.isConnected)
         await eventually { await r.relay.sent.dropFirst(before).contains { if case .hello = $0 { true } else { false } } }
+    }
+
+    /// The lid closed on a slow connection: the Mac slept before its goodbye
+    /// was done, woke, and the rest of the goodbye must not disconnect it
+    /// (24 December 2026: it stayed offline until the next sleep).
+    @Test func aGoodbyeThatFinishesAfterWakingDoesntDisconnect() async throws {
+        let r = await rig()
+        await r.relay.holdGoodbye(.milliseconds(400))
+        let sleeping = Task { await r.companion.willSleep() }
+        #expect(await eventually { r.companion.isAsleep })
+        try await Task.sleep(for: .milliseconds(150))
+        await r.companion.didWake()
+        await sleeping.value
+        #expect(!r.companion.isAsleep)
+        #expect(await r.relay.isConnected)
+    }
+
+    /// macOS draws the menu bar icon again whenever what it reads is set.
+    @Test func readsThatChangeNothingDontRedrawTheMenuBarIcon() async throws {
+        let r = await rig(state: "paused")
+        await quiet(r.music)
+        #expect(await eventually { r.companion.snapshot != nil })
+        let redraws = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = r.companion.isAutomationDenied } onChange: { redraws.withLock { $0 += 1 } }
+        let first = r.companion.snapshot?.capturedAt
+        r.companion.refresh()
+        #expect(await eventually { r.companion.snapshot?.capturedAt != first })
+        #expect(redraws.withLock { $0 } == 0)
+        r.music.failNext(code: -1743, message: "Not authorised to send Apple events to Music.")
+        r.companion.refresh()
+        #expect(await eventually { r.companion.isAutomationDenied })
+        #expect(redraws.withLock { $0 } == 1)
+        r.companion.refresh()
+        #expect(await eventually { !r.companion.isAutomationDenied })
+        await r.companion.stop()
     }
 
     @Test func connectingSaysHelloThenSendsState() async throws {

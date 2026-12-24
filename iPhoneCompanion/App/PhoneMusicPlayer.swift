@@ -53,6 +53,7 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
         player.currentPlaybackTime = position()
         player.play()
         let deadline = Date().addingTimeInterval(timeout)
+        var skips = 0
         while Date() < deadline {
             if player.playbackState == .playing, player.nowPlayingItem?.playbackStoreID == first {
                 // Starting can take a moment; land on where the Mac is now.
@@ -60,6 +61,10 @@ final class SystemMusicPhonePlayer: PhoneMusicPlaying {
                 if abs(player.currentPlaybackTime - target) > 0.5 { player.currentPlaybackTime = target }
                 return true
             }
+            // It couldn’t play the song and went on to the next: no use waiting. Only after 1.6 s, as the song from before can still be named at first.
+            let passedOver = player.playbackState == .playing && player.nowPlayingItem.map { catalogIDs.dropFirst().contains($0.playbackStoreID) } == true
+            skips = passedOver ? skips + 1 : 0
+            if skips == 8 { return false }
             try? await Task.sleep(for: .milliseconds(200))
         }
         return false

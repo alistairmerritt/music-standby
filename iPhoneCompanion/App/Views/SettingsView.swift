@@ -31,7 +31,7 @@ struct SettingsView: View {
                 NavigationLink("Lock Screen & StandBy") { LockScreenSettingsPage() }
                 if !isDemoLayout {
                     NavigationLink { ContinueListeningSettingsPage() } label: {
-                        LabeledContent("Continue Listening", value: continueListening?.title ?? "")
+                        SettingsRow(title: "Continue Listening", value: continueListening?.title ?? "")
                     }
                 }
                 NavigationLink("Display") { DisplaySettingsPage() }
@@ -249,6 +249,17 @@ struct ChoiceRow: View {
 
 // MARK: - Mac
 
+/// A row with a value beside it, when there is one. With an empty value,
+/// `LabeledContent` gave VoiceOver an empty name (24 December 2026).
+private struct SettingsRow: View {
+    let title: LocalizedStringKey
+    let value: String
+
+    var body: some View {
+        if value.isEmpty { Text(title) } else { LabeledContent(title, value: value) }
+    }
+}
+
 /// Settings › Mac: the paired Mac, its connection, Reconnect, and Unpair.
 struct MacSettingsPage: View {
     @Environment(AppModel.self) private var model
@@ -441,7 +452,7 @@ struct ContinueListeningSettingsPage: View {
                 Section {
                     LabeledContent("Status", value: status.title)
                     if status == .setUpOnMac || status == .reconnectOnMac {
-                        Button("Set Up Continue Listening") { onboarding.resume(.continueMusic) }
+                        Button("Set Up Continue Listening") { onboarding.resume(.continueMusic, model) }
                     }
                     if case .allowAppleMusic(let canAsk) = status {
                         Button(canAsk ? "Allow Apple Music Access" : "Open Settings") {

@@ -330,30 +330,35 @@ private struct PairScene: View {
             DeviceLabel(onMac: true, text: "On your Mac, then here")
             Headline(text: "Connect your iPhone.")
             Explanation(text: "On your Mac, click ♪ in the menu bar, then **\(MacMenuText.pairIPhone)** Scan the code with your iPhone’s Camera, or type the six digits here.")
-            CodeField(code: $flow.code, invalid: problemText != nil, disabled: flow.isPairing, paused: flow.showingHelp) { flow.submitCode(model) }
-                .padding(.top, 4)
-            if let problemText {
-                Text(problemText).font(.subheadline).foregroundStyle(.red).frame(maxWidth: .infinity).multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isStaticText)
-            } else if flow.isPairing {
-                HStack { Spacer(); ProgressView(); Spacer() }
-            } else {
-                HStack(spacing: 4) {
-                    Text("No Mac nearby?").foregroundStyle(.secondary)
-                    Button("Explore the demo") { flow.exploreDemo(model) }
+            VStack(alignment: .leading, spacing: 16) {
+                CodeField(code: $flow.code, invalid: problemText != nil, disabled: flow.isPairing, paused: flow.showingHelp) { flow.submitCode(model) }
+                    .padding(.top, 4)
+                if let problemText {
+                    Text(problemText).font(.subheadline).foregroundStyle(.red).frame(maxWidth: .infinity).multilineTextAlignment(.center)
+                        .accessibilityAddTraits(.isStaticText)
+                        .onAppear { AccessibilityNotification.Announcement(problemText).post() }
+                } else if flow.isPairing {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                } else {
+                    HStack(spacing: 4) {
+                        Text("No Mac nearby?").foregroundStyle(.secondary)
+                        Button("Explore the demo") { flow.exploreDemo(model) }
+                    }
+                    .font(.subheadline).frame(maxWidth: .infinity)
                 }
-                .font(.subheadline).frame(maxWidth: .infinity)
             }
+            .id(CodeInView.target)
         } actions: {
             EmptyView()
         }
+        .modifier(CodeInView(problem: problemText))
     }
 
     private var problemText: String? {
         switch flow.pairingProblem {
         case .wrongCode?: "That code didn’t work. Check the code on your Mac, or choose \(MacMenuText.pairIPhone) again for a new one."
         case .offline?: "This iPhone isn’t online. Check Wi-Fi or mobile data, then try again."
-        case .tooManyTries?: "Too many tries. Wait a minute, then try again."
+        case .tooManyTries?: "Too many tries. Wait a few minutes, then try again."
         case .other(let message)?: message
         default: nil
         }
@@ -384,6 +389,30 @@ private struct PairScene: View {
     }
 }
 
+/// Brings the code's boxes, and the reason a code failed, above the number pad.
+/// Left alone, iOS shows only the line being typed in: the boxes were cut off,
+/// and the reason was behind the number pad.
+struct CodeInView: ViewModifier {
+    static let target = "code and reason"
+    let problem: String?
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { page in
+            content
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in show(page) }
+                .task(id: problem) {
+                    // The number pad comes back, and iOS scrolls for it, first.
+                    guard problem != nil, (try? await Task.sleep(for: .seconds(0.6))) != nil else { return }
+                    show(page)
+                }
+        }
+    }
+
+    private func show(_ page: ScrollViewProxy) {
+        withAnimation { page.scrollTo(Self.target, anchor: .bottom) }
+    }
+}
+
 /// Six boxes over an invisible text field, so the number pad, paste and
 /// VoiceOver all work as for any field.
 private struct CodeField: View {
@@ -395,6 +424,9 @@ private struct CodeField: View {
     var paused = false
     var onComplete: () -> Void
     @FocusState private var focused: Bool
+    /// Being typed in when the code went off: the number pad goes then, as the
+    /// field is off, and comes back if there's another code to type.
+    @State private var wasTyping = false
 
     var body: some View {
         ZStack {
@@ -404,11 +436,15 @@ private struct CodeField: View {
                 .focused($focused)
                 .disabled(disabled)
                 .foregroundStyle(.clear).tint(.clear)
+                .focusEffectDisabled()   // the boxes show it
                 .accessibilityLabel("Six-digit pairing code")
                 .onChange(of: code) { _, new in
                     let clean = String(new.filter(\.isNumber).prefix(6))
                     if clean != new { code = clean }
-                    if clean.count == 6 { onComplete() }
+                    if clean.count == 6 {
+                        wasTyping = focused
+                        onComplete()
+                    }
                 }
             HStack(spacing: 8) {
                 ForEach(0..<6, id: \.self) { i in
@@ -424,6 +460,7 @@ private struct CodeField: View {
         .onTapGesture { focused = true }
         .onAppear { focused = !paused }
         .onChange(of: paused) { _, now in focused = !now }
+        .onChange(of: disabled) { _, now in if !now, wasTyping, !paused { focused = true } }
     }
 
     private func box(_ i: Int) -> some View {
@@ -489,7 +526,7 @@ private struct PlayScene: View {
             // Someone back from Home may have stopped showing earlier: this step means showing.
             if !model.isNowPlayingEnabled { await model.activateNowPlaying() }
             while !Task.isCancelled {
-                flow.checkPlayer(model.sessionController)
+                if model.usesNowPlaying() { flow.checkPlayer(model.sessionController) } else { flow.checkCard(model) }
                 try? await Task.sleep(for: .milliseconds(500))
             }
         }
@@ -578,7 +615,7 @@ private struct ContinueIntroScene: View {
             if noSubscription {
                 PrimaryButton("Done") { flow.finish() }
             } else {
-                PrimaryButton("Set Up Continue Listening") { flow.go(.continueMusic) }
+                PrimaryButton("Set Up Continue Listening") { flow.goOn(to: .continueMusic, model) }
                 SecondaryButton("Maybe Later") { flow.finish() }
             }
         }
@@ -605,18 +642,19 @@ private struct ContinueMusicScene: View {
                 StatusLine(done: true, text: "Connected to Music")
             } else if connection == nil {
                 Note(title: "This Mac can’t tell your iPhone when it’s done.", text: "Update Second Chair for Mac, or carry on once Music says it’s connected.",
-                     actionTitle: "It’s Connected") { flow.go(.continueAccess) }
+                     actionTitle: "It’s Connected") { flow.goOn(to: .continueAccess, model) }
             } else {
                 StatusLine(text: "Waiting for Music on \(flow.macName(model))…")
                 if flow.waitedLong {
                     Note(title: "Not connecting?", text: "The four-digit code goes into Music on your Mac, not here. It isn’t the six-digit pairing code.")
                 } else {
-                    Text("A new four-digit code, typed into Music on your Mac. Not the six-digit one.")
+                    Text("Can’t see it? Click the gear in the ♪ menu. The four-digit code goes into Music on your Mac.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
         } actions: {
-            EmptyView()
+            // Here again with Back.
+            if connected { PrimaryButton("Continue") { flow.goOn(to: .continueMusic, model) } }
         }
         .task {
             // Both halves of the step in turn: the menu item, then where the code goes.
@@ -637,7 +675,8 @@ private struct ContinueAccessScene: View {
     let flow: OnboardingCoordinator
 
     var body: some View {
-        if flow.accessRefused {
+        // Refused before, iOS won't ask again.
+        if flow.accessRefused || flow.appleMusicAccess == .denied {
             SetupScaffold(flow: flow, trailing: .none) {
                 SongSeats(startOnPhone: true)
                 DeviceLabel(onMac: false, text: "On this iPhone")

@@ -308,7 +308,7 @@ private struct ContainedFit: Equatable {
 
     @MainActor init(screen: GeometryProxy, typeSize: DynamicTypeSize, choice: ArtworkLayout) {
         let safe = screen.safeAreaInsets
-        width = min(screen.size.width, HomeView.widestColumn)
+        width = min(screen.size.width, typeSize.isAccessibilitySize ? HomeView.widestColumnLargeText : HomeView.widestColumn)
         margin = (width * 0.072).rounded()
         safeTop = safe.top
         viewport = screen.size.height + safe.bottom
@@ -888,6 +888,7 @@ private struct WordsShow: ViewModifier, Animatable {
 /// clear of it.
 private struct StatusShows: ViewModifier, Animatable {
     var openness: CGFloat
+    @Environment(\.containedFit) private var fit
     @Environment(\.coverTrack) private var track
     @State private var foot: CGFloat = .infinity
 
@@ -898,7 +899,7 @@ private struct StatusShows: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         let openness = ContainedMotion.paced(self.openness)
-        let shown = PlayerExpansion.clear(of: track.at(openness).minY, foot: foot)
+        let shown = PlayerExpansion.status(openness, clearOf: track.at(openness).minY, foot: foot, tallRow: fit?.stacked == true)
         return content
             .opacity(shown)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(CardSpace.name)).maxY } action: { if Measured.moved(foot, $0) { foot = $0 } }

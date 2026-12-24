@@ -61,6 +61,7 @@ Three kinds, all opaque bearer strings. Clients never parse them.
 | `PUT /v1/artwork/{artworkID}` | mac | image bytes → `201 ArtworkDescriptor` | §8 |
 | `GET /v1/artwork/{pairingID}/{artworkID}?sig=…` | signature or phone | — → `200` image | §8 |
 | `GET /v1/session` | phone | — → `200 SessionState` | §6 |
+| `GET /v1/session/socket` | phone | WebSocket upgrade → `101` | The same, kept up to date (§6) |
 | `POST /v1/commands` | phone | `CommandRequest` → `200 CommandResponse` | §7. Header `Idempotency-Key` |
 | `PUT /v1/tokens/start` | phone | `PushToStartTokenRegistration` → `204` | §9 |
 | `PUT /v1/tokens/session` | phone | `SessionPushTokenRegistration` → `204` | §9 |
@@ -101,8 +102,9 @@ Mac                         Relay                            Phone
 - **Nothing is granted by the code alone.** The claim waits for the person at the Mac. A denial
   answers `{"status":"denied"}` once; an unanswered claim expires with the code.
 - **The phone token is handed over once.** After the approved poll, the claim answers `410`.
-- **Rate limits:** 5 wrong guesses kill a code. Per client IP: 10 claims a minute, 5 pairing
-  creations an hour. Over the limit: `429 rate_limited` with `retryAfter`.
+- **Rate limits:** Per client address: 5 wrong codes in five minutes, 10 claims a minute, 30 pairing
+  creations an hour. An IPv6 /64 counts as one address. One address's wrong codes never affect
+  another's, or cancel a code (23 December 2026; before, five from anyone cleared every code). Over the limit: `429 rate_limited` with `retryAfter`.
 - A Mac that isn't connected when the claim arrives gets the `pair-request` when it next
   connects, if the claim hasn't expired.
 
@@ -183,6 +185,15 @@ updates the session, showing the last track paused, instead of ending it.
 
 The app calls it whenever it comes to the foreground and ends any local session the relay no
 longer has (relay design §7).
+
+**Watching (23 December 2026).** While the app is open it keeps one WebSocket,
+`GET /v1/session/socket`, with the phone's credential. Each text message is a whole
+`SessionState`: the first on connecting, then one whenever what `GET /v1/session` would answer
+changes. The relay reads nothing from the phone, and hibernates between changes. Close codes are
+§5's: `4410` when the phone is unpaired or replaced, `4409` for the oldest of more than four.
+The app reads `GET /v1/session` first, renews the socket every 5 minutes, and pings every 15 s. If
+the socket can't be opened, or keeps breaking, it reads every 5 s, as every version before this
+did. Those versions are unaffected.
 
 ---
 

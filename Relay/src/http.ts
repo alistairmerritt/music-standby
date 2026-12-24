@@ -43,6 +43,18 @@ export async function readJSON<T>(request: Request, limit = 64 * 1024): Promise<
   }
 }
 
+/**
+ * Who to count a request against. An IPv6 home or phone has a whole /64 to
+ * choose addresses from, so it counts as one.
+ */
 export function clientIP(request: Request): string {
-  return request.headers.get("CF-Connecting-IP") ?? "local";
+  const address = request.headers.get("CF-Connecting-IP") ?? "local";
+  if (!address.includes(":")) return address;
+  const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  if (v4) return v4[1];
+  const [head, tail] = address.toLowerCase().split("::");
+  const front = head ? head.split(":") : [];
+  const back = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? front : [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back];
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
 }

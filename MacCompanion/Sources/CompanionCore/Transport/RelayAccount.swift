@@ -96,9 +96,18 @@ public final class RelayAccount {
 
     @ObservationIgnored private let store: RelayCredentialStore
     @ObservationIgnored private let tokenBox: TokenBox
+    @ObservationIgnored private let pause: @Sendable (TimeInterval) async throws -> Void
+    @ObservationIgnored private var retrying: Task<Void, Never>?
+    @ObservationIgnored private var isRegistering = false
+    @ObservationIgnored private var device: DeviceIdentity?
+    @ObservationIgnored private var wasRefused = false
+    /// Made at the relay, not kept here yet.
+    @ObservationIgnored private var unsaved: RelayCredentials?
 
-    public init(baseURL: URL, store: RelayCredentialStore) {
-        client = RelayClient(baseURL: baseURL)
+    public init(baseURL: URL, store: RelayCredentialStore, session: URLSession = .shared,
+                pause: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
+        client = RelayClient(baseURL: baseURL, session: session)
+        self.pause = pause
         self.store = store
         let saved = store.load().flatMap { $0.baseURL == baseURL ? $0 : nil }
         credentials = saved
@@ -113,18 +122,56 @@ public final class RelayAccount {
 
     public var isRegistered: Bool { credentials != nil }
 
-    /// Creates the pairing once. Safe to call on every launch.
+    /// Creates the pairing once. Safe to call on every launch. When it can't
+    /// (no Wi-Fi yet at login, or the relay is busy), it goes on trying: until
+    /// 24 December 2026 it asked once, and a Mac that was offline then never
+    /// got a pairing code until the app was opened again.
     public func register(device: DeviceIdentity) async {
-        guard credentials == nil else { return }
+        self.device = device
+        retrying?.cancel()
+        retrying = nil
+        guard await !tryRegistering(device) else { return }
+        retrying = Task { [weak self, pause] in
+            var wait: TimeInterval = 2
+            while !Task.isCancelled {
+                guard let refused = self?.wasRefused else { return }
+                // Refused for asking too much: the relay counts by the hour.
+                try? await pause(refused ? 300 : wait)
+                wait = min(60, wait * 2)
+                guard !Task.isCancelled, let self else { return }
+                if await tryRegistering(device) { return }
+            }
+        }
+    }
+
+    /// True when there's nothing left to do.
+    private func tryRegistering(_ device: DeviceIdentity) async -> Bool {
+        guard credentials == nil else { return true }
+        // An attempt already on its way sets them.
+        guard !isRegistering else { return false }
+        isRegistering = true
+        defer { isRegistering = false }
         do {
-            let created = try await client.createPairing(device: device)
-            let saved = RelayCredentials(baseURL: client.baseURL, pairingID: created.pairingID, macToken: created.macToken)
-            try store.save(saved)
-            credentials = saved
-            tokenBox.value = saved.macToken
+            let made: RelayCredentials
+            if let unsaved {
+                made = unsaved
+            } else {
+                let created = try await client.createPairing(device: device)
+                made = RelayCredentials(baseURL: client.baseURL, pairingID: created.pairingID, macToken: created.macToken)
+            }
+            // A Keychain that refuses is asked again, not given a second pairing.
+            unsaved = made
+            try store.save(made)
+            unsaved = nil
+            credentials = made
+            tokenBox.value = made.macToken
+            wasRefused = false
             lastError = nil
+            return true
         } catch {
-            lastError = "Couldn’t register with the relay: \(error.localizedDescription)"
+            wasRefused = (error as? ProtocolError)?.code == .rateLimited
+            lastError = "This Mac couldn’t connect. Second Chair will keep trying."
+            return false
         }
     }
 
@@ -136,7 +183,7 @@ public final class RelayAccount {
             pairingCode = try await client.newPairingCode(macToken: credentials.macToken)
             lastError = nil
         } catch {
-            lastError = "Couldn’t get a pairing code: \(error.localizedDescription)"
+            lastError = "Couldn’t get a pairing code. Check that this Mac is online, then try again."
         }
     }
 
@@ -154,18 +201,36 @@ public final class RelayAccount {
         await register(device: device)
     }
 
-    /// Revokes both sides' credentials. The Mac registers afresh next time.
+    /// Revokes both sides' credentials, and registers afresh.
+    ///
+    /// When the relay can't be reached nothing changes and it says so: until
+    /// 24 December 2026 the Mac forgot its credential anyway, so it could
+    /// neither ask again nor connect, and whoever was paired stayed paired.
     public func unpair() async {
         guard let credentials else { return }
         do {
             try await client.unpair(macToken: credentials.macToken)
+        } catch let error as ProtocolError where [.unauthorized, .pairingRevoked, .notFound].contains(error.code) {
+            // Ended already, from the other side.
         } catch {
-            lastError = "The relay didn’t confirm unpairing: \(error.localizedDescription)"
+            lastError = "Couldn’t unpair. Check that this Mac is online, then try again."
+            return
         }
+        lastError = nil
+        // The relay closes the socket before it answers, and that registers
+        // this Mac afresh: the new registration isn't the one to forget.
+        guard self.credentials == credentials else { return }
         try? store.delete()
         self.credentials = nil
         tokenBox.value = nil
         pairingCode = nil
+        // With no connection to close, nothing else would register it again.
+        guard let device else { return }
+        Task { [weak self, pause] in
+            try? await pause(3)
+            guard let self, self.credentials == nil else { return }
+            await register(device: device)
+        }
     }
 }
 

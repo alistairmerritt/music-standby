@@ -1,5 +1,5 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MacSocket,
   call,
@@ -140,23 +140,60 @@ describe("pairing", () => {
     expect((await call("GET", `/v1/pairing/claim/${claim.claimID}`, { token: claim.claimSecret })).status).toBe(410);
   });
 
-  it("kills live codes after five wrong guesses", async () => {
+  const claimFrom = (ip: string, code: string) =>
+    call("POST", "/v1/pairing/claim", { body: { code, phone: phoneDevice }, headers: { "CF-Connecting-IP": ip } });
+
+  it("stops an address after five wrong codes, even with a right one", async () => {
     const { macToken } = await createMac();
     const { code } = await (await call("POST", "/v1/pairing/code", { token: macToken })).json<{ code: string }>();
     const wrong = code === "000000" ? "000001" : "000000";
-    for (let i = 0; i < 5; i++) {
-      await call("POST", "/v1/pairing/claim", { body: { code: wrong, phone: phoneDevice }, headers: { "CF-Connecting-IP": `10.0.0.${i}` } });
-    }
-    expect((await call("POST", "/v1/pairing/claim", { body: { code, phone: phoneDevice } })).status).toBe(404);
+    for (let i = 0; i < 5; i++) expect((await claimFrom("10.0.1.1", wrong)).status).toBe(404);
+    const stopped = await claimFrom("10.0.1.1", code);
+    expect(stopped.status).toBe(429);
+    expect(Number(stopped.headers.get("Retry-After"))).toBeGreaterThan(0);
+    // Being stopped didn't use the code up: the person it belongs to still can.
+    expect((await claimFrom("10.0.1.2", code)).status).toBe(202);
   });
 
-  it("rate-limits claims per address", async () => {
+  it("never lets one person's wrong codes cancel anyone else's", async () => {
+    const macs = await Promise.all([createMac(), createMac(), createMac()]);
+    const codes: string[] = [];
+    for (const { macToken } of macs) codes.push((await (await call("POST", "/v1/pairing/code", { token: macToken })).json<{ code: string }>()).code);
+    let wrong = 0;
+    const next = () => { do wrong += 1; while (codes.includes(String(wrong).padStart(6, "0"))); return String(wrong).padStart(6, "0"); };
+    // Forty wrong codes: from one address, then from many.
+    for (let i = 0; i < 20; i++) await claimFrom("10.0.2.1", next());
+    for (let i = 0; i < 20; i++) await claimFrom(`10.0.3.${i}`, next());
+    for (const [i, code] of codes.entries()) expect((await claimFrom(`10.0.4.${i}`, code)).status).toBe(202);
+  });
+
+  it("counts an IPv6 network as one address", async () => {
+    const { macToken } = await createMac();
+    const { code } = await (await call("POST", "/v1/pairing/code", { token: macToken })).json<{ code: string }>();
+    const wrong = code === "000000" ? "000001" : "000000";
+    for (let i = 0; i < 5; i++) await claimFrom(`2001:db8:5:6:${i}::9`, wrong);
+    expect((await claimFrom("2001:0db8:0005:0006:ffff::1", code)).status).toBe(429);
+    expect((await claimFrom("2001:db8:5:7::1", code)).status).toBe(202);
+  });
+
+  it("keeps no address once its time is up", async () => {
+    await claimFrom("10.0.5.1", "000009");
+    const left = await runInDurableObject(directoryStub(), async (instance, state) => {
+      const all = await state.storage.list<{ until: number }>({ prefix: "rate:wrong:10.0.5.1" });
+      expect(all.size).toBe(1);
+      for (const [key, value] of all) await state.storage.put(key, { ...value, until: Date.now() - 1 });
+      await (instance as unknown as { alarm(): Promise<void> }).alarm();
+      return (await state.storage.list({ prefix: "rate:wrong:10.0.5.1" })).size;
+    });
+    expect(left).toBe(0);
+  });
+
+  it("rate-limits claims per address, whatever they hold", async () => {
+    const attempt = () => call("POST", "/v1/pairing/claim", { body: { code: "not a code", phone: phoneDevice }, headers: { "CF-Connecting-IP": "203.0.113.9" } });
     const statuses: number[] = [];
-    for (let i = 0; i < 11; i++) {
-      statuses.push((await call("POST", "/v1/pairing/claim", { body: { code: "123456", phone: phoneDevice }, headers: { "CF-Connecting-IP": "203.0.113.9" } })).status);
-    }
-    expect(statuses.slice(0, 10).every((s) => s === 404)).toBe(true);
-    const limited = await call("POST", "/v1/pairing/claim", { body: { code: "123456", phone: phoneDevice }, headers: { "CF-Connecting-IP": "203.0.113.9" } });
+    for (let i = 0; i < 10; i++) statuses.push((await attempt()).status);
+    expect(statuses.every((s) => s === 400)).toBe(true);
+    const limited = await attempt();
     expect(limited.status).toBe(429);
     expect((await limited.json<any>()).error.retryAfter).toBeGreaterThan(0);
   });
@@ -598,6 +635,44 @@ describe("artwork follow-up", () => {
     await new Promise((r) => setTimeout(r, 900));
     const sent = (await pushes(phoneToken)).slice(before);
     expect(sent.map((p) => p.payload.aps.attributes.revision)).toEqual([withArt.revision, next.revision]);
+  });
+
+  describe("what the relay is charged for (24 December 2026)", () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const cover = (n: number) => n.toString(16).padStart(64, "0");
+    const upload = (macToken: string, id: string) => call("PUT", `/v1/artwork/${id}`, { token: macToken, raw: jpeg, headers: { "Content-Type": "image/jpeg" } });
+
+    it("keeps 16 covers, and asks again for one that's gone when its song comes back", async () => {
+      const { mac, macToken, phoneToken, pairingID } = await playingSetup();
+      const song = (n: number) => playback({ track: { id: `pid:C-${n}`, title: `Song ${n}`, artist: "A", album: "B", duration: 200, artworkID: cover(n) } });
+      mac.send({ type: "state", message: song(1) });
+      expect((await mac.next("artwork-request")).artworkID).toBe(cover(1));
+      for (let n = 1; n <= 17; n++) expect((await upload(macToken, cover(n))).status).toBe(201);
+      const kept = (n: number) => call("GET", `/v1/artwork/${pairingID}/${cover(n)}`, { token: phoneToken });
+      expect((await kept(2)).status).toBe(200);
+      expect((await kept(17)).status).toBe(200);
+      const back = song(1);
+      mac.send({ type: "state", message: back });
+      expect((await mac.next("artwork-request")).artworkID).toBe(cover(1));
+    });
+
+    it("leaves no timer running once the Mac has answered a command", async () => {
+      const { mac, phoneToken } = await playingSetup();
+      const started = vi.spyOn(globalThis, "setTimeout"), cleared = vi.spyOn(globalThis, "clearTimeout");
+      try {
+        const id = crypto.randomUUID();
+        const answer = call("POST", "/v1/commands", { token: phoneToken, headers: { "Idempotency-Key": id }, body: { command: { id, kind: "pause", issuedAt: new Date().toISOString() } } });
+        await mac.next("command");
+        mac.send({ type: "ack", ack: { commandID: id, accepted: true, revision: 1 } });
+        expect((await answer).status).toBe(200);
+        const long = started.mock.calls.map(([, ms], i) => ({ ms, timer: started.mock.results[i].value })).filter(({ ms }) => ms === 30_000);
+        expect(long).toHaveLength(1);
+        expect(cleared.mock.calls.map(([t]) => t)).toContain(long[0].timer);
+      } finally {
+        started.mockRestore();
+        cleared.mockRestore();
+      }
+    });
   });
 
   describe("after the phone downloads the artwork", () => {
@@ -1943,5 +2018,22 @@ describe("live activity (experiment)", () => {
     mac.send({ type: "state", message: next });
     await waitForRevision(phoneToken, next.revision);
     expect(await activityPushes(phoneToken)).toHaveLength(before);
+  });
+});
+
+describe("a pairing no phone has been let into", () => {
+  it("keeps no covers; the first phone has the song's asked for then", async () => {
+    const { macToken } = await createMac();
+    const mac = await MacSocket.connect(macToken);
+    const id = "ab".repeat(32);
+    const put = () => call("PUT", `/v1/artwork/${id}`, { token: macToken, raw: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1]), headers: { "Content-Type": "image/jpeg" } });
+    const track = { id: "pid:Low Sun", title: "Low Sun", artist: "Drift Hotel", album: "Small Hours", duration: 240, artworkID: id };
+    mac.send({ type: "state", message: playback({ track }) });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(mac.frames.some((f) => f.type === "artwork-request")).toBe(false);
+    expect((await put()).status).toBe(409);
+    await pairPhone(mac, macToken);
+    expect((await mac.next("artwork-request")).artworkID).toBe(id);
+    expect((await put()).status).toBe(201);
   });
 });

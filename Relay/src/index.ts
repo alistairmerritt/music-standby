@@ -45,7 +45,8 @@ async function route(request: Request, env: Env): Promise<Response> {
 }
 
 async function createPairing(request: Request, env: Env): Promise<Response> {
-  const wait = await directory(env).hit(`create:${clientIP(request)}`, 5, 3600);
+  // A campus or a phone network can be one address to us.
+  const wait = await directory(env).hit(`create:${clientIP(request)}`, 30, 3600);
   if (wait) throw new HttpError(429, "rate_limited", "too many new pairings from this address", wait);
   const body = await readJSON<{ device?: DeviceIdentity }>(request);
   if (!isDevice(body?.device) || body.device.kind !== "mac") throw new HttpError(400, "invalid_request", "device must be a mac DeviceIdentity");
@@ -62,7 +63,9 @@ async function claim(request: Request, env: Env): Promise<Response> {
   if (typeof body?.code !== "string" || !/^\d{6}$/.test(body.code) || !isDevice(body.phone)) {
     throw new HttpError(400, "invalid_request", "a six-digit code and a phone DeviceIdentity are required");
   }
-  const pairingID = await directory(env).consumeCode(body.code);
+  const found = await directory(env).consumeCode(body.code, clientIP(request));
+  if (found && "wait" in found) throw new HttpError(429, "rate_limited", "too many wrong codes", found.wait);
+  const pairingID = found?.pairingID;
   if (!pairingID) throw new HttpError(404, "pairing_code_invalid");
   const claimID = newID();
   const claimSecret = newToken("claim", pairingID);

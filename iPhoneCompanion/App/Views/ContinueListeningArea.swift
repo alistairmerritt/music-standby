@@ -107,6 +107,7 @@ struct ContinueListeningArea: View {
 
     private var phone: PhoneListening { .shared }
     private var player: SystemMusicPhonePlayer { phone.player }
+    private var shownSong: [String] { (shown?.track).map { [$0.title, $0.artist] } ?? [] }
     private var shown: DeviceSession? { device.flatMap(listening.session) ?? listening.primarySession }
     private var macPlaying: Bool { listening.mac?.isPlaying == true }
     /// The song shown could be continued, problems aside: not the last song
@@ -176,6 +177,11 @@ struct ContinueListeningArea: View {
         .animation(.home(reduceMotion: reduceMotion), value: runner.working)
         .animation(.home(reduceMotion: reduceMotion), value: runner.result)
         .onChange(of: [macPlaying, phonePlaying]) { runner.result = nil }
+        // What went wrong was about the song before. Good news stays: a
+        // station's first song is a change too, and its note is about that.
+        .onChange(of: shownSong) {
+            if runner.result?.isFailure == true { runner.result = nil }
+        }
         .onChange(of: runner.working) { _, working in if working == nil { held = nil } }
         // Only before stopping a different song at the destination (review §9).
         .confirmationDialog(confirming.flatMap { options.confirmations[$0]?.title } ?? "",
@@ -330,6 +336,7 @@ struct ContinueListeningArea: View {
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: inline ? nil : .infinity)
+            .onAppear { if result.isFailure { AccessibilityNotification.Announcement(result.text).post() } }
             .id(result.text)
             .transition(.giveWay)
     }

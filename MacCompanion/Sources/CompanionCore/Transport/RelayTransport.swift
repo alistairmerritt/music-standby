@@ -27,6 +27,9 @@ public actor RelayTransport: CompanionTransport {
     private var socket: URLSessionWebSocketTask?
     private var isOpen = false
     private var runner: Task<Void, Never>?
+    /// Counts connects and disconnects: a loop told to stop may still be
+    /// finishing when the next begins, and mustn't touch what's now that one's.
+    private var turn = 0
     private var backoff = ReconnectBackoff()
 
     public var pingInterval: Duration = .seconds(30)
@@ -47,11 +50,15 @@ public actor RelayTransport: CompanionTransport {
     public func connect(hello: Hello) async {
         self.hello = hello
         wanted = true
-        if runner == nil { runner = Task { await self.run() } }
+        guard runner == nil else { return }
+        turn += 1
+        let mine = turn
+        runner = Task { await self.run(mine) }
     }
 
     public func disconnect() async {
         wanted = false
+        turn += 1
         runner?.cancel()
         runner = nil
         socket?.cancel(with: .normalClosure, reason: nil)
@@ -72,9 +79,9 @@ public actor RelayTransport: CompanionTransport {
 
     // MARK: Connection loop
 
-    private func run() async {
-        defer { runner = nil }   // so a later connect() can start again
-        while wanted, !Task.isCancelled {
+    private func run(_ mine: Int) async {
+        defer { if turn == mine { runner = nil } }   // so a later connect() can start again
+        while wanted, turn == mine, !Task.isCancelled {
             guard let token = token() else {
                 // Not registered yet; RelayAccount is creating the pairing.
                 statusContinuation.yield(ConnectionStatus(phase: .connecting, peerName: client.host))
@@ -82,10 +89,11 @@ public actor RelayTransport: CompanionTransport {
                 continue
             }
             let started = Date()
-            let outcome = await runOnce(token: token)
+            let outcome = await runOnce(token: token, turn: mine)
+            guard turn == mine else { return }   // disconnect() was called, and saw to these
             isOpen = false
             socket = nil
-            guard wanted, !Task.isCancelled else { return }   // disconnect() was called
+            guard wanted, !Task.isCancelled else { return }
             switch outcome {
             case .stop(let error):
                 wanted = false
@@ -105,7 +113,7 @@ public actor RelayTransport: CompanionTransport {
         case stop(ProtocolError)
     }
 
-    private func runOnce(token: String) async -> Outcome {
+    private func runOnce(token: String, turn mine: Int) async -> Outcome {
         statusContinuation.yield(ConnectionStatus(phase: .connecting, peerName: client.host))
         var request = URLRequest(url: client.socketURL)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -121,6 +129,7 @@ public actor RelayTransport: CompanionTransport {
             var welcomed = false
             while true {
                 let frame = try await receive(socket)
+                guard turn == mine else { throw CancellationError() }
                 if !welcomed, case .welcome = frame {
                     welcomed = true
                     isOpen = true

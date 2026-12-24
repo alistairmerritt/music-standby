@@ -128,9 +128,33 @@ public struct RelayPushTokenRegistrar: PushTokenRegistrar {
     private let local: MockPushTokenRegistrar
     private let client: @Sendable () -> RelayClient?
 
-    public init(container: SharedContainer, client: @escaping @Sendable () -> RelayClient?) {
+    /// Where the extension keeps what the relay has; nil in the app, which
+    /// sends it each time it opens and so puts right a relay that lost it.
+    private let delivered: URL?
+    private let now: @Sendable () -> Date
+
+    /// - Parameter remembersDelivery: For the Now Playing extension. iOS starts
+    ///   it afresh often, and asks it for the cover at once. Sending the same
+    ///   token again each time held a connection's memory just then, and iOS
+    ///   ended it at its 6 MB limit (seen on an iPhone, 23 December 2026).
+    public init(container: SharedContainer, client: @escaping @Sendable () -> RelayClient?,
+                remembersDelivery: Bool = false, now: @escaping @Sendable () -> Date = { Date() }) {
         local = MockPushTokenRegistrar(container: container)
         self.client = client
+        delivered = remembersDelivery ? container.file("delivered-token.json") : nil
+        self.now = now
+    }
+
+    private struct Delivery: Codable {
+        var sessionID, token: String
+        var at: Date
+    }
+    static let deliveryLasts: TimeInterval = 60 * 60
+
+    private func relayHas(_ hex: String, id: String) -> Bool {
+        guard let delivered, let data = try? Data(contentsOf: delivered), let last = try? JSONDecoder().decode(Delivery.self, from: data) else { return false }
+        let age = now().timeIntervalSince(last.at)
+        return last.token == hex && last.sessionID == id && age >= 0 && age < Self.deliveryLasts
     }
 
     // The local copy is a convenience. If it can't be written, the relay must
@@ -142,8 +166,11 @@ public struct RelayPushTokenRegistrar: PushTokenRegistrar {
     }
 
     public func registerUpdateToken(_ hex: String, forSessionID id: String) async throws {
+        if relayHas(hex, id: id) { return }
         try? await local.registerUpdateToken(hex, forSessionID: id)
-        try await client()?.registerSessionToken(hex, sessionID: id)
+        guard let client = client() else { return }
+        try await client.registerSessionToken(hex, sessionID: id)
+        if let delivered { try? JSONEncoder().encode(Delivery(sessionID: id, token: hex, at: now())).write(to: delivered, options: .atomic) }
     }
 
     public func invalidate(sessionID id: String) async throws {
@@ -197,7 +224,7 @@ public struct ExtensionServices: Sendable {
     public static func make(
         container: SharedContainer,
         credentials: any CredentialStore,
-        http: any HTTPSending = URLSessionHTTP(reuseConnections: false),
+        http: any HTTPSending = DirectHTTP.forExtension,
         allowMock: Bool = BuildFlavor.isDebug
     ) -> ExtensionServices {
         let credential: RelayCredential?
@@ -213,7 +240,7 @@ public struct ExtensionServices: Sendable {
             let client = RelayClient(credential: credential, http: http, artworkPolicy: .forExtension)
             return ExtensionServices(
                 commands: RelayCommandHandler(sender: client, reader: client),
-                tokens: RelayPushTokenRegistrar(container: container, client: { client }),
+                tokens: RelayPushTokenRegistrar(container: container, client: { client }, remembersDelivery: true),
                 artwork: ArtworkStore(container: container, fetcher: client),
                 usesRelay: true
             )
