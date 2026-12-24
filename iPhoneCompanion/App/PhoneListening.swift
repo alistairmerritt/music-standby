@@ -32,7 +32,8 @@ final class PhoneListening {
     /// When `nowPlaying` was read: its position is from then.
     private(set) var readAt: Date?
     /// When a reading last held steady (three alike, a second apart): what
-    /// may overrule a hand-over's assumption (`HandoverAssumption`).
+    /// may overrule a hand-over's assumption (`HandoverAssumption`). Kept only
+    /// while there is one.
     private(set) var steadyAt: Date?
 
     @ObservationIgnored private var readings = SteadyReadings()
@@ -61,7 +62,10 @@ final class PhoneListening {
     /// Home (23 November 2026); the first read counts at once.
     func observe(_ fresh: PhoneNowPlaying?, at now: Date = Date()) {
         let accepted = readings.observe(fresh, at: now)
-        if readings.steadyAt != steadyAt { steadyAt = readings.steadyAt }
+        // Only a hand-over's assumption asks (five seconds at most). Kept up to
+        // date all the time, it had Home drawn again every second, even with
+        // nothing playing (24 December 2026).
+        if HandoffMoment.shared.assumption != nil, readings.steadyAt != steadyAt { steadyAt = readings.steadyAt }
         if accepted { accept(fresh, at: now) }
     }
 
