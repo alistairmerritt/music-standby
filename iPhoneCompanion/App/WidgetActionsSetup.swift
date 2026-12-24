@@ -43,10 +43,10 @@ extension WidgetActions {
                 // The widgets learn what plays here, and ask in Home next time.
                 PhoneListening.shared.set(player.nowPlaying())
                 PhoneListening.shared.publishLatest()
-                throw WidgetActionError(message: "This iPhone is playing another song. Open Second Chair to replace it.")
+                throw WidgetActionError(message: "This \(ThisDevice.name) is playing another song. Open Second Chair to replace it.")
             case .unavailable where !macConnected: throw WidgetActionError(message: ShortcutError.notConnected)
             case .unavailable: throw WidgetActionError(message: "Nothing on your Mac can be continued here. The song has to be in Apple Music.")
-            case .notAllowed: throw WidgetActionError(message: "Allow access to Apple Music in Settings to continue listening on your iPhone.")
+            case .notAllowed: throw WidgetActionError(message: "Allow access to Apple Music in Settings to continue listening on your \(ThisDevice.name).")
             case .didNotStart: throw WidgetActionError(message: ContinueOutcome.didNotStartMessage(here: player.nowPlaying()))
             case .busy: throw WidgetActionError(message: HandoverGate.busyMessage)
             case .songChanged: throw WidgetActionError(message: "Your Mac is playing another song now. Try again.")
@@ -73,15 +73,15 @@ extension WidgetActions {
             case .sentBack, .sentAsStation, .sentKeptHere: return
             case .wouldReplace: throw WidgetActionError(message: "Your Mac is playing another song. Open Second Chair to replace it.")
             case .macPlaysOther: throw WidgetActionError(message: SendBackOutcome.macPlaysOtherMessage)
-            case .nothingPlayingHere: throw WidgetActionError(message: "Nothing is playing in Apple Music on your iPhone.")
+            case .nothingPlayingHere: throw WidgetActionError(message: "Nothing is playing in Apple Music on your \(ThisDevice.name).")
             case .macRefused: throw WidgetActionError(message: "Couldn’t start playback on your Mac.")
             case .macDidNotStart: throw WidgetActionError(message: "Your Mac didn’t respond. Try again.")
             // Only where someone is asked, which a widget never is.
             case .cancelled, .needsLibraryChoice, .libraryAddFailed: throw WidgetActionError(message: "Nothing was moved.")
             case .busy: throw WidgetActionError(message: HandoverGate.busyMessage)
             case .songChanged: throw WidgetActionError(message: player.nowPlaying()?.track == nil
-                ? "Nothing is playing in Apple Music on your iPhone."
-                : "Your iPhone has moved on to another song. Try again.")
+                ? "Nothing is playing in Apple Music on your \(ThisDevice.name)."
+                : "Your \(ThisDevice.name) has moved on to another song. Try again.")
             }
         }
         // The Live Activity card's buttons (experiment): straight to the relay,

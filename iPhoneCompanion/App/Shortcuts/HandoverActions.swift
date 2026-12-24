@@ -52,7 +52,7 @@ struct ContinueOnIPhoneIntent: AppIntent {
                 .continueOnPhone(with: player, timeout: canOpen ? 6 : 10, within: Self.timeLimit, from: .shortcuts)
         }
         if outcome == .didNotStart, canOpen {
-            try await continueInForeground("Open Second Chair to start the song on your iPhone?", alwaysConfirm: false)
+            try await continueInForeground("Open Second Chair to start the song on your \(ThisDevice.name)?", alwaysConfirm: false)
             outcome = try await ShortcutRemote.run { remote in
                 try await remote.read()
                 return await remote.handover(record: Self.log).continueOnPhone(with: player, within: Self.timeLimit, from: .shortcuts)
@@ -61,19 +61,19 @@ struct ContinueOnIPhoneIntent: AppIntent {
         let dialog: IntentDialog
         let value: ContinueResultValue
         switch outcome {
-        case .continued: (value, dialog) = (.continued, "Continuing on your iPhone.")
-        case .macStillPlaying: (value, dialog) = (.continuedMacStillPlaying, "Playing on your iPhone, but your Mac didn’t pause.")
+        case .continued: (value, dialog) = (.continued, "Continuing on your \(ThisDevice.name).")
+        case .macStillPlaying: (value, dialog) = (.continuedMacStillPlaying, "Playing on your \(ThisDevice.name), but your Mac didn’t pause.")
         // Only the song that moved pauses (14 December 2026).
         case .continuedMacMovedOn: (value, dialog) = (.continuedMacStillPlaying, IntentDialog(stringLiteral: ContinueOutcome.macMovedOnMessage))
         // Nothing new on the Mac since the last time, as on the next drive
         // with a CarPlay automation: carry on with what the phone has.
-        case .resumedHere: (value, dialog) = (.resumedOnIPhone, "Continuing where your iPhone left off.")
-        case .alreadyPlayingHere: (value, dialog) = (.alreadyPlaying, "Already playing on your iPhone.")
+        case .resumedHere: (value, dialog) = (.resumedOnIPhone, "Continuing where your \(ThisDevice.name) left off.")
+        case .alreadyPlayingHere: (value, dialog) = (.alreadyPlaying, "Already playing on your \(ThisDevice.name).")
         // Not live: the Mac's last-known song from where it last was.
         case .continuedWithoutMac(let away): (value, dialog) = (.resumedLastKnown, IntentDialog(stringLiteral: ContinueOutcome.withoutMacMessage(away, title: title)))
         case .unavailable where !macConnected: throw ShortcutError(ShortcutError.notConnected)
         case .unavailable: throw ShortcutError("Nothing on your Mac can be continued here. The song has to be in Apple Music.")
-        case .notAllowed: throw ShortcutError("Allow access to Apple Music in Settings to continue listening on your iPhone.")
+        case .notAllowed: throw ShortcutError("Allow access to Apple Music in Settings to continue listening on your \(ThisDevice.name).")
         case .didNotStart: throw ShortcutError(ContinueOutcome.didNotStartMessage(here: player.nowPlaying()))
         case .busy: throw ShortcutError(HandoverGate.busyMessage)
         // Only with a song to expect, which an action doesn't give.
@@ -102,7 +102,7 @@ struct ContinueOnMacIntent: AppIntent {
             let outcome = await handover.sendBackToMac(with: player, from: .shortcuts)
             return (outcome: outcome, keptOut: handover.playedStationInsteadOfAdding)
         }
-        let stillHere = player.nowPlaying()?.isPlaying == true ? " Music is still playing on your iPhone." : ""
+        let stillHere = player.nowPlaying()?.isPlaying == true ? " Music is still playing on your \(ThisDevice.name)." : ""
         // Set to Ask Every Time, an action can't ask, so a playlist or album
         // outside the library went as its song's station: say why, once, in
         // the action's own answer rather than a notification (28 November 2026).
@@ -117,13 +117,13 @@ struct ContinueOnMacIntent: AppIntent {
             return .result(value: asStation ? .continuedAsStation : .continuedOnMac, dialog: IntentDialog(stringLiteral: SendBackOutcome.keptHereMessage))
         case .macPlaysOther: throw ShortcutError(SendBackOutcome.macPlaysOtherMessage + stillHere)
         case .wouldReplace: throw ShortcutError("Nothing was moved.")
-        case .nothingPlayingHere: throw ShortcutError("Nothing is playing in Apple Music on your iPhone.")
+        case .nothingPlayingHere: throw ShortcutError("Nothing is playing in Apple Music on your \(ThisDevice.name).")
         case .macRefused: throw ShortcutError("Couldn’t start playback on your Mac." + stillHere)
         case .macDidNotStart: throw ShortcutError("Your Mac didn’t respond. Try again." + stillHere)
         // Only where someone is asked, which an action never is.
         case .cancelled, .needsLibraryChoice, .libraryAddFailed: throw ShortcutError("Nothing was moved.")
         case .busy: throw ShortcutError(HandoverGate.busyMessage)
-        case .songChanged: throw ShortcutError("Your iPhone has moved on to another song. Try again.")
+        case .songChanged: throw ShortcutError("Your \(ThisDevice.name) has moved on to another song. Try again.")
         }
     }
 }

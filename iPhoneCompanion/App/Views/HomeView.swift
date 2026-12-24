@@ -1213,7 +1213,7 @@ struct HomeView: View {
     /// What the demo is, for App Review above all, and the way out.
     private var demoBanner: some View {
         Notice(symbol: "sparkles", title: "Demo",
-               text: "You’re trying a simulated Mac. Its songs are invented, and nothing plays aloud. Tap Show on Lock Screen, then lock your iPhone or stand it on a charger for StandBy.",
+               text: "You’re trying a simulated Mac. Its songs are invented, and nothing plays aloud. Tap Show on Lock Screen, then lock your \(ThisDevice.name == "iPhone" ? "iPhone or stand it on a charger for StandBy" : ThisDevice.name).",
                button: "Leave Demo") { Task { await model.leaveDemo() } }
     }
 

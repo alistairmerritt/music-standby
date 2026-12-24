@@ -134,7 +134,11 @@ public final class AppModel {
     /// Drains the transport until cancelled. Safe to call again afterwards: each
     /// run takes a fresh stream, which begins with the transport's current state.
     public func start() async {
-        guard !isConsumingEvents else { return }
+        // Followed already, perhaps by an action that ends in a moment: this
+        // takes over then, or the open app would hear nothing more.
+        while isConsumingEvents {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+        }
         isConsumingEvents = true
         defer { isConsumingEvents = false }
         setUpOnce()
@@ -374,9 +378,11 @@ public final class AppModel {
     /// showed the player on the Lock Screen about 20 s after the Mac started
     /// playing, without opening the app.
     public func activateNowPlaying(waitingForTheMacFor timeout: Duration) async -> Bool {
-        // Already running when the app is open; then this ends at once.
+        // Already followed when the app is open; then this only waits its turn.
         let listening = Task { await start() }
         defer { listening.cancel() }
+        await wake()
+        defer { Task { await rest() } }
         let step = Duration.milliseconds(50)
         var waited = Duration.zero
         while attributes?.track == nil, waited < timeout {
@@ -788,6 +794,22 @@ public final class AppModel {
         }
         pushTokens = registrar.current()
         record("Now Playing session ended: \(reason.rawValue)")
+    }
+
+    /// Going to the background stops the reads, so what's here is from then:
+    /// reads the Mac once more, for work iOS has woken the app to do.
+    func wake() async {
+        guard !isInFront, pairedMac != nil, attributes != nil || isConsumingEvents else { return }
+        await transport.connect()
+        await transport.refreshState()
+        // What was read arrives by the same way as everything else, in its turn.
+        try? await Task.sleep(for: .milliseconds(100))
+    }
+
+    /// The work is done, and the app isn't in front.
+    func rest() async {
+        guard !isInFront else { return }
+        await transport.suspend()
     }
 
     private func uploadTokens() async {

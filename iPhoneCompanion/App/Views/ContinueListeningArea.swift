@@ -336,6 +336,7 @@ struct ContinueListeningArea: View {
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: inline ? nil : .infinity)
+            .onAppear { if result.isFailure { AccessibilityNotification.Announcement(result.text).post() } }
             .id(result.text)
             .transition(.giveWay)
     }

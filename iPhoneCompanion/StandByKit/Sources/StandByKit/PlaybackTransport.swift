@@ -64,20 +64,20 @@ public enum TransportError: Error, Equatable, Sendable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .pairingRejected: "That code wasn’t accepted. Check the code shown on your Mac."
-        case .pairingDenied: "Your Mac didn’t allow this iPhone."
-        case .pairingExpired: "The code expired before your Mac allowed this iPhone. Get a new code and try again."
+        case .pairingDenied: "Your Mac didn’t allow this \(ThisDevice.name)."
+        case .pairingExpired: "The code expired before your Mac allowed this \(ThisDevice.name). Get a new code and try again."
         case .notConnected: "Your Mac isn’t connected."
         case .artworkUnavailable: "Artwork isn’t available."
-        case .notPaired: "This iPhone isn’t paired with a Mac."
+        case .notPaired: "This \(ThisDevice.name) isn’t paired with a Mac."
         case .rateLimited: "Too many attempts. Try again shortly."
         case .pairingRevoked: "This pairing has ended. Pair with your Mac again."
         case .commandRejected(.sessionMismatch), .commandRejected(.noSession): "That session has ended on your Mac."
         case .commandRejected(let code): "Your Mac refused that command (\(code.rawValue))."
         case .macUnreachable: "Your Mac didn’t respond."
         case .network(let detail): "Network problem: \(detail)"
-        case .timedOut: "The relay took too long to answer."
-        case .httpStatus(let status): "The relay returned HTTP \(status)."
-        case .malformedResponse: "The relay sent an unexpected response."
+        case .timedOut: "Second Chair’s server took too long to answer. Try again in a moment."
+        case .httpStatus: "Second Chair’s server had a problem. Try again in a moment."
+        case .malformedResponse: "Second Chair’s server had a problem. Try again in a moment."
         }
     }
 }

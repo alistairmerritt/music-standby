@@ -67,7 +67,7 @@ struct ShortcutError: Error, CustomLocalizedStringResourceConvertible {
         // Second Chair's server didn't answer: the phone's own connection, as in
         // a car between masts. Not the Mac (25 November 2026).
         case TransportError.timedOut, TransportError.network:
-            message = "Second Chair couldn’t reach its server, so it couldn’t ask your Mac. Check this iPhone is online and try again."
+            message = "Second Chair couldn’t reach its server, so it couldn’t ask your Mac. Check this \(ThisDevice.name) is online and try again."
         case let error as LocalizedError:
             message = error.errorDescription ?? error.localizedDescription
         default:

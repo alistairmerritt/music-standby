@@ -453,12 +453,18 @@ struct Harness {
         await eventually("delivered after restart") { h.model.attributes?.revision == 1 }
     }
 
-    @Test func secondStartWhileRunningDoesNotSubscribeAgain() async {
+    /// A second waits its turn, and takes over when the first ends.
+    @Test func secondStartWhileRunningDoesNotSubscribeAgain() async throws {
         let h = Harness()
         let task = await h.run()
-        defer { task.cancel() }
-        await h.model.start()
+        let second = Task { await h.model.start() }
+        defer { second.cancel() }
+        try await Task.sleep(for: .milliseconds(150))
         #expect(await h.transport.subscribeCount == 1)
+        task.cancel()
+        await task.value
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await h.transport.subscribeCount == 2 && h.model.isConsumingEvents)
     }
 
     @Test func restartPicksUpWhatHappenedWhileCancelled() async {

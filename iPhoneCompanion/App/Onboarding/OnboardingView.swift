@@ -498,7 +498,7 @@ private struct PlayScene: View {
             // Someone back from Home may have stopped showing earlier: this step means showing.
             if !model.isNowPlayingEnabled { await model.activateNowPlaying() }
             while !Task.isCancelled {
-                flow.checkPlayer(model.sessionController)
+                if model.usesNowPlaying() { flow.checkPlayer(model.sessionController) } else { flow.checkCard(model) }
                 try? await Task.sleep(for: .milliseconds(500))
             }
         }
@@ -614,13 +614,13 @@ private struct ContinueMusicScene: View {
                 StatusLine(done: true, text: "Connected to Music")
             } else if connection == nil {
                 Note(title: "This Mac can’t tell your iPhone when it’s done.", text: "Update Second Chair for Mac, or carry on once Music says it’s connected.",
-                     actionTitle: "It’s Connected") { flow.go(.continueAccess) }
+                     actionTitle: "It’s Connected") { flow.goOn(to: .continueAccess, model) }
             } else {
                 StatusLine(text: "Waiting for Music on \(flow.macName(model))…")
                 if flow.waitedLong {
                     Note(title: "Not connecting?", text: "The four-digit code goes into Music on your Mac, not here. It isn’t the six-digit pairing code.")
                 } else {
-                    Text("A new four-digit code, typed into Music on your Mac. Not the six-digit one.")
+                    Text("Can’t see it? Click the gear in the ♪ menu. The four-digit code goes into Music on your Mac.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -647,7 +647,8 @@ private struct ContinueAccessScene: View {
     let flow: OnboardingCoordinator
 
     var body: some View {
-        if flow.accessRefused {
+        // Refused before, iOS won't ask again.
+        if flow.accessRefused || flow.appleMusicAccess == .denied {
             SetupScaffold(flow: flow, trailing: .none) {
                 SongSeats(startOnPhone: true)
                 DeviceLabel(onMac: false, text: "On this iPhone")

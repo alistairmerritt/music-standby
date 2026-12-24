@@ -276,6 +276,12 @@ final class OnboardingCoordinator {
         }
     }
 
+    /// Shown as a Live Activity there is no player to wait for: the relay
+    /// starts the card as the Mac plays.
+    func checkCard(_ model: AppModel) {
+        if model.macTrack != nil, model.macIsPlaying { playerShowing = true }
+    }
+
     func showOnLockScreen(_ model: AppModel) async {
         await model.activateNowPlaying()
         await model.sessionController.requestPrimary()
