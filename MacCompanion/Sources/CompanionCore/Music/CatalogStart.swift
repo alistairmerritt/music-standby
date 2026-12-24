@@ -218,7 +218,8 @@ struct CatalogStart {
                 var elsewhere: MusicTrack?
                 let read = await wait(until: { read in
                     if there(read) { return true }
-                    guard let track = read.track, read.state == .playing, read.position > 0.3 else { elsewhere = nil; return false }
+                    guard let track = read.track, track.title != first.title || track.trackID != first.trackID,
+                          read.state == .playing, read.position > 0.3 else { elsewhere = nil; return false }
                     defer { elsewhere = track }
                     return elsewhere == track
                 }, for: Self.allowance)
@@ -263,9 +264,32 @@ struct CatalogStart {
             guard await wait(until: near, for: 1) != nil else { continue }
             if await wait(until: { !near($0) }, for: holdsFor) == nil { break }
         }
-        // The last word is Music's.
-        guard await wait(until: there, for: 1) != nil else { return await giveUp("Music plays another song") }
-        return .playing(steps: steps)
+        // The last word is Music's: this song, and moving. After a seek into
+        // what hasn't loaded, it can stop there, paused at the right point
+        // (24 December 2026, with a real iPhone, which never heard it play).
+        var before: TimeInterval?
+        var asked = now()
+        while over() == nil {
+            let read = await controller.snapshot()
+            guard there(read) else {
+                // A moment's flicker while it loads, or another song.
+                guard await wait(until: there, for: 1) != nil else { return await giveUp("Music plays another song") }
+                continue
+            }
+            if read.state == .playing {
+                if let last = before, read.position - last >= 0.2, read.position - last < 5 { return .playing(steps: steps) }
+                before = before.map { min($0, read.position) } ?? read.position
+            } else {
+                before = nil
+                if now().timeIntervalSince(asked) >= 0.5 {
+                    trace("stopped short; play again")
+                    _ = await controller.perform(.play)
+                    asked = now()
+                }
+            }
+            try? await Task.sleep(for: poll)
+        }
+        return await giveUp(over() ?? "out of time")
     }
 
     /// The same title and about the same length. Titles alone aren't enough:

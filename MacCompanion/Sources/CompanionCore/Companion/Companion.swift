@@ -933,7 +933,8 @@ public final class Companion {
             return HandOverStart(outcome: .failed("the song can't be looked up"), what: what)
         }
         let find = Task { await albums.album(withSong: catalogID) }
-        // Usually 0.3 s. Slower, and it's answered while still looking.
+        // Usually 0.3 s. Slower, and it's answered while still looking: reading
+        // Music first has taken 0.6 s of the relay's 1.2 s.
         if let answer = await Self.waitAtMost(catalogWait, { await Found(album: find.value) }), !canStart(catalogID, in: answer.album) {
             return HandOverStart(outcome: .failed("the song can't be started here"), what: what)
         }
@@ -1060,7 +1061,7 @@ public final class Companion {
     /// this Mac's library or queue has can be continued here.
     @ObservationIgnored public var catalogAlbums: (any CatalogAlbumLookup)?
     /// How long to look before answering the phone.
-    @ObservationIgnored var catalogWait: Duration = .milliseconds(800)
+    @ObservationIgnored var catalogWait: Duration = .milliseconds(500)
     /// How often to look for the phone's new playlist or album. Tests shorten it.
     @ObservationIgnored var libraryPoll: Duration = .seconds(2)
     /// How long after the phone asked to look. Tests shorten it.

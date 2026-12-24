@@ -618,6 +618,16 @@ import StandByProtocol
         #expect(r.music.heard == ["Notquiteyet"])
     }
 
+    /// Seen with a real iPhone: at the right point, but paused.
+    @Test func aSongThatStopsAfterItsSeekIsPlayedAgain() async throws {
+        let r = await rig(state: "paused")
+        r.music.stopAfterSeek()
+        _ = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", issuedAt: Date()))
+        #expect(await eventually(within: 5) { r.companion.events.contains { $0.text.contains("the song itself") } })
+        #expect(r.music.playerState == "playing" && r.music.position > 60)
+        #expect(await eventually { await self.states(r.relay).last?.state == .playing }, "and the phone hears it play")
+    }
+
     /// Silent on the way, and at the level it had once it's the song, or not.
     @Test func musicsVolumeComesBackHoweverItEnds() async throws {
         let r = await rig(state: "playing")

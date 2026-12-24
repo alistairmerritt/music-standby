@@ -51,6 +51,9 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
     private var _shown: [Track]?
     private var _playsIgnored = 0
     private var _streaming = false
+    private var _stopsAfterSeek = false
+    /// The next seek goes where nothing has loaded: Music stops there.
+    func stopAfterSeek() { lock.withLock { _stopsAfterSeek = true } }
     private var _stalePage: [Track]?
     func showFirst(_ page: [Track]) { lock.withLock { _stalePage = page } }
     private var _heard: [String] = []
@@ -135,7 +138,7 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
             }
             switch script {
             case .snapshot:
-                defer { if _streaming, _state == "playing", _position == 0 { _position = 0.05 } }
+                defer { if _streaming, _state == "playing" { _position += 0.06 } }
                 return .value(.text(snapshotText()))
             case .artwork:
                 guard _state != "stopped" else { return .value(.text("NO_TRACK")) }
@@ -154,6 +157,7 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
                 // Music loses a seek in a streamed song that hasn't started moving.
                 if _streaming, _position == 0 { return .value(.text("ok")) }
                 _position = min(max(0, seconds), tracks[_index].duration)
+                if _stopsAfterSeek { _stopsAfterSeek = false; _state = "paused" }
                 return .value(.text("ok"))
             case .setVolume(let level):
                 _volume = min(100, max(0, level))
