@@ -330,24 +330,28 @@ private struct PairScene: View {
             DeviceLabel(onMac: true, text: "On your Mac, then here")
             Headline(text: "Connect your iPhone.")
             Explanation(text: "On your Mac, click ♪ in the menu bar, then **\(MacMenuText.pairIPhone)** Scan the code with your iPhone’s Camera, or type the six digits here.")
-            CodeField(code: $flow.code, invalid: problemText != nil, disabled: flow.isPairing, paused: flow.showingHelp) { flow.submitCode(model) }
-                .padding(.top, 4)
-            if let problemText {
-                Text(problemText).font(.subheadline).foregroundStyle(.red).frame(maxWidth: .infinity).multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isStaticText)
-                    .onAppear { AccessibilityNotification.Announcement(problemText).post() }
-            } else if flow.isPairing {
-                HStack { Spacer(); ProgressView(); Spacer() }
-            } else {
-                HStack(spacing: 4) {
-                    Text("No Mac nearby?").foregroundStyle(.secondary)
-                    Button("Explore the demo") { flow.exploreDemo(model) }
+            VStack(alignment: .leading, spacing: 16) {
+                CodeField(code: $flow.code, invalid: problemText != nil, disabled: flow.isPairing, paused: flow.showingHelp) { flow.submitCode(model) }
+                    .padding(.top, 4)
+                if let problemText {
+                    Text(problemText).font(.subheadline).foregroundStyle(.red).frame(maxWidth: .infinity).multilineTextAlignment(.center)
+                        .accessibilityAddTraits(.isStaticText)
+                        .onAppear { AccessibilityNotification.Announcement(problemText).post() }
+                } else if flow.isPairing {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                } else {
+                    HStack(spacing: 4) {
+                        Text("No Mac nearby?").foregroundStyle(.secondary)
+                        Button("Explore the demo") { flow.exploreDemo(model) }
+                    }
+                    .font(.subheadline).frame(maxWidth: .infinity)
                 }
-                .font(.subheadline).frame(maxWidth: .infinity)
             }
+            .id(CodeInView.target)
         } actions: {
             EmptyView()
         }
+        .modifier(CodeInView(problem: problemText))
     }
 
     private var problemText: String? {
@@ -382,6 +386,30 @@ private struct PairScene: View {
         } actions: {
             PrimaryButton(button) { flow.tryPairingAgain() }
         }
+    }
+}
+
+/// Brings the code's boxes, and the reason a code failed, above the number pad.
+/// Left alone, iOS shows only the line being typed in: the boxes were cut off,
+/// and the reason was behind the number pad.
+struct CodeInView: ViewModifier {
+    static let target = "code and reason"
+    let problem: String?
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { page in
+            content
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in show(page) }
+                .task(id: problem) {
+                    // The number pad comes back, and iOS scrolls for it, first.
+                    guard problem != nil, (try? await Task.sleep(for: .seconds(0.6))) != nil else { return }
+                    show(page)
+                }
+        }
+    }
+
+    private func show(_ page: ScrollViewProxy) {
+        withAnimation { page.scrollTo(Self.target, anchor: .bottom) }
     }
 }
 
