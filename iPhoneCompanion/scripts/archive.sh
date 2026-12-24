@@ -33,6 +33,8 @@ first_line() { head -n 1 "$1" 2>/dev/null | tr -d '[:space:]' || true; }
 host=${MSB_RELAY_HOST:-$(first_line "$config/relay-host")}
 team=${MSB_TEAM_ID:-$(first_line "$config/team-id")}
 [[ -n "$host" ]] || fail "no relay host: set MSB_RELAY_HOST or write it to $config/relay-host"
+lab=$(first_line "$config/lab-relay-host")
+[[ -z "$lab" || "$host" != "$lab" ]] || fail "that's the lab's relay: everyone who updated would come up unpaired. Unset MSB_RELAY_HOST"
 [[ -n "$team" ]] || fail "no team ID: set MSB_TEAM_ID or write it to $config/team-id"
 destination=export
 [[ "${1:-}" == --upload ]] && destination=upload

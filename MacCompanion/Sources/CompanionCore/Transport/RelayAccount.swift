@@ -99,6 +99,7 @@ public final class RelayAccount {
     @ObservationIgnored private let pause: @Sendable (TimeInterval) async throws -> Void
     @ObservationIgnored private var retrying: Task<Void, Never>?
     @ObservationIgnored private var isRegistering = false
+    @ObservationIgnored private var device: DeviceIdentity?
     @ObservationIgnored private var wasRefused = false
     /// Made at the relay, not kept here yet.
     @ObservationIgnored private var unsaved: RelayCredentials?
@@ -126,6 +127,7 @@ public final class RelayAccount {
     /// 24 December 2026 it asked once, and a Mac that was offline then never
     /// got a pairing code until the app was opened again.
     public func register(device: DeviceIdentity) async {
+        self.device = device
         retrying?.cancel()
         retrying = nil
         guard await !tryRegistering(device) else { return }
@@ -181,7 +183,7 @@ public final class RelayAccount {
             pairingCode = try await client.newPairingCode(macToken: credentials.macToken)
             lastError = nil
         } catch {
-            lastError = "Couldn’t get a pairing code: \(error.localizedDescription)"
+            lastError = "Couldn’t get a pairing code. Check that this Mac is online, then try again."
         }
     }
 
@@ -199,18 +201,36 @@ public final class RelayAccount {
         await register(device: device)
     }
 
-    /// Revokes both sides' credentials. The Mac registers afresh next time.
+    /// Revokes both sides' credentials, and registers afresh.
+    ///
+    /// When the relay can't be reached nothing changes and it says so: until
+    /// 24 December 2026 the Mac forgot its credential anyway, so it could
+    /// neither ask again nor connect, and whoever was paired stayed paired.
     public func unpair() async {
         guard let credentials else { return }
         do {
             try await client.unpair(macToken: credentials.macToken)
+        } catch let error as ProtocolError where [.unauthorized, .pairingRevoked, .notFound].contains(error.code) {
+            // Ended already, from the other side.
         } catch {
-            lastError = "The relay didn’t confirm unpairing: \(error.localizedDescription)"
+            lastError = "Couldn’t unpair. Check that this Mac is online, then try again."
+            return
         }
+        lastError = nil
+        // The relay closes the socket before it answers, and that registers
+        // this Mac afresh: the new registration isn't the one to forget.
+        guard self.credentials == credentials else { return }
         try? store.delete()
         self.credentials = nil
         tokenBox.value = nil
         pairingCode = nil
+        // With no connection to close, nothing else would register it again.
+        guard let device else { return }
+        Task { [weak self, pause] in
+            try? await pause(3)
+            guard let self, self.credentials == nil else { return }
+            await register(device: device)
+        }
     }
 }
 

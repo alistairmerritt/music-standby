@@ -289,16 +289,24 @@ public final class Companion {
     public func willSleep() async {
         guard started, !isAsleep else { return }
         isAsleep = true
+        sleeps += 1
+        let mine = sleeps
         record("going to sleep: telling the relay")
         await serial { [weak self] in
             guard let self else { return }
             await self.ingest(await self.monitor.read(.sleep), trigger: .sleep)
+            guard self.isAsleep, self.sleeps == mine else { return }
             await self.send(.goodbye(reason: Self.sleepGoodbye))
         }
+        // The Mac may have slept before this was done, and woken: the
+        // connection is the new one then, and it stays.
+        guard isAsleep, sleeps == mine else { return }
         await transport.disconnect()
     }
 
     @MainActor private final class Flag { var isSet = false }
+    /// Tells a goodbye that finishes late which sleep it was for.
+    @ObservationIgnored private var sleeps = 0
 
     /// The reason a sleeping Mac gives (`MacFrame.goodbye`); the relay tells
     /// the phone the Mac is asleep rather than gone.
@@ -309,6 +317,9 @@ public final class Companion {
         guard started, isAsleep else { return }
         isAsleep = false
         record("awake: reconnecting")
+        // Afresh, though the goodbye wasn't finished: nothing sent before the
+        // sleep can be trusted to have a connection still.
+        await transport.disconnect()
         await transport.connect(hello: Hello(device: device))
         monitor.requestRead(.wake)
     }
@@ -584,7 +595,9 @@ public final class Companion {
         }
         remember(ack)
         lastAck = ack
-        record("command \(command.summary) → \(ack.accepted ? "accepted" : "rejected \(ack.error?.code.rawValue ?? "")") r\(ack.revision)")
+        let answer = "→ \(ack.accepted ? "accepted" : "rejected \(ack.error?.code.rawValue ?? "")") r\(ack.revision)"
+        // A catalogue ID names the song to anyone who looks it up: the menu's list only.
+        record("command \(command.summary) \(answer)", logged: "command \(command.kind.rawValue) \(answer)")
         return (ack, performed)
     }
 

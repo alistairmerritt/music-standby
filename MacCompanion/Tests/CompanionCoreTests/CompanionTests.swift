@@ -84,6 +84,21 @@ import StandByProtocol
         await eventually { await r.relay.sent.dropFirst(before).contains { if case .hello = $0 { true } else { false } } }
     }
 
+    /// The lid closed on a slow connection: the Mac slept before its goodbye
+    /// was done, woke, and the rest of the goodbye must not disconnect it
+    /// (24 December 2026: it stayed offline until the next sleep).
+    @Test func aGoodbyeThatFinishesAfterWakingDoesntDisconnect() async throws {
+        let r = await rig()
+        await r.relay.holdGoodbye(.milliseconds(400))
+        let sleeping = Task { await r.companion.willSleep() }
+        #expect(await eventually { r.companion.isAsleep })
+        try await Task.sleep(for: .milliseconds(150))
+        await r.companion.didWake()
+        await sleeping.value
+        #expect(!r.companion.isAsleep)
+        #expect(await r.relay.isConnected)
+    }
+
     /// macOS draws the menu bar icon again whenever what it reads is set.
     @Test func readsThatChangeNothingDontRedrawTheMenuBarIcon() async throws {
         let r = await rig(state: "paused")

@@ -25,6 +25,9 @@ public actor MockRelayTransport: CompanionTransport {
     public private(set) var timeline: [String] = []
     public private(set) var isConnected = false
     public var requestsArtwork: Bool
+    /// How long saying goodbye takes, on a slow connection.
+    public var goodbyeHeld: Duration?
+    public func holdGoodbye(_ time: Duration?) { goodbyeHeld = time }
     private var requested: Set<String> = []
     private let log: (@Sendable (String) -> Void)?
 
@@ -52,6 +55,7 @@ public actor MockRelayTransport: CompanionTransport {
 
     public func send(_ frame: MacFrame) async throws {
         guard isConnected else { throw ProtocolError(.notConnected) }
+        if case .goodbye = frame, let hold = goodbyeHeld { try? await Task.sleep(for: hold) }
         let data = try frame.encoded()
         let decoded = try MacFrame.decode(data)
         guard decoded == frame else {

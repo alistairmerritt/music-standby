@@ -115,4 +115,47 @@ struct RelayAccountTests {
         #expect(answers.count == 1)
         #expect(waits.all.isEmpty)
     }
+
+    @Test("Unpairing with no way to the relay keeps the pairing, says so, and works the second time")
+    func unpairOffline() async {
+        let store = MemoryStore()
+        let (account, answers, _) = account([made, nil, (204, ""), made], store: store)
+        await account.register(device: device)
+        await account.unpair()
+        #expect(account.isRegistered && account.token() == "t1" && store.load() != nil)
+        #expect(account.lastError?.contains("Couldn’t unpair") == true)
+        await account.unpair()
+        #expect(account.lastError == nil)
+        // No connection was open to say it's over: it registers again by itself.
+        #expect(await registered(account))
+        #expect(answers.count == 4)
+    }
+
+    @Test("A pairing ended from the other side is forgotten here")
+    func unpairedAlready() async {
+        let (account, answers, _) = account([made, (401, #"{"error":{"code":"unauthorized"}}"#), made])
+        await account.register(device: device)
+        await account.unpair()
+        #expect(await registered(account))
+        #expect(answers.count == 3 && account.lastError == nil)
+    }
+
+    @Test("Disconnected and connected again at once, there is one connection loop, not two")
+    func oneLoop() async throws {
+        let asked = OSAllocatedUnfairLock(initialState: 0)
+        let transport = RelayTransport(client: RelayClient(baseURL: URL(string: "https://nowhere.test")!)) { asked.withLock { $0 += 1 }; return nil }
+        let hello = Hello(device: device)
+        for _ in 0..<3 {
+            await transport.connect(hello: Hello(device: device))
+            try await Task.sleep(for: .milliseconds(50))
+            await transport.disconnect()
+        }
+        await transport.connect(hello: Hello(device: device))
+        try await Task.sleep(for: .milliseconds(200))
+        await transport.connect(hello: Hello(device: device))
+        asked.withLock { $0 = 0 }
+        try await Task.sleep(for: .milliseconds(2200))
+        #expect(asked.withLock { $0 } <= 3)
+        await transport.disconnect()
+    }
 }
