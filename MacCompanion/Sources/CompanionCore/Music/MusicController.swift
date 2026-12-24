@@ -158,39 +158,12 @@ public actor MusicController {
         return perform(script: .setRepeat(mode))
     }
 
-    /// Plays Apple Music's station with this ID (`ra.…`), as the phone was
-    /// playing it, for Continue on Mac. Music starts it on a song of its own
-    /// choosing: a station is made as it plays (17 November 2026).
-    public func playStation(_ station: StationPlace) -> CommandOutcome {
-        guard station.isValid, let url = Self.stationURL(id: station.id) else { return .failed("not a station ID") }
-        return perform(script: .openLocation(url))
-    }
+    /// Opens an Apple Music page. Music shows it, and plays nothing.
+    func openLocation(_ url: String) -> CommandOutcome { perform(script: .openLocation(url)) }
 
     /// Plays to the AirPlay device with this `AudioOutput.id`, and only to it.
     public func selectOutput(_ id: String) -> CommandOutcome {
         perform(script: .selectOutput(id))
-    }
-
-    /// Plays Apple Music's station for this catalogue song: Continue on Mac
-    /// for a song the Mac's queue doesn't have. Music can't be told to play
-    /// a catalogue song outside the library, but opening a station's link
-    /// plays it, and it usually starts with its song (2 of 3 on 15 Nov 2026).
-    public func playStation(seededBy catalogID: String) -> CommandOutcome {
-        guard let url = Self.stationURL(seededBy: catalogID) else { return .failed("not a catalogue ID: \(catalogID)") }
-        return perform(script: .openLocation(url))
-    }
-
-    /// `music://music.apple.com/<storefront>/station/ra.<id>`, with this
-    /// Mac's region as the storefront. Nil unless the ID is all digits.
-    static func stationURL(seededBy catalogID: String, region: String? = Locale.current.region?.identifier) -> String? {
-        guard !catalogID.isEmpty, catalogID.count <= 20, catalogID.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
-        return stationURL(id: "ra.\(catalogID)", region: region)
-    }
-
-    static func stationURL(id: String, region: String? = Locale.current.region?.identifier) -> String? {
-        guard StationPlace(id: id, name: "-").isValid else { return nil }
-        let storefront = (region ?? "us").lowercased().filter { $0.isASCII && $0.isLetter }
-        return "music://music.apple.com/\(storefront.count == 2 ? storefront : "us")/station/\(id)"
     }
 
     private func perform(script: MusicScript) -> CommandOutcome {

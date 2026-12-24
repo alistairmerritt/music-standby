@@ -43,12 +43,30 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
         ("Study HomePod", "HomePod", false, true, "f2:b6:61:a7:54:f9"),
         ("Bedroom Apple TV", "Apple TV", false, false, "12:89:91:41:fe:be"),
     ]
-    let tracks: [Track]
+    /// What's queued: `tracks` is replaced when a page is played.
+    private(set) var tracks: [Track]
+    /// Apple Music pages by ID. With nothing loaded, `play` plays the page
+    /// shown, from its first song, once it's ready (measured 24 December 2026).
+    private var _pages: [String: [Track]] = [:]
+    private var _shown: [Track]?
+    private var _playsIgnored = 0
+    private var _streaming = false
+    private var _stopsAfterSeek = false
+    /// The next seek goes where nothing has loaded: Music stops there.
+    func stopAfterSeek() { lock.withLock { _stopsAfterSeek = true } }
+    private var _stalePage: [Track]?
+    func showFirst(_ page: [Track]) { lock.withLock { _stalePage = page } }
+    private var _heard: [String] = []
+    func addPage(_ id: String, _ songs: [Track], playsIgnored: Int = 1) { lock.withLock { _pages[id] = songs; _playsIgnored = playsIgnored } }
+    /// Titles that played with the volume up: what someone would hear.
+    var heard: [String] { lock.withLock { _heard } }
 
     init(tracks: [Track] = FakeMusic.standardTracks, state: String = "paused") {
         self.tracks = tracks
         _state = state
     }
+
+    var playerState: String { lock.withLock { _state } }
 
     static let standardTracks = [
         Track(title: "Glasshouse Avenue", artist: "The Marram Grass", album: "The Marram Grass", duration: 473.114, pid: "542CEB17C137B39E", artwork: png(side: 800)),
@@ -93,6 +111,7 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
             _index = (_index + 1) % tracks.count
             _position = 0
             _state = "playing"
+            noteHeard()
         }
     }
     func quitDuringNextScript() { lock.withLock { _quitDuringNextScript = true } }
@@ -119,6 +138,7 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
             }
             switch script {
             case .snapshot:
+                defer { if _streaming, _state == "playing" { _position += 0.06 } }
                 return .value(.text(snapshotText()))
             case .artwork:
                 guard _state != "stopped" else { return .value(.text("NO_TRACK")) }
@@ -134,10 +154,14 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
                 return .value(.text("ok"))
             case .seek(let seconds):
                 guard _state != "stopped" else { return .failure(code: -1728, message: "Can’t set player position.") }
+                // Music loses a seek in a streamed song that hasn't started moving.
+                if _streaming, _position == 0 { return .value(.text("ok")) }
                 _position = min(max(0, seconds), tracks[_index].duration)
+                if _stopsAfterSeek { _stopsAfterSeek = false; _state = "paused" }
                 return .value(.text("ok"))
             case .setVolume(let level):
                 _volume = min(100, max(0, level))
+                noteHeard()
                 return .value(.text("ok"))
             case .setShuffle(let on):
                 _shuffle = on
@@ -159,6 +183,8 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
                     _index = (_index + 1) % tracks.count
                     _position = 0
                     _state = "playing"
+                } else {
+                    _shown = _pages.first { url.hasSuffix("/\($0.key)") }?.value
                 }
                 return .value(.text("ok"))
             }
@@ -181,9 +207,24 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
                 t.artwork == nil ? "0" : "1", String(_volume), outputsText].joined(separator: SnapshotParser.separator)
     }
 
+    /// Playing, and loud enough to hear.
+    private func noteHeard() {
+        if _state == "playing", _volume > 0, _heard.last != tracks[_index].title { _heard.append(tracks[_index].title) }
+    }
+
     private func apply(_ command: MusicCommand) {
+        defer { noteHeard() }
         switch command {
-        case .play: if _state != "stopped" { _state = "playing" }
+        case .play:
+            if _state != "stopped" {
+                _state = "playing"
+            } else if let page = _shown {
+                if _playsIgnored > 0 { _playsIgnored -= 1; return }
+                // The page before, still showing.
+                if let stale = _stalePage { _stalePage = nil; (tracks, _index, _position, _state) = (stale, 0, 0, "playing"); return }
+                (tracks, _index, _position, _state, _streaming) = (page, 0, 0, "playing", true)
+            }
+        case .stop: _state = "stopped"
         case .pause: if _state == "playing" { _state = "paused" }
         case .playPause: _state = _state == "playing" ? "paused" : "playing"
         case .next:

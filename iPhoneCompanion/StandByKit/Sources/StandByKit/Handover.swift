@@ -654,7 +654,7 @@ public struct Handover {
         LockScreenRecord.add("Continue on Mac from \(source.rawValue): \(outcome) in \(Self.seconds(since: started, now: now()))\(why)",
                              at: now(), in: widgetDefaults)
         switch outcome {
-        case .sentBack, .sentAsStation, .sentKeptHere: WidgetSnapshot.markOnIPhone(false, in: widgetDefaults)
+        case .sentBack, .sentKeptHere: WidgetSnapshot.markOnIPhone(false, in: widgetDefaults)
         default: break
         }
         return outcome
@@ -676,7 +676,7 @@ public struct Handover {
         // Playing or paused here: a paused song is still the phone's to hand on.
         guard let here = player.nowPlaying(), let catalogID = here.catalogID else { return .nothingPlayingHere }
         if let expected, !here.isSong(expected) {
-            record("Send back to Mac: Apple Music here has moved on from \(expected.title) to \(here.title); nothing moved")
+            record("Send back to Mac: Apple Music here has moved on from \(expected.title) to \(here.title ?? "another song"); nothing moved")
             return .songChanged
         }
         if !replacing.allowed, macAway() == nil, let mac = latest(), mac.state == .playing, let theirs = mac.track,
@@ -907,7 +907,7 @@ public struct Handover {
                 // The Mac has the music again: the next Continue on iPhone takes it.
                 memory.save(nil)
                 record("Send back to Mac: playing on the Mac \(ahead) song\(ahead == 1 ? "" : "s") on\(kept ? "" : "; Apple Music here is paused")")
-                return kept ? .sentKeptHere(asStation: false) : .sentBack
+                return kept ? .sentKeptHere : .sentBack
             }
             try? await sleep(0.5)
         }
@@ -962,20 +962,29 @@ public struct Handover {
             await refresh()
             if let current = latest(), current.state == .playing, let track = current.track,
                current.revision > (before?.revision ?? 0), track.id != before?.track?.id || track.catalogID == catalogID {
-                let sameSong = track.catalogID == catalogID
-                    || (track.catalogID == nil && here.title.map { track.title.caseInsensitiveCompare($0) == .orderedSame } == true)
-                if sameSong || (!onlyThisSong && Self.startsElsewhere(current, before: before, playlist: playlist, album: album)) {
+                // By catalogue ID, or as the same recording: the Mac looks an
+                // ID up by name, and can find the song on another release.
+                let sameTitle = here.title.map { track.title.caseInsensitiveCompare($0) == .orderedSame } == true
+                let sameLength = here.duration.map { abs($0 - track.duration) <= ListeningTrack.lengthTolerance } ?? false
+                let sameSong = track.catalogID == catalogID || (sameTitle && (track.catalogID == nil || sameLength))
+                if !sameSong, !onlyThisSong, Self.startsElsewhere(current, before: before, playlist: playlist, album: album) {
+                    // A Mac app from before 24 December 2026 plays the song's
+                    // station, which can begin with another song. That was
+                    // taken for the hand-over; it isn't one. Stopped there,
+                    // and it plays on here.
+                    record("Send back to Mac: the Mac started another song; paused there, and Apple Music here plays on")
+                    _ = await stepAck(RemoteCommand(kind: .pause, issuedAt: now()))
+                    return .macRefused
+                }
+                if sameSong {
                     arrival.fire()
-                    if sameSong { await seekIfTheMacMissedIt(player: player, here: here, since: started) }
+                    await seekIfTheMacMissedIt(player: player, here: here, since: started)
                     let kept = pauseHere(here, since: started, with: player)
                     memory.save(nil)
-                    let what = playlist != nil ? "the song's playlist (or its station)" : album != nil ? "the song's album (or its station)"
-                        : station != nil ? "the phone's station" : shuffledLibrary == true ? "the library, shuffled (or the song's station)" : "the song's station"
-                    let pausedHere = kept ? "" : "; Apple Music here is paused"
-                    record(sameSong ? "Send back to Mac: \(what) plays on the Mac from the same point\(pausedHere)"
-                                    : "Send back to Mac: \(what) plays on the Mac, from another song\(pausedHere)")
-                    if kept { return .sentKeptHere(asStation: !sameSong) }
-                    return sameSong ? .sentBack : .sentAsStation
+                    let what = playlist != nil ? "the song in its playlist" : album != nil ? "the song in its album"
+                        : shuffledLibrary == true ? "the song, then the library shuffled" : "the song"
+                    record("Send back to Mac: \(what) plays on the Mac from the same point\(kept ? "" : "; Apple Music here is paused")")
+                    return kept ? .sentKeptHere : .sentBack
                 }
                 if other?.id != track.id {
                     other = track

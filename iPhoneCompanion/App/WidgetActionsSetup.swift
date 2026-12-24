@@ -70,7 +70,7 @@ extension WidgetActions {
             }
             PhoneListening.shared.set(player.nowPlaying())
             switch outcome {
-            case .sentBack, .sentAsStation, .sentKeptHere: return
+            case .sentBack, .sentKeptHere: return
             case .wouldReplace: throw WidgetActionError(message: "Your Mac is playing another song. Open Second Chair to replace it.")
             case .macPlaysOther: throw WidgetActionError(message: SendBackOutcome.macPlaysOtherMessage)
             case .nothingPlayingHere: throw WidgetActionError(message: "Nothing is playing in Apple Music on your \(ThisDevice.name).")

@@ -212,7 +212,7 @@ public struct ContinueOptions: Equatable, Sendable {
             if macPlaying { return "Replaces what’s playing on your Mac." + iPhoneWillPause }
             return context.macQueueHasPhoneSong
                 ? "Plays this song on your Mac from the same point." + iPhoneWillPause
-                : "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station." + iPhoneWillPause
+                : "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song from its own album." + iPhoneWillPause
         // Leaves for Apple Music: the button says so (review §4).
         case .openMusic: return nil
         }

@@ -676,9 +676,11 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
             // Catalogue IDs tell apart songs of the same name. The companion's
             // queue reads have usually read the library already.
             if catalogByItemID.isEmpty { try await refreshLibrary() }
-            let body = try await get("/ctrl-int/1/playqueue-contents?span=\(PlaybackMessage.upNextLimit)")
+            // Far enough to see it: a long album's songs go past what the phone shows.
+            let span = max(PlaybackMessage.upNextLimit, index + 10)
+            let body = try await get("/ctrl-int/1/playqueue-contents?span=\(span)")
             status = .connected
-            let songs = upNext(from: body)
+            let songs = upNext(from: body, limit: span)
             guard let place = Self.locate(title: title, catalogID: catalogID, near: index, in: songs) else {
                 // Never the title. Once on 7 December 2026 a tap on Autoplay's
                 // first song was refused, and the next one wasn't.
@@ -872,7 +874,7 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
     /// `ceQs` of database, container, container item and item, 4 bytes each).
     /// A song the table names differently gets no catalogue ID, and the
     /// phone finds it by title and artist, so it's never another song.
-    func upNext(from body: Data) -> [QueuedTrack] {
+    func upNext(from body: Data, limit: Int = PlaybackMessage.upNextLimit) -> [QueuedTrack] {
         queueItems(in: body).map { found -> QueuedTrack in
             QueuedTrack(catalogID: catalogID(item: found.item, title: found.title),
                         title: found.title,
@@ -880,7 +882,7 @@ public actor MusicRemoteClient: MusicRemoteReading, MusicRemotePlaying, MusicRem
                         album: found.entry.all("ceQa").first?.string,
                         duration: Double(found.entry.all("astm").first?.integer ?? 0) / 1000)
         }
-        .prefix(PlaybackMessage.upNextLimit).map { $0 }
+        .prefix(limit).map { $0 }
     }
 
     /// A GET with the session, logging in first, and once again if Music

@@ -149,12 +149,29 @@ import StandByProtocol
         #expect(SnapshotParser.number("nan") == nil)
     }
 
-    @Test func aStationLinkIsBuiltOnlyFromADigitsOnlyID() {
-        #expect(MusicController.stationURL(seededBy: "1000017069", region: "AU") == "music://music.apple.com/au/station/ra.1000017069")
-        #expect(MusicController.stationURL(seededBy: "1000017069", region: nil) == "music://music.apple.com/us/station/ra.1000017069")
-        #expect(MusicController.stationURL(seededBy: "1000017069", region: "419") == "music://music.apple.com/us/station/ra.1000017069")
-        for bad in ["", "12a4", "1/../2", "ra.123", "123456789012345678901"] {
-            #expect(MusicController.stationURL(seededBy: bad, region: "AU") == nil, "\(bad)")
+    @Test func anAlbumLinkIsBuiltOnlyFromADigitsOnlyID() {
+        #expect(CatalogStart.albumURL(id: "900", region: "AU") == "music://music.apple.com/au/album/900")
+        #expect(CatalogStart.albumURL(id: "900", region: nil) == "music://music.apple.com/us/album/900")
+        #expect(CatalogStart.albumURL(id: "900", region: "419") == "music://music.apple.com/us/album/900")
+        for bad in ["", "1/../2", "12\" & quit", String(repeating: "1", count: 21)] { #expect(CatalogStart.albumURL(id: bad, region: "AU") == nil, "\(bad)") }
+    }
+
+    /// Discs in order, videos and songs that can't be streamed left out.
+    @Test func theCataloguesAlbumIsReadInPlayingOrder() async {
+        let lookup = ITunesCatalogAlbums(country: "AU") { url in
+            Data((url.query()!.contains("entity=song") ? """
+            {"results":[{"wrapperType":"collection","collectionId":900},
+            {"wrapperType":"track","kind":"song","trackId":3,"collectionId":900,"trackName":"C","trackTimeMillis":1000,"discNumber":2,"trackNumber":1},
+            {"wrapperType":"track","kind":"song","trackId":2,"collectionId":900,"trackName":"B","trackTimeMillis":2500,"discNumber":1,"trackNumber":2},
+            {"wrapperType":"track","kind":"music-video","trackId":9,"collectionId":900,"trackName":"V","discNumber":1,"trackNumber":3},
+            {"wrapperType":"track","kind":"song","trackId":8,"collectionId":900,"trackName":"X","discNumber":1,"trackNumber":4,"isStreamable":false},
+            {"wrapperType":"track","kind":"song","trackId":1,"collectionId":900,"trackName":"A","discNumber":1,"trackNumber":1}]}
+            """ : #"{"results":[{"wrapperType":"track","kind":"song","trackId":3,"collectionId":900,"trackName":"C"}]}"#).utf8)
         }
+        let album = await lookup.album(withSong: "3")
+        #expect(album?.id == "900" && album?.songs.map(\.title) == ["A", "B", "C"] && album?.songs[1].duration == 2.5)
+        #expect(await lookup.album(withSong: "4") == nil, "a song that isn't there")
+        #expect(await lookup.album(withSong: "3&x=1") == nil)
+        #expect(await ITunesCatalogAlbums { _ in throw URLError(.notConnectedToInternet) }.album(withSong: "3") == nil)
     }
 }

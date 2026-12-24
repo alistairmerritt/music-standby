@@ -463,13 +463,13 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
         #expect(await relay.sent.map(\.command.kind) == [.playStation, .seek])
     }
 
-    @Test func aStationStartingWithAnotherSongStillTakesOverWithoutASeek() async throws {
+    @Test func aStationStartingWithAnotherSongIsPausedAndThisPlaysOn() async throws {
         let relay = pausedMac()
         await relay.setNext(macPlays("777", title: "Another Song"))
         let phone = phone()
-        #expect(try await handBack(relay, phone) == .sentAsStation)
-        #expect(await relay.sent.map(\.command.kind) == [.playStation])
-        #expect(phone.pauses == 1)
+        #expect(try await handBack(relay, phone) == .macRefused)
+        #expect(await relay.sent.map(\.command.kind) == [.playStation, .pause])
+        #expect(phone.pauses == 0)
     }
 
     @Test func anOlderMacSaysNoAndThePhoneCarriesOn() async throws {

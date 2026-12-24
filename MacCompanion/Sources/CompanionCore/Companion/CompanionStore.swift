@@ -16,6 +16,7 @@ public final class CompanionStore: @unchecked Sendable {
         static let listeningSessionSavedAt = "listeningSessionSavedAt"
         static let deviceID = "deviceID"
         static let phoneHasMusic = "phoneHasMusic"
+        static let quietedVolume = "quietedVolume"
     }
 
     /// Written before each state frame is sent, so a crash can't reuse it.
@@ -44,6 +45,15 @@ public final class CompanionStore: @unchecked Sendable {
         } else {
             defaults.removeObject(forKey: Key.listeningSession)
             defaults.removeObject(forKey: Key.listeningSessionSavedAt)
+        }
+    }
+
+    /// Music's volume from before it was silenced to find a song, until it's
+    /// back: a crash in between would leave Music silent.
+    public var quietedVolume: Int? {
+        get { defaults.object(forKey: Key.quietedVolume) as? Int }
+        set {
+            if let newValue { defaults.set(newValue, forKey: Key.quietedVolume) } else { defaults.removeObject(forKey: Key.quietedVolume) }
         }
     }
 

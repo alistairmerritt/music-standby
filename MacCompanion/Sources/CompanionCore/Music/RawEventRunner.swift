@@ -508,6 +508,7 @@ extension MusicCommand {
         case .playPause: Code.fcc("PlPs")
         case .next: Code.fcc("Next")
         case .previous: Code.fcc("Prev")
+        case .stop: Code.fcc("Stop")
         }
     }
 }

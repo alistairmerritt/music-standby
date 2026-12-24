@@ -188,7 +188,7 @@ struct MacPlaybackCardProgress: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Group {
                 if state.isPlaying {
-                    Text("−") + Text(timerInterval: range, countsDown: true)
+                    Text("−\(Text(timerInterval: range, countsDown: true))")
                 } else {
                     Text("−" + Self.clock(max(state.duration - state.elapsed, 0)))
                 }

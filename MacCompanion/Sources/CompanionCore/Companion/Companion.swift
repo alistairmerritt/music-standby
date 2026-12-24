@@ -233,6 +233,7 @@ public final class Companion {
             for await status in statuses { self?.connectionChanged(status) }
         })
         monitor.start()
+        Task { await restoreMusicVolume() }   // the app went away while it found a song
         let transport = transport
         let hello = Hello(device: device)
         Task { await transport.connect(hello: hello) }
@@ -244,6 +245,9 @@ public final class Companion {
         sleepObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         sleepObservers.removeAll()
         monitor.stop()
+        // Never leave Music silent, or on a song nobody asked for.
+        await endTheStart()
+        await restoreMusicVolume()
         await serial { [weak self] in await self?.send(.goodbye(reason: "app_quit")) }
         await transport.disconnect()
         listeners.forEach { $0.cancel() }
@@ -339,6 +343,8 @@ public final class Companion {
         enqueue { [weak self] in
             guard let self else { return }
             await monitor.waitOutLaunch()
+            await endTheStart()
+            stationSeek?.cancel()
             let outcome = await controller.perform(command)
             record("menu \(command.rawValue): \(outcome)")
             if outcome == .performed { scheduleSettleRead() } else { await ingest(await monitor.read(.command), trigger: .command) }
@@ -534,10 +540,19 @@ public final class Companion {
         } else {
             await monitor.waitOutLaunch()
             // Anything else from the phone ends a wait for its playlist to arrive.
-            if ![.seek, .setVolume, .selectOutput].contains(command.kind) { libraryWait?.cancel() }
+            // Play is what it's doing already.
+            if Self.choosesMusic.contains(command.kind), !(command.kind == .play && startingSong) {
+                await endTheStart()
+                stationSeek?.cancel()
+            }
             let outcome: MusicController.CommandOutcome
             var start: HandOverStart?
             switch command.kind {
+            case .play where startingSong:
+                outcome = .performed
+            case .setShuffle where startingSong, .setRepeat where startingSong, .clearUpNext where startingSong:
+                // The queue these are for isn't there yet, and shuffle would lose the song.
+                outcome = .failed("Music is still finding the song")
             case .seek:
                 // Clamped to the track Music had at the last read; Music
                 // clamps again to the one it has now.
@@ -545,7 +560,15 @@ public final class Companion {
                 let position = command.position ?? 0
                 outcome = await controller.seek(to: duration > 0 ? min(position, duration) : position)
             case .setVolume:
-                outcome = await controller.setVolume(Int((min(1, max(0, command.level ?? 0)) * 100).rounded()))
+                let level = Int((min(1, max(0, command.level ?? 0)) * 100).rounded())
+                if startingSong {
+                    // Silent while it finds a song: the level is for the song.
+                    store.quietedVolume = level
+                    outcome = .performed
+                } else {
+                    outcome = await controller.setVolume(level)
+                    if outcome == .performed { store.quietedVolume = nil }
+                }
             case .selectOutput:
                 outcome = await controller.selectOutput(command.outputID ?? "")
             case .playStation:
@@ -585,7 +608,7 @@ public final class Companion {
                 ack = .accepted(command.id, revision: publisher.latestRevision)
                 // Continue on Mac from the library at the phone's song: only that
                 // song counts as arrived on the phone (16 December 2026).
-                if let start, !start.waiting, start.fromLibrary { ack.startedAtTheSong = true }
+                if let start, start.onlyTheSong || (!start.waiting && start.fromLibrary) { ack.startedAtTheSong = true }
                 if command.kind == .pause, command.reason == .continueOnPhone {
                     phoneHasMusic = true
                     recordHandBack("the iPhone has the music now")
@@ -601,6 +624,8 @@ public final class Companion {
         return (ack, performed)
     }
 
+    /// Commands that decide what plays: they end a start still on its way.
+    static let choosesMusic: Set<CommandKind> = [.play, .pause, .next, .previous, .playStation, .playQueueItem]
     static let queueKinds: Set<CommandKind> = [.playQueueItem, .setShuffle, .setRepeat, .clearUpNext]
 
     /// Music takes `set shuffle enabled` and `set song repeat` in Autoplay
@@ -701,6 +726,9 @@ public final class Companion {
     }
 
     private func ingest(_ snapshot: MusicSnapshot, trigger: MusicMonitor.Trigger) async {
+        if startingSong, snapshot.state != .notRunning { return }
+        // Music had quit, or didn't answer, when its volume was to go back.
+        if store.quietedVolume != nil, snapshot.volume != nil { await restoreMusicVolume() }
         // Reads queue behind commands, so one taken before a command's own
         // re-read can arrive after it. Seen against real Music: a notification
         // read from before a pause landed after the pause and briefly said
@@ -736,7 +764,9 @@ public final class Companion {
             recordHandBack("Music started here: Continue from iPhone is over")
         }
         let artworkID = await artworkID(for: snapshot)
-        let queue = await remoteQueue(for: snapshot)
+        var queue = await remoteQueue(for: snapshot)
+        // Looked up by name, it can be another release of the same song.
+        if let startedSong, snapshot.track?.trackID == startedSong.trackID { queue?.catalogID = startedSong.catalogID }
         if let listening {
             let trackID = snapshot.track?.trackID
             let catalogID = queue?.catalogID ?? (message?.track?.id == trackID ? message?.track?.catalogID : nil)
@@ -840,6 +870,8 @@ public final class Companion {
         /// itself) at the phone's song, so the song that starts must be that
         /// one, by its persistent ID. A station starts where it likes.
         var fromLibrary = false
+        /// The song itself or nothing: the phone counts nothing else as arrived.
+        var onlyTheSong = false
     }
 
     /// Continue on Mac for a song outside the Mac's queue (17 November 2026),
@@ -858,22 +890,22 @@ public final class Companion {
         var waitFor = false
         if command.playlist == nil, let album = command.album {
             if !album.isValid {
-                recordHandBack("playStation: the phone's album place isn't usable; the station instead")
+                recordHandBack("playStation: the phone's album place isn't usable; the song by itself instead")
             } else if let player {
                 if let start = await playAlbum(catalogID, in: album, with: player, repeatMode: command.repeatMode) { return start }
                 waitFor = album.addedToLibrary == true
             } else {
-                recordHandBack("playStation: not connected to Music, so no album; the station instead")
+                recordHandBack("playStation: not connected to Music, so no album; the song by itself instead")
             }
         }
         if let place = command.playlist {
             if !place.isValid {
-                recordHandBack("playStation: the phone's playlist place isn't usable; the station instead")
+                recordHandBack("playStation: the phone's playlist place isn't usable; the song by itself instead")
             } else if let player {
                 if let start = await playPlaylist(catalogID, in: place, with: player, repeatMode: command.repeatMode) { return start }
                 waitFor = place.addedToLibrary == true
             } else {
-                recordHandBack("playStation: not connected to Music, so no playlist; the station instead")
+                recordHandBack("playStation: not connected to Music, so no playlist; the song by itself instead")
             }
         }
         if let player, waitFor {
@@ -889,27 +921,131 @@ public final class Companion {
                     recordHandBack("playStation: the song from the library, then the library shuffled")
                     return HandOverStart(outcome: .performed, shuffle: true, repeatMode: command.repeatMode, what: "the library", fromLibrary: true)
                 case .notHere:
-                    recordHandBack("playStation: the song isn't in the library here; the station instead")
+                    recordHandBack("playStation: the song isn't in the library here; the song by itself instead")
                 case .failed(let reason):
-                    recordHandBack("playStation: the library didn't play (\(reason)); the station instead")
+                    recordHandBack("playStation: the library didn't play (\(reason)); the song by itself instead")
                 }
             } else {
-                recordHandBack("playStation: not connected to Music, so no library shuffle; the station instead")
+                recordHandBack("playStation: not connected to Music, so no library shuffle; the song by itself instead")
             }
         }
-        return await playStation(for: command)
+        return await playTheSong(for: command)
     }
 
-    /// The phone's station when it says which, or else the song's.
-    private func playStation(for command: RemoteCommand) async -> HandOverStart {
-        if let station = command.station {
-            if station.isValid {
-                recordHandBack("playStation: the phone's station, which starts on a song of its own")
-                return HandOverStart(outcome: await controller.playStation(station), what: "the phone's station")
-            }
-            recordHandBack("playStation: the phone's station isn't usable; the song's station instead")
+    /// The song itself, from its Apple Music album (`CatalogStart`), or
+    /// nothing: until 24 December 2026 this played the song's station, which
+    /// started with another song about half the time. What the phone played
+    /// it from (a station, a playlist or album that isn't here) doesn't
+    /// follow; the right song does.
+    ///
+    /// Answers before Music starts, as finding the song takes a few seconds
+    /// and the relay waits 1.2 s. Says no at once when it can't be done, with
+    /// nothing changed here.
+    /// `since`: when the phone's request arrived, by this Mac's clock. The
+    /// phone gives up 15 s after it asked and plays on, so a start any later
+    /// would have both playing.
+    private func playTheSong(for command: RemoteCommand, since: Date? = nil) async -> HandOverStart {
+        let deadline = (since ?? now()).addingTimeInterval(CatalogStart.allowance)
+        let what = "the song from its album"
+        guard let catalogID = command.catalogID, let albums = catalogAlbums else {
+            recordHandBack("playStation: no way to look the song up; nothing changed")
+            return HandOverStart(outcome: .failed("the song can't be looked up"), what: what)
         }
-        return HandOverStart(outcome: await controller.playStation(seededBy: command.catalogID ?? ""), what: "the station")
+        let find = Task { await albums.album(withSong: catalogID) }
+        // Usually 0.3 s. Slower, and it's answered while still looking: reading
+        // Music first has taken 0.6 s of the relay's 1.2 s.
+        if let answer = await Self.waitAtMost(catalogWait, { await Found(album: find.value) }), !canStart(catalogID, in: answer.album) {
+            return HandOverStart(outcome: .failed("the song can't be started here"), what: what)
+        }
+        let last = libraryWait
+        last?.cancel()
+        libraryWait = Task { [weak self] in
+            // One at a time: the last may be in the middle of telling Music something.
+            await last?.value
+            guard let album = await find.value, let self, !Task.isCancelled, canStart(catalogID, in: album) else { return }
+            guard now() < deadline.addingTimeInterval(-CatalogStart.leastTime) else {
+                return recordHandBack("playStation: too late to start the song before the phone gives up; nothing changed")
+            }
+            await startTheSong(catalogID, in: album, for: command, by: deadline)
+        }
+        return HandOverStart(outcome: .performed, what: what, waiting: true, onlyTheSong: true)
+    }
+
+    private struct Found: Sendable { var album: CatalogAlbum? }
+
+    private func canStart(_ catalogID: String, in album: CatalogAlbum?) -> Bool {
+        guard let album, let index = album.songs.firstIndex(where: { $0.catalogID == catalogID }) else {
+            recordHandBack("playStation: Apple Music's catalogue has no such song here; nothing changed")
+            return false
+        }
+        guard CatalogStart.canReach(index, connected: remote is any MusicRemoteQueueing) else {
+            recordHandBack("playStation: song \(index + 1) of its album is too far to reach\(remote == nil ? " without a connection to Music" : ""); nothing changed")
+            return false
+        }
+        return true
+    }
+
+    private func startTheSong(_ catalogID: String, in album: CatalogAlbum, for command: RemoteCommand, by deadline: Date) async {
+        let asked = command.issuedAt ?? now()
+        let now = now
+        var start = CatalogStart(controller: controller, queue: remote as? any MusicRemoteQueueing,
+                                 deadline: deadline, now: now)
+        let log = Self.handBackLog
+        start.trace = { log.info("start the song: \(Int(now().timeIntervalSince(asked) * 1000), privacy: .public) ms \($0, privacy: .public)") }
+        // The album's first song, on the way, isn't what's playing: neither
+        // the phone nor the history hears of it.
+        startingSong = true
+        // Nor does the room: a slow Music can play a song on the way for a
+        // moment before it can be stopped (24 December 2026).
+        guard await quietMusic() else {
+            recordHandBack("playStation: couldn't start the song (Music's volume didn't change); nothing changed")
+            startingSong = false
+            return
+        }
+        let outcome = await start.start(catalogID, title: command.title, in: album) {
+            guard let position = command.position else { return 0 }
+            return command.positionIsPaused == true ? position : position + max(0, now().timeIntervalSince(asked)) + 0.2
+        }
+        // Music is at the song, stopped, or playing what someone here chose.
+        await restoreMusicVolume()
+        switch outcome {
+        case .playing(let steps):
+            recordHandBack("playStation: the song itself, from its album (\(steps) step\(steps == 1 ? "" : "s")), \(Int(now().timeIntervalSince(asked) * 1000)) ms after the phone asked")
+            if let mode = command.repeatMode { _ = await controller.setRepeat(mode) }
+            if let track = await controller.snapshot().track { startedSong = (track.trackID, catalogID) }
+        case .failed(let reason):
+            recordHandBack("playStation: couldn't start the song (\(reason)); Music is stopped, the phone plays on")
+        case .cancelled:
+            recordHandBack("playStation: something else was chosen meanwhile")
+        }
+        startingSong = false
+        refresh()
+    }
+
+    /// Music's own volume to 0, the level kept where a crash can't lose it.
+    /// Its `mute` won't do: it sets the volume to 0 and forgets what it was.
+    private func quietMusic() async -> Bool {
+        guard let level = await controller.snapshot().volume else { return false }
+        guard level > 0 else { return true }
+        store.quietedVolume = level
+        // Kept when it fails: Music can do it after the answer was given up
+        // on, and the next read puts it back.
+        return await controller.setVolume(0) == .performed
+    }
+
+    private func restoreMusicVolume() async {
+        guard let level = store.quietedVolume else { return }
+        // Turned up here meanwhile: that's the level now.
+        if let now = await controller.snapshot().volume, now > 0 { store.quietedVolume = nil; return }
+        // Kept if Music didn't take it, as when it has quit: `ingest` tries again.
+        if await controller.setVolume(level) == .performed { store.quietedVolume = nil }
+    }
+
+    /// Ends a hand-over still waiting or on its way, and lets its last word to
+    /// Music come before whatever is next.
+    private func endTheStart() async {
+        libraryWait?.cancel()
+        if startingSong { await libraryWait?.value }
     }
 
     /// Nil when the album isn't here with the song, or didn't play.
@@ -922,9 +1058,9 @@ public final class Companion {
             recordHandBack("playStation: the phone's album, from song \(index + 1) of \(album.count)\(album.isShuffled ? ", in order (Music can't shuffle within an album)" : "")")
             return HandOverStart(outcome: .performed, shuffle: false, repeatMode: repeatMode, what: "the album", fromLibrary: true)
         case .notHere:
-            if !quiet { recordHandBack("playStation: no album here has the song\(album.addedToLibrary == true ? " yet" : "; the station instead")") }
+            if !quiet { recordHandBack("playStation: no album here has the song\(album.addedToLibrary == true ? " yet" : "; the song by itself instead")") }
         case .failed(let reason):
-            recordHandBack("playStation: the album didn't play (\(reason)); the station instead")
+            recordHandBack("playStation: the album didn't play (\(reason)); the song by itself instead")
         }
         return nil
     }
@@ -937,14 +1073,23 @@ public final class Companion {
             recordHandBack("playStation: the phone's playlist, from song \(index + 1) of \(place.count)\(place.isShuffled ? ", shuffled" : "")")
             return HandOverStart(outcome: .performed, shuffle: place.isShuffled, repeatMode: repeatMode, what: "the playlist", fromLibrary: true)
         case .notHere:
-            if !quiet { recordHandBack("playStation: no playlist here by that name has the song\(place.addedToLibrary == true ? " yet" : "; the station instead")") }
+            if !quiet { recordHandBack("playStation: no playlist here by that name has the song\(place.addedToLibrary == true ? " yet" : "; the song by itself instead")") }
         case .failed(let reason):
-            recordHandBack("playStation: the playlist didn't play (\(reason)); the station instead")
+            recordHandBack("playStation: the playlist didn't play (\(reason)); the song by itself instead")
         }
         return nil
     }
 
     @ObservationIgnored private var libraryWait: Task<Void, Never>?
+    /// True while `CatalogStart` works its way to the song.
+    @ObservationIgnored private var startingSong = false
+    /// The song `CatalogStart` last started, by the ID the phone gave.
+    @ObservationIgnored private var startedSong: (trackID: String, catalogID: String)?
+    /// Finds a song's album in Apple Music's catalogue. Nil, and only songs
+    /// this Mac's library or queue has can be continued here.
+    @ObservationIgnored public var catalogAlbums: (any CatalogAlbumLookup)?
+    /// How long to look before answering the phone.
+    @ObservationIgnored var catalogWait: Duration = .milliseconds(500)
     /// How often to look for the phone's new playlist or album. Tests shorten it.
     @ObservationIgnored var libraryPoll: Duration = .seconds(2)
     /// How long after the phone asked to look. Tests shorten it.
@@ -980,12 +1125,8 @@ public final class Companion {
             }
             guard !Task.isCancelled else { return }
             recordHandBack("playStation: the phone's playlist or album didn't reach this library in \(Int(librarySyncWait)) s")
-            let start = await playStation(for: command)
-            if case .performed = start.outcome {
-                await afterStart(command, start)
-            } else {
-                recordHandBack("playStation: the station didn't play either")
-            }
+            // The phone waits for the list's own song, so this is in time.
+            _ = await playTheSong(for: command)
         }
     }
 
@@ -995,7 +1136,8 @@ public final class Companion {
         if let position = command.position, let title = command.title {
             seekWhenTheStationStarts(with: title, catalogID: start.fromLibrary ? command.catalogID : nil, at: position,
                                      issuedAt: command.issuedAt ?? now(), positionIsPaused: command.positionIsPaused ?? false,
-                                     shuffle: start.shuffle, repeatMode: start.repeatMode, what: start.what)
+                                     shuffle: start.shuffle, repeatMode: start.repeatMode, what: start.what,
+                                     command: start.fromLibrary ? command : nil)
         } else {
             if let shuffle = start.shuffle { _ = await controller.setShuffle(shuffle) }
             if let mode = start.repeatMode { _ = await controller.setRepeat(mode) }
@@ -1027,9 +1169,10 @@ public final class Companion {
     /// streamed songs aren't dependable (11 November 2026).
     private func seekWhenTheStationStarts(with title: String, catalogID: String? = nil, at position: TimeInterval, issuedAt: Date,
                                           positionIsPaused: Bool = false, shuffle: Bool? = nil, repeatMode: RepeatMode? = nil,
-                                          what: String = "the station") {
+                                          what: String = "the library", command: RemoteCommand? = nil) {
         let before = snapshot?.track?.persistentID ?? snapshot?.track?.title
         let player = remote as? any MusicRemotePlaying
+        let began = now()
         stationSeek?.cancel()
         stationSeek = Task { [weak self] in
             guard let self else { return }
@@ -1056,9 +1199,18 @@ public final class Companion {
                         recordHandBack("playStation: \(what) starts with the song; seek to \(Int(target)) s")
                     }
                 } else if !expected.isEmpty {
-                    recordHandBack("playStation: \(what) started another song, not the one asked for; no seek")
+                    // Not left playing over the phone's own.
+                    _ = await controller.perform(.pause)
+                    recordHandBack("playStation: \(what) started another song, not the one asked for; paused")
+                    if let command, !Task.isCancelled { _ = await playTheSong(for: command, since: began) }
+                    refresh()
+                    return
                 } else {
-                    recordHandBack("playStation: \(what) starts with another song; no seek")
+                    _ = await controller.perform(.pause)
+                    recordHandBack("playStation: \(what) started another song; paused")
+                    if let command, !Task.isCancelled { _ = await playTheSong(for: command, since: began) }
+                    refresh()
+                    return
                 }
                 // Say so now rather than at the next poll, up to 2 s away: the
                 // phone checks the Mac's position soon after and seeks itself

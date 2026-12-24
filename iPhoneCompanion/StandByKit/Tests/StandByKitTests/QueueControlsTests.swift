@@ -250,3 +250,49 @@ import Testing
         #expect(h.model.queueUpNext?.songs.count == 3)
     }
 }
+
+/// Play, Pause, Next and Previous say when they did nothing (24 December 2026).
+@MainActor
+@Suite struct TransportFailureTests {
+    @Test func aMacThatDoesntAnswerIsSaid() async throws {
+        let (h, task) = await playing()
+        defer { task.cancel() }
+        await h.transport.leaveUnanswered([.pause])
+        let sending = Task { await h.model.send(.pause) }
+        await eventually("sent") { await h.transport.sent.map(\.kind) == [.pause] }
+        let release = Task { while !Task.isCancelled { h.sleeper.releaseAll(); await Task.yield() } }
+        defer { release.cancel() }
+        #expect(await sending.value == TransportFailure(.pause, error: TransportError.macUnreachable, mac: nil))
+    }
+
+    @Test func aLateAnswerIsntAFailure() async throws {
+        let (h, task) = await playing()
+        defer { task.cancel() }
+        await h.transport.leaveUnanswered([.pause])
+        let sending = Task { await h.model.send(.pause) }
+        await eventually("sent") { await h.transport.sent.map(\.kind) == [.pause] }
+        await h.transport.emit(.playback(message(revision: 9, state: .paused)))
+        await eventually("paused") { !h.model.macIsPlaying }
+        let release = Task { while !Task.isCancelled { h.sleeper.releaseAll(); await Task.yield() } }
+        defer { release.cancel() }
+        #expect(await sending.value == nil)
+    }
+
+    @Test func theWordsSayWhatToDo() {
+        #expect(TransportFailure(.pause, error: TransportError.timedOut, mac: nil)?.title == "Couldn’t pause")
+        #expect(TransportFailure(.next, error: TransportError.macUnreachable, mac: "Studio Mac")?.message == "Studio Mac didn’t respond. Try again.")
+        #expect(TransportFailure(.play, error: TransportError.commandRejected(.musicNotRunning), mac: nil)?.message == "Music isn’t open on your Mac.")
+        // The song had changed by the time it arrived, or a slider: nothing to say.
+        #expect(TransportFailure(.next, error: TransportError.commandRejected(.noCurrentTrack), mac: nil) == nil)
+        #expect(TransportFailure(.setVolume, error: TransportError.timedOut, mac: nil) == nil)
+    }
+
+    private func playing() async -> (Harness, Task<Void, Never>) {
+        let h = Harness()
+        let task = await h.run()
+        await h.connected()
+        await h.transport.emit(.playback(message(revision: 2, state: .playing)))
+        await eventually("playing") { h.model.macIsPlaying }
+        return (h, task)
+    }
+}

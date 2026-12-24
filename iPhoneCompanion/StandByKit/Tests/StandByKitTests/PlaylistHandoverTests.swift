@@ -513,9 +513,9 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         #expect(phone.pauses == 0)
     }
 
-    /// The Mac didn't find the album and played the song's station, which
-    /// started on another album's song: that still counts, as before.
-    @Test func anAlbumsStationFallbackStillCounts() async throws {
+    /// An older Mac didn't find the album and played the song's station,
+    /// which started on another album's song.
+    @Test func anAlbumsStationFallbackIsNotTheSong() async throws {
         let relay = FakeRelay(mac(playingFromAA(state: .paused)))
         var station = macPlays("100000725", title: "Song Sixty-One")
         station.playback?.playlist = nil
@@ -524,8 +524,8 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         await relay.setNext(station)
         let phone = phone("100000724", playlist: nil)
         phone.albumHere = Self.album
-        #expect(try await handBack(relay, phone) == .sentAsStation)
-        #expect(phone.pauses == 1)
+        #expect(try await handBack(relay, phone) == .macRefused)
+        #expect(phone.pauses == 0)
     }
 
     /// A Mac that says it started its library at the song (16 December 2026):
@@ -759,7 +759,7 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
             let person = Person(.cancel)
             let outcome = try await library(relay, phone, ask: person.asker).outcome
             #expect(person.questions.isEmpty, "asked for \(outcome)")
-            #expect(outcome == .sentBack || outcome == .sentAsStation)
+            #expect(outcome == .sentBack || outcome == .macRefused)
         }
         try await neverAsked(phone("100000724", playlist: aaHere), await pausedMacThatPlays())
         let album = phone("100000724", playlist: nil)
@@ -1022,10 +1022,10 @@ private func playingFromAA(at place: PlaylistPlace = aa, state: PlaybackState = 
         let phone = phone("100000724", playlist: nil)
         let radio = StationPlace(id: "ra.100004166", name: "Made-Up Radio")
         phone.appleMusicHere = .station(radio)
-        #expect(try await handBack(relay, phone, addsToLibrary: true) == .sentAsStation)
+        #expect(try await handBack(relay, phone, addsToLibrary: true) == .macRefused)
         #expect(await relay.sent.map(\.command).first?.station == radio)
         #expect(phone.added.isEmpty)
-        #expect(phone.pauses == 1)
+        #expect(phone.pauses == 0, "the station's own song isn't this one")
     }
 
     @Test func aShuffledLibrarySongGoesAsTheLibraryShuffled() async throws {

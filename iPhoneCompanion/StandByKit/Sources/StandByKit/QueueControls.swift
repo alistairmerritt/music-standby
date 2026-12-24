@@ -73,6 +73,36 @@ public struct QueueFailure: Equatable, Sendable, Identifiable {
     }
 }
 
+/// Why a tap on Play, Pause, Next or Previous did nothing, for an alert:
+/// without one, a tap with no connection looked like a button that's broken.
+/// Nil when there's nothing the person could do about it, as when the song
+/// had changed by the time the tap arrived.
+public struct TransportFailure: Equatable, Sendable {
+    public var title: String
+    public var message: String
+
+    /// `mac`: which, by name, when there are several.
+    init?(_ kind: CommandKind, error: any Error, mac: String?) {
+        switch kind {
+        case .play: title = "Couldn’t play"
+        case .pause: title = "Couldn’t pause"
+        case .next, .previous: title = "Couldn’t change the song"
+        default: return nil
+        }
+        switch error {
+        case TransportError.timedOut, TransportError.network:
+            message = "Second Chair couldn’t reach its server. Check this \(ThisDevice.name) is online and try again."
+        case TransportError.notConnected: message = "\(mac ?? "Your Mac") isn’t connected."
+        case TransportError.macUnreachable, TransportError.commandRejected(.macUnreachable):
+            message = "\(mac ?? "Your Mac") didn’t respond. Try again."
+        case TransportError.commandRejected(.musicNotRunning): message = "Music isn’t open on \(mac ?? "your Mac")."
+        case TransportError.commandRejected(.automationDenied):
+            message = "Second Chair on \(mac ?? "your Mac") doesn’t have permission to control Music."
+        default: return nil
+        }
+    }
+}
+
 /// A queue action sent to the Mac whose result its state doesn't show yet.
 /// The queue shows it at once, as Apple Music does, until the Mac's state
 /// agrees or `until` passes: then the Mac's state stands, whatever it says.

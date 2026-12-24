@@ -144,7 +144,6 @@ struct RelayAccountTests {
     func oneLoop() async throws {
         let asked = OSAllocatedUnfairLock(initialState: 0)
         let transport = RelayTransport(client: RelayClient(baseURL: URL(string: "https://nowhere.test")!)) { asked.withLock { $0 += 1 }; return nil }
-        let hello = Hello(device: device)
         for _ in 0..<3 {
             await transport.connect(hello: Hello(device: device))
             try await Task.sleep(for: .milliseconds(50))

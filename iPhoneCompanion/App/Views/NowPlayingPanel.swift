@@ -1,3 +1,4 @@
+import Combine
 import os
 import StandByKit
 import SwiftUI
@@ -119,6 +120,7 @@ struct NowPlayingPanel: View {
     @ScaledMetric(relativeTo: .title2) private var besideArtist: CGFloat = 22
     /// The seek bar's height, its times included, so the volume can be
     /// spaced to match it (`controls`).
+    @State private var transportFailure: TransportFailure?
     @State private var seekBarHeight: CGFloat = 40
     /// On its side, how far below the screen's top the column starts.
     @State private var columnTop: CGFloat = 0
@@ -230,8 +232,9 @@ struct NowPlayingPanel: View {
         TransportControls(isPlaying: attributes.isPlaying, compact: compact, sideways: sideways) { kind in
             if let phone { return phone.transport(kind) }
             onTransport?(kind)
-            Task { await model.send(kind) }
+            Task { if let failure = await model.send(kind) { transportFailure = failure } }
         }
+        .transportAlert($transportFailure)
     }
 
     /// More shares of a column's spare height: SwiftUI shares it equally
@@ -972,5 +975,13 @@ struct TransportControls: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+}
+
+extension View {
+    /// Says why Play, Pause, Next or Previous did nothing on the Mac.
+    func transportAlert(_ failure: Binding<TransportFailure?>) -> some View {
+        alert(failure.wrappedValue?.title ?? "", isPresented: Binding(get: { failure.wrappedValue != nil }, set: { if !$0 { failure.wrappedValue = nil } }),
+              presenting: failure.wrappedValue) { _ in Button("OK", role: .cancel) {} } message: { Text($0.message) }
     }
 }

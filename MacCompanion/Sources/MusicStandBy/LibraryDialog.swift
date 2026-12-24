@@ -30,7 +30,7 @@ import StandByProtocol
     static let title = "Add to your library?"
     static let message = "To continue this playlist or album on your Mac, Second Chair may need to add it to your Apple Music library. Anything added stays there until you remove it."
     static let failedTitle = "Couldn’t add it to your library"
-    static let failedMessage = "Second Chair couldn’t add this playlist or album to your Apple Music library. Try again, or continue with a station based on the current song."
+    static let failedMessage = "Second Chair couldn’t add this playlist or album to your Apple Music library. Try again, or continue with the song without adding anything."
 
     /// Nil for Cancel (or Escape).
     /// `item`: the playlist or album, named as on the iPhone's sheet (a
@@ -41,7 +41,7 @@ import StandByProtocol
         let words = addFailed ? failedMessage : message
         alert.informativeText = item.flatMap(named).map { "\($0)\n\n\(words)" } ?? words
         alert.addButton(withTitle: addFailed ? "Try Again" : "Add & Continue")
-        alert.addButton(withTitle: "Play Song Station Instead")
+        alert.addButton(withTitle: "Continue Without Adding")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         if !addFailed {
             alert.showsSuppressionButton = true

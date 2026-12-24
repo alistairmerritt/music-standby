@@ -46,6 +46,7 @@ struct MusicStandByApp: App {
             return CatalogFillingRemote(remote: client, lookup: lookup)
         }
         companion.remote = reader(musicRemote.client)
+        companion.catalogAlbums = lookup == nil ? nil : ITunesCatalogAlbums()
         musicRemote.onClientChange = { [weak companion] client in companion?.remote = reader(client) }
         companion.askLibrary = { addFailed, item in await LibraryDialog.ask(addFailed: addFailed, item: item) }
         // The history and ListenBrainz: both off until turned on in the

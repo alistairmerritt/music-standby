@@ -126,7 +126,7 @@ import Testing
         let iPhoneLast = options(mac: mac(.paused), phone: phone(.paused), primary: .iPhone)
         #expect(iPhoneLast.captions[.phoneToMac] == "Plays this song on your Mac from the same point.")
         let station = options(mac: mac(.paused), phone: phone(.paused), primary: .iPhone, queueHasIt: false)
-        #expect(station.captions[.phoneToMac] == "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station.")
+        #expect(station.captions[.phoneToMac] == "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song from its own album.")
         let macLast = options(mac: mac(.paused), phone: phone(.paused), primary: .mac)
         #expect(macLast.captions[.macToPhone] == "Plays this song here from the same point.")
         let lookedUp = options(mac: mac(.paused), phone: nil, primary: .mac, noCatalogID: true)
@@ -216,7 +216,7 @@ import Testing
 
     @Test func aStationFallbackIsSaid() {
         let o = options(mac: mac(.paused), phone: phone(.playing), primary: .iPhone, queueHasIt: false)
-        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song’s station. Your iPhone will pause.")
+        #expect(o.captions[.phoneToMac] == "Plays this song on your Mac. If your Mac can’t play this playlist or album, it plays the song from its own album. Your iPhone will pause.")
     }
 
     // MARK: The Mac leads
