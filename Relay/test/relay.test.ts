@@ -2020,3 +2020,20 @@ describe("live activity (experiment)", () => {
     expect(await activityPushes(phoneToken)).toHaveLength(before);
   });
 });
+
+describe("a pairing no phone has been let into", () => {
+  it("keeps no covers; the first phone has the song's asked for then", async () => {
+    const { macToken } = await createMac();
+    const mac = await MacSocket.connect(macToken);
+    const id = "ab".repeat(32);
+    const put = () => call("PUT", `/v1/artwork/${id}`, { token: macToken, raw: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1]), headers: { "Content-Type": "image/jpeg" } });
+    const track = { id: "pid:Low Sun", title: "Low Sun", artist: "Drift Hotel", album: "Small Hours", duration: 240, artworkID: id };
+    mac.send({ type: "state", message: playback({ track }) });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(mac.frames.some((f) => f.type === "artwork-request")).toBe(false);
+    expect((await put()).status).toBe(409);
+    await pairPhone(mac, macToken);
+    expect((await mac.next("artwork-request")).artworkID).toBe(id);
+    expect((await put()).status).toBe(201);
+  });
+});

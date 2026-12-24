@@ -407,7 +407,12 @@ export class Pairing extends DurableObject<Env> {
       if (path === "/v1/mac/socket") return this.acceptMac(request, record);
       if (method === "POST" && path === "/v1/pairing/code") return this.newCode(record);
       const put = /^\/v1\/artwork\/([0-9a-f]{64})$/.exec(path);
-      if (put && method === "PUT") return this.putArtwork(request, put[1]);
+      if (put && method === "PUT") {
+        // Anyone may make a pairing. Until a phone is let in it keeps no pictures,
+        // or a few addresses could fill the relay's storage.
+        if (!record.phone) throw new HttpError(409, "invalid_request", "no phone is paired to show it");
+        return this.putArtwork(request, put[1]);
+      }
       throw new HttpError(404, "not_found");
     }
 
@@ -468,6 +473,8 @@ export class Pairing extends DurableObject<Env> {
     this.closePhones(); // after the change, so the last phone can't slip back in
     this.sendToMac({ type: "paired", phone: claim.phone });
     console.log(`pairing ${short(record.pairingID)}: paired with a phone`);
+    const [ws, playback] = [this.macSocket(), await this.ctx.storage.get<PlaybackMessage>("playback")];
+    if (ws && playback) await this.askForArtwork(ws, playback);
     return json(200, { status: "approved", pairingID: record.pairingID, phoneToken, mac: { id: record.mac.id, name: record.mac.name } });
   }
 
@@ -711,11 +718,7 @@ export class Pairing extends DurableObject<Env> {
     // An open app hears now, not after the pushes to Apple below.
     void this.tellPhones();
 
-    const art = message.track?.artworkID;
-    if (art && ARTWORK_ID.test(art) && !this.requested.has(art) && !(await this.ctx.storage.get(`art:${art}`))) {
-      this.requested.set(art, Date.now());
-      this.send(ws, { type: "artwork-request", artworkID: art });
-    }
+    await this.askForArtwork(ws, message);
 
     const state = stateOf(message);
     const session = await this.ctx.storage.get<Session>("session");
@@ -1521,6 +1524,15 @@ export class Pairing extends DurableObject<Env> {
   }
 
   // MARK: Artwork
+
+  /** Asks for the song's cover once, and only when there's a phone to show it on. */
+  private async askForArtwork(ws: WebSocket, message: PlaybackMessage): Promise<void> {
+    const art = message.track?.artworkID;
+    if (!art || !ARTWORK_ID.test(art) || this.requested.has(art) || (await this.ctx.storage.get(`art:${art}`))) return;
+    if (!(await this.record())?.phone) return;
+    this.requested.set(art, Date.now());
+    this.send(ws, { type: "artwork-request", artworkID: art });
+  }
 
   private async putArtwork(request: Request, artworkID: string): Promise<Response> {
     const contentType = (request.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
