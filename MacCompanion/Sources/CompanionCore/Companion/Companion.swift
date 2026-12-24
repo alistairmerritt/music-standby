@@ -233,6 +233,7 @@ public final class Companion {
             for await status in statuses { self?.connectionChanged(status) }
         })
         monitor.start()
+        Task { await restoreMusicVolume() }   // the app went away while it found a song
         let transport = transport
         let hello = Hello(device: device)
         Task { await transport.connect(hello: hello) }
@@ -534,7 +535,11 @@ public final class Companion {
         } else {
             await monitor.waitOutLaunch()
             // Anything else from the phone ends a wait for its playlist to arrive.
-            if ![.seek, .setVolume, .selectOutput].contains(command.kind) { libraryWait?.cancel() }
+            if ![.seek, .setVolume, .selectOutput].contains(command.kind) {
+                libraryWait?.cancel()
+                // On its way to a song: let its last word to Music come before this one's.
+                if startingSong { await libraryWait?.value }
+            }
             let outcome: MusicController.CommandOutcome
             var start: HandOverStart?
             switch command.kind {
@@ -545,7 +550,14 @@ public final class Companion {
                 let position = command.position ?? 0
                 outcome = await controller.seek(to: duration > 0 ? min(position, duration) : position)
             case .setVolume:
-                outcome = await controller.setVolume(Int((min(1, max(0, command.level ?? 0)) * 100).rounded()))
+                let level = Int((min(1, max(0, command.level ?? 0)) * 100).rounded())
+                if store.quietedVolume != nil {
+                    // Silent while it finds a song: the level is for the song.
+                    store.quietedVolume = level
+                    outcome = .performed
+                } else {
+                    outcome = await controller.setVolume(level)
+                }
             case .selectOutput:
                 outcome = await controller.selectOutput(command.outputID ?? "")
             case .playStation:
@@ -925,8 +937,11 @@ public final class Companion {
         if let answer = await Self.waitAtMost(catalogWait, { await Found(album: find.value) }), !canStart(catalogID, in: answer.album) {
             return HandOverStart(outcome: .failed("the song can't be started here"), what: what)
         }
-        libraryWait?.cancel()
+        let last = libraryWait
+        last?.cancel()
         libraryWait = Task { [weak self] in
+            // One at a time: the last may be in the middle of telling Music something.
+            await last?.value
             guard let album = await find.value, let self, !Task.isCancelled, canStart(catalogID, in: album) else { return }
             await startTheSong(catalogID, in: album, for: command)
         }
@@ -957,10 +972,19 @@ public final class Companion {
         // The album's first song, on the way, isn't what's playing: neither
         // the phone nor the history hears of it.
         startingSong = true
+        // Nor does the room: a slow Music can play a song on the way for a
+        // moment before it can be stopped (24 December 2026).
+        guard await quietMusic() else {
+            recordHandBack("playStation: couldn't start the song (Music's volume didn't change); nothing changed")
+            startingSong = false
+            return
+        }
         let outcome = await start.start(catalogID, title: command.title, in: album) {
             guard let position = command.position else { return 0 }
             return command.positionIsPaused == true ? position : position + max(0, now().timeIntervalSince(asked)) + 0.2
         }
+        // Music is at the song, stopped, or playing what someone here chose.
+        await restoreMusicVolume()
         switch outcome {
         case .playing(let steps):
             recordHandBack("playStation: the song itself, from its album (\(steps) step\(steps == 1 ? "" : "s")), \(Int(now().timeIntervalSince(asked) * 1000)) ms after the phone asked")
@@ -973,6 +997,26 @@ public final class Companion {
         }
         startingSong = false
         refresh()
+    }
+
+    /// Music's own volume to 0, the level kept where a crash can't lose it.
+    /// Its `mute` won't do: it sets the volume to 0 and forgets what it was.
+    private func quietMusic() async -> Bool {
+        guard let level = await controller.snapshot().volume, level > 0 else { return true }
+        store.quietedVolume = store.quietedVolume ?? level
+        guard await controller.setVolume(0) == .performed else {
+            store.quietedVolume = nil
+            return false
+        }
+        return true
+    }
+
+    private func restoreMusicVolume() async {
+        guard let level = store.quietedVolume else { return }
+        // Turned up here meanwhile: that's the level now.
+        if let now = await controller.snapshot().volume, now > 0 { store.quietedVolume = nil; return }
+        // Kept if Music didn't take it, as when it has quit: the next start says it again.
+        if await controller.setVolume(level) == .performed { store.quietedVolume = nil }
     }
 
     /// Nil when the album isn't here with the song, or didn't play.

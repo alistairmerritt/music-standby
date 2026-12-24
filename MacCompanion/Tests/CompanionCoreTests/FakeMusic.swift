@@ -55,7 +55,7 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
     func showFirst(_ page: [Track]) { lock.withLock { _stalePage = page } }
     private var _heard: [String] = []
     func addPage(_ id: String, _ songs: [Track], playsIgnored: Int = 1) { lock.withLock { _pages[id] = songs; _playsIgnored = playsIgnored } }
-    /// Titles that played on past their very start: what someone would hear.
+    /// Titles that played with the volume up: what someone would hear.
     var heard: [String] { lock.withLock { _heard } }
 
     init(tracks: [Track] = FakeMusic.standardTracks, state: String = "paused") {
@@ -108,6 +108,7 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
             _index = (_index + 1) % tracks.count
             _position = 0
             _state = "playing"
+            noteHeard()
         }
     }
     func quitDuringNextScript() { lock.withLock { _quitDuringNextScript = true } }
@@ -134,7 +135,7 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
             }
             switch script {
             case .snapshot:
-                defer { if _streaming, _state == "playing", _position == 0, _heard.last == tracks[_index].title { _position = 0.05 } }
+                defer { if _streaming, _state == "playing", _position == 0 { _position = 0.05 } }
                 return .value(.text(snapshotText()))
             case .artwork:
                 guard _state != "stopped" else { return .value(.text("NO_TRACK")) }
@@ -156,6 +157,7 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
                 return .value(.text("ok"))
             case .setVolume(let level):
                 _volume = min(100, max(0, level))
+                noteHeard()
                 return .value(.text("ok"))
             case .setShuffle(let on):
                 _shuffle = on
@@ -201,12 +203,17 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
                 t.artwork == nil ? "0" : "1", String(_volume), outputsText].joined(separator: SnapshotParser.separator)
     }
 
+    /// Playing, and loud enough to hear.
+    private func noteHeard() {
+        if _state == "playing", _volume > 0, _heard.last != tracks[_index].title { _heard.append(tracks[_index].title) }
+    }
+
     private func apply(_ command: MusicCommand) {
+        defer { noteHeard() }
         switch command {
         case .play:
             if _state != "stopped" {
                 _state = "playing"
-                _heard.append(tracks[_index].title)
             } else if let page = _shown {
                 if _playsIgnored > 0 { _playsIgnored -= 1; return }
                 // The page before, still showing.

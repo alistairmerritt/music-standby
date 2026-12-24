@@ -19,10 +19,14 @@ import StandByProtocol
 
     private func rig(state: String = "playing", defaults: UserDefaults? = nil, now: @escaping @Sendable () -> Date = { Date() },
                      tracks: [FakeMusic.Track] = FakeMusic.standardTracks, artworkLookup: (any CatalogArtworkLookup)? = nil,
-                     remote: (any MusicRemoteReading)? = nil) async -> Rig {
+                     remote: (any MusicRemoteReading)? = nil, quieted: Int? = nil) async -> Rig {
         let music = FakeMusic(tracks: tracks, state: state)
         let relay = MockRelayTransport()
         let defaults = defaults ?? UserDefaults(suiteName: "CompanionTests-\(UUID().uuidString)")!
+        if let quieted {
+            CompanionStore(defaults: defaults).quietedVolume = quieted
+            music.volume = 0
+        }
         let companion = Companion(controller: MusicController(runner: music, isRunning: music.processCheck),
                                   transport: relay, store: CompanionStore(defaults: defaults), device: Self.device,
                                   artworkLookup: artworkLookup, now: now, isMusicLaunching: { false })
@@ -44,12 +48,12 @@ import StandByProtocol
     }
 
     @discardableResult
-    private func eventually(_ condition: () async -> Bool) async -> Bool {
-        for _ in 0..<300 {
+    private func eventually(within seconds: Double = 3, _ condition: () async -> Bool) async -> Bool {
+        for _ in 0..<Int(seconds * 100) {
             if await condition() { return true }
             try? await Task.sleep(for: .milliseconds(10))
         }
-        Issue.record("condition not met within 3 s")
+        Issue.record("condition not met within \(seconds) s")
         return false
     }
 
@@ -547,7 +551,8 @@ import StandByProtocol
         #expect(await r.relay.ack(for: id)?.startedAtTheSong == true, "the phone waits for this song and no other")
         #expect(await eventually { r.music.playerState == "playing" && r.music.position > 60 }, "from where the phone is")
         #expect(r.music.current.title == "Notquiteyet" && r.music.position < 75)
-        #expect(r.music.heard == ["Notquiteyet"], "the album's first song is paused before it's heard")
+        #expect(await eventually { !r.music.heard.isEmpty })
+        #expect(r.music.heard == ["Notquiteyet"], "the album's first song isn't heard")
         #expect(!r.music.shuffle, "shuffle would start on another song")
         #expect(!r.music.openedLocations.contains { $0.contains("/station/") })
         #expect(await eventually { await self.states(r.relay).last?.track?.title == "Notquiteyet" })
@@ -582,13 +587,75 @@ import StandByProtocol
         #expect(r.music.playerState == "stopped" && r.music.heard.isEmpty, "silence, not another song")
     }
 
+    /// Music says the jump is done, then takes seconds to load the song. A skip
+    /// meanwhile went past it: 5 of 20 on real Music with the network busy.
+    private struct SlowRemote: MusicRemoteReading, MusicRemoteQueueing {
+        let music: FakeMusic
+        func queue(current track: MusicTrack?) async -> RemoteQueue? { nil }
+        func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?) { (nil, nil) }
+        func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome {
+            Task { try? await Task.sleep(for: .milliseconds(4_500)); for _ in 0...index { music.startNextSong() } }
+            return .done
+        }
+        func clearUpNext() async -> QueueEditOutcome { .done }
+    }
+
+    @Test func aSongThatLoadsSlowlyIsWaitedFor() async throws {
+        let r = await rig(state: "paused")
+        r.companion.remote = SlowRemote(music: r.music)
+        _ = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", issuedAt: Date()))
+        #expect(await eventually(within: 10) { r.music.playerState == "playing" && r.music.position > 60 })
+        #expect(r.music.current.title == "Notquiteyet" && !r.music.commands.contains(.next))
+    }
+
     /// `play` came while Music still showed the page before.
     @Test func aPageThatWasShowingBeforeIsntPlayed() async throws {
         let r = await rig(state: "paused")
         r.music.showFirst(FakeMusic.standardTracks)
         _ = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", issuedAt: Date()))
         #expect(await eventually { r.music.playerState == "playing" && r.music.position > 60 })
+        #expect(await eventually { !r.music.heard.isEmpty })
         #expect(r.music.heard == ["Notquiteyet"])
+    }
+
+    /// Silent on the way, and at the level it had once it's the song, or not.
+    @Test func musicsVolumeComesBackHoweverItEnds() async throws {
+        let r = await rig(state: "playing")
+        r.music.volume = 64
+        _ = await r.relay.simulate(.playStation(seededBy: "1000017070", position: 30, title: "Low Tide", issuedAt: Date()))
+        #expect(await eventually { r.music.volume == 0 })
+        #expect(await eventually { r.music.heard == ["Low Tide"] }, "only the song asked for is ever heard: \(r.music.heard)")
+        #expect(r.music.volume == 64)
+
+        let failing = await rig(state: "playing")
+        failing.music.volume = 64
+        failing.music.addPage("900", [Self.page[0], Self.page[2]])
+        _ = await failing.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", issuedAt: Date()))
+        #expect(await eventually(within: 8) { failing.companion.events.contains { $0.text.contains("couldn't start the song") } })
+        #expect(failing.music.volume == 64 && failing.music.playerState == "stopped" && failing.music.heard.isEmpty)
+
+        let paused = await rig(state: "playing")
+        paused.music.volume = 64
+        _ = await paused.relay.simulate(.playStation(seededBy: "1000017070", title: "Low Tide", issuedAt: Date()))
+        #expect(await eventually { paused.music.volume == 0 })
+        _ = await paused.relay.simulateCommand(.pause)
+        #expect(await eventually { paused.music.volume == 64 })
+        #expect(paused.music.playerState != "playing" && paused.music.heard.isEmpty)
+    }
+
+    @Test func aLevelChosenWhileMusicIsSilentIsTheSongs() async throws {
+        let r = await rig(state: "playing")
+        r.music.volume = 64
+        _ = await r.relay.simulate(.playStation(seededBy: "1000017070", position: 30, title: "Low Tide", issuedAt: Date()))
+        #expect(await eventually { r.music.volume == 0 })
+        _ = await r.relay.simulate(.setVolume(0.3))
+        #expect(await eventually { r.music.volume == 30 })
+        #expect(r.music.heard == ["Low Tide"])
+    }
+
+    @Test func aVolumeLeftAtZeroByACrashComesBackAtTheNextStart() async throws {
+        let r = await rig(state: "paused", quieted: 64)
+        #expect(await eventually { r.music.volume == 64 })
     }
 
     /// The same title twice: a live take, then the song. Length tells them apart.

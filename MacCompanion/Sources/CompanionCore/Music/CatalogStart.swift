@@ -98,10 +98,10 @@ public struct ITunesCatalogAlbums: CatalogAlbumLookup {
 /// Music has no command for it: AppleScript plays library songs only, and a
 /// song's link only shows it. Its station was used instead, and started with
 /// another song about half the time. But with nothing loaded (after `stop`),
-/// Music's `play` plays the page it shows. So: stop, open the song's album,
-/// play, and pause at once, which leaves the album's first song at 0:00
-/// without a sound; then go to the song, check that it is the song, play it,
-/// and move to the phone's point.
+/// Music's `play` plays the page it shows. So: stop, open the song's album and
+/// play, which starts the album's first song; then go to the song, check that
+/// it is the song, and move to the phone's point. Whoever calls this keeps
+/// Music silent until it returns.
 ///
 /// The album is Music's queue afterwards, so it carries on from the song.
 /// Whatever can't be confirmed is stopped, never left playing.
@@ -135,8 +135,9 @@ struct CatalogStart {
     /// How long a seek must hold to count.
     var holdsFor: TimeInterval = 0.8
 
-    /// Songs one at a time takes too long past this many.
-    static let stepsAtMost = 10
+    /// Songs one at a time takes too long past this many: about 1.7 s each on
+    /// real Music, of the 13 there are.
+    static let stepsAtMost = 5
 
     static func albumURL(id: String, region: String? = Locale.current.region?.identifier) -> String? {
         guard ITunesCatalogAlbums.isID(id) else { return nil }
@@ -166,9 +167,9 @@ struct CatalogStart {
         _ = await controller.setShuffle(false)
         guard case .performed = await controller.openLocation(url) else { return await giveUp("Music didn't open the album") }
 
-        // The album's first song, paused before it makes a sound. `play` can
-        // come while Music still shows the page before this one, and plays
-        // that: unload it and ask again.
+        // The album's first song, unheard: the companion has Music's volume at
+        // 0 until this returns. `play` can come while Music still shows the
+        // page before this one, and plays that: unload it and ask again.
         let inAlbum = { (track: MusicTrack) in
             Self.isSong(track, titles: titles, duration: wanted.duration)
                 || album.songs.contains { Self.isSong(track, titles: [$0.title], duration: $0.duration) }
@@ -182,7 +183,6 @@ struct CatalogStart {
                 askedAt = now()
             }
             if let track = await controller.snapshot().track {
-                _ = await controller.perform(.pause)
                 if inAlbum(track) { first = track; break }
                 _ = await controller.perform(.stop)
                 askedAt = now()
@@ -211,8 +211,6 @@ struct CatalogStart {
             if index > 0, let queue { jump = await queue.playUpNext(at: index - 1, title: wanted.title, catalogID: nil) }
             trace("jump to song \(index + 1): \(jump.map(String.init(describing:)) ?? "not connected")")
             if jump == .done {
-                // It plays at once. Left playing: a pause here throws away
-                // what has loaded, and costs seconds.
                 steps = 1
                 // The jump is confirmed, so however slowly the song loads it's
                 // waited for: a skip now would go past it. Only another song
@@ -232,7 +230,7 @@ struct CatalogStart {
             var current = first
             while !arrived {
                 if let end = over() { return await giveUp(end) }
-                guard steps <= Self.stepsAtMost, case .performed = await controller.perform(.next) else { return await giveUp("the song wasn't found in the album") }
+                guard steps <= Self.stepsAtMost + 1, case .performed = await controller.perform(.next) else { return await giveUp("the song wasn't found in the album") }
                 steps += 1
                 let last = current
                 // While a song loads, its name and length can be the last
@@ -244,11 +242,15 @@ struct CatalogStart {
         }
         if let end = over() { return await giveUp(end) }
 
-        _ = await controller.perform(.play)
-        // A seek before a streamed song is under way is lost, so once it moves.
-        guard await wait(until: { $0.state == .playing && $0.position > 0 && there($0) }, for: Self.allowance) != nil else {
-            return await giveUp("Music didn't play the song")
+        // A seek before a streamed song is under way is lost, so once it
+        // moves. Music can miss the `play` too, so while it stays paused
+        // it's asked again.
+        var moving = false
+        while !moving, over() == nil {
+            if await controller.snapshot().state != .playing { _ = await controller.perform(.play) }
+            moving = await wait(until: { $0.state == .playing && $0.position > 0 && there($0) }, for: 1.5) != nil
         }
+        guard moving else { return await giveUp("Music didn't play the song") }
         trace("the song is moving")
         // And one just after can be undone as it goes on loading (seen to
         // start again from 0:00), so until it has held for a moment.
