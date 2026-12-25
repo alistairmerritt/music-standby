@@ -1229,6 +1229,16 @@ public final class Companion {
                     guard !Task.isCancelled else { return }
                     recordHandBack("playStation: the station opened with the song just played; on to its next")
                     _ = await controller.perform(.next)
+                    // Music drops a skip while it's still loading a song: seen
+                    // once in four, with the song heard twice (25 December 2026).
+                    for _ in 0..<20 {
+                        try? await Task.sleep(for: .milliseconds(100))
+                        if Task.isCancelled { return }
+                        let after = await controller.glance()
+                        if after.track.map({ $0.title != played.title || $0.artist != played.artist }) ?? true { return }
+                    }
+                    recordHandBack("playStation: still that song; its next once more")
+                    _ = await controller.perform(.next)
                     return
                 }
                 if !same, read.state == .playing, read.position > 1.5 { return }

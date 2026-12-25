@@ -1246,6 +1246,16 @@ import StandByProtocol
         #expect(r.music.commands.filter { $0 == .next }.count == skips + 1)
     }
 
+    @Test func aSkipMusicDropsIsAskedAgain() async throws {
+        let r = await fromAStation()
+        let skips = r.music.commands.filter { $0 == .next }.count
+        r.music.stationRepeatsTheSong()
+        r.music.dropSkips(1)
+        r.music.position = 239.8
+        #expect(await eventually(within: 12) { r.music.current.title == "Low Tide" })
+        #expect(r.music.commands.filter { $0 == .next }.count == skips + 2)
+    }
+
     @Test func pausingKeepsTheStationForLater() async throws {
         let r = await fromAStation()
         _ = await r.relay.simulate(RemoteCommand(kind: .pause, issuedAt: Date()))

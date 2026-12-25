@@ -36,6 +36,9 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
     private var _volumeUpTakes: TimeInterval = 0
     /// Turning the volume up again takes real Music a few tenths of a second.
     func takeOverVolumeUp(_ seconds: TimeInterval) { lock.withLock { _volumeUpTakes = seconds } }
+    /// As Music does while a song is still loading: says yes, does nothing.
+    private var _skipsToDrop = 0
+    func dropSkips(_ count: Int) { lock.withLock { _skipsToDrop = count } }
     private var _shuffle = false
     var shuffle: Bool { lock.withLock { _shuffle } }
     private var _repeatMode: RepeatMode = .off
@@ -243,6 +246,7 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
         case .pause: if _state == "playing" { _state = "paused" }
         case .playPause: _state = _state == "playing" ? "paused" : "playing"
         case .next:
+            if _skipsToDrop > 0 { _skipsToDrop -= 1; break }
             _previousIndex = _index
             _staleReadsLeft = _staleReadsAfterSkip
             _index = (_index + 1) % tracks.count
