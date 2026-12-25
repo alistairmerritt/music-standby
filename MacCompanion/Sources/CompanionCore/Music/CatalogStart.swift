@@ -1,4 +1,5 @@
 import Foundation
+import StandByProtocol
 
 /// An Apple Music album, in the order Music plays it: what's needed to start
 /// one of its songs on a Mac whose library doesn't have it.
@@ -18,10 +19,20 @@ public struct CatalogAlbum: Equatable, Sendable {
     /// The catalogue's album ID: digits only.
     public var id: String
     public var songs: [Song]
+    /// As Music names it too.
+    public var title: String?
 
-    public init(id: String, songs: [Song]) {
+    public init(id: String, songs: [Song], title: String? = nil) {
         self.id = id
         self.songs = songs
+        self.title = title
+    }
+
+    /// An album known only by one of its songs: Apple's lookup lists some
+    /// without any (2 of about 30 in the charts, 25 December 2026). The songs
+    /// before it are there without names, so it has its place.
+    static func around(_ song: Song, at place: Int, id: String, title: String?) -> CatalogAlbum {
+        CatalogAlbum(id: id, songs: Array(repeating: Song(catalogID: "", title: "", duration: 0), count: place) + [song], title: title)
     }
 }
 
@@ -29,6 +40,15 @@ public protocol CatalogAlbumLookup: Sendable {
     /// The album this song belongs to. Nil when the catalogue doesn't have
     /// the song here, or didn't answer.
     func album(withSong catalogID: String) async -> CatalogAlbum?
+    /// The same, telling the album's ID as soon as it's known: its songs take
+    /// a second request.
+    func album(withSong catalogID: String, found: @escaping @Sendable (String) async -> Void) async -> CatalogAlbum?
+}
+
+extension CatalogAlbumLookup {
+    public func album(withSong catalogID: String, found: @escaping @Sendable (String) async -> Void) async -> CatalogAlbum? {
+        await album(withSong: catalogID)
+    }
 }
 
 /// Apple's public lookup, as `ITunesCatalogIDs` uses its search: the song, for
@@ -61,6 +81,7 @@ public struct ITunesCatalogAlbums: CatalogAlbumLookup {
             var trackId: Int?
             var collectionId: Int?
             var trackName: String?
+            var collectionName: String?
             var trackTimeMillis: Int?
             var discNumber: Int?
             var trackNumber: Int?
@@ -70,14 +91,25 @@ public struct ITunesCatalogAlbums: CatalogAlbumLookup {
     }
 
     public func album(withSong catalogID: String) async -> CatalogAlbum? {
+        await album(withSong: catalogID, found: { _ in })
+    }
+
+    public func album(withSong catalogID: String, found: @escaping @Sendable (String) async -> Void) async -> CatalogAlbum? {
         guard Self.isID(catalogID),
               let song = await rows(id: catalogID, songs: false)?.first(where: { $0.trackId.map(String.init) == catalogID }),
-              let albumID = song.collectionId, let rows = await rows(id: String(albumID), songs: true) else { return nil }
-        let songs = rows.filter { $0.wrapperType == "track" && $0.kind == "song" && $0.isStreamable != false && $0.trackId != nil }
+              song.isStreamable != false, let albumID = song.collectionId else { return nil }
+        async let telling: Void = found(String(albumID))
+        let answer = await rows(id: String(albumID), songs: true)
+        await telling
+        let songs = (answer ?? []).filter { $0.wrapperType == "track" && $0.kind == "song" && $0.isStreamable != false && $0.trackId != nil }
             .sorted { ($0.discNumber ?? 1, $0.trackNumber ?? 0) < ($1.discNumber ?? 1, $1.trackNumber ?? 0) }
             .map { CatalogAlbum.Song(catalogID: String($0.trackId!), title: $0.trackName ?? "", duration: Double($0.trackTimeMillis ?? 0) / 1000) }
-        guard songs.contains(where: { $0.catalogID == catalogID }) else { return nil }
-        return CatalogAlbum(id: String(albumID), songs: songs)
+        if songs.contains(where: { $0.catalogID == catalogID }) { return CatalogAlbum(id: String(albumID), songs: songs, title: song.collectionName) }
+        // Listed without this song: no use. Listed with none, or not at all:
+        // the song's own row says where it is, on a first disc.
+        guard songs.isEmpty, song.discNumber ?? 1 == 1, let number = song.trackNumber, (1...200).contains(number), let name = song.trackName else { return nil }
+        return .around(.init(catalogID: catalogID, title: name, duration: Double(song.trackTimeMillis ?? 0) / 1000),
+                       at: number - 1, id: String(albumID), title: song.collectionName)
     }
 
     private func rows(id: String, songs: Bool) async -> [Answer.Row]? {
@@ -111,8 +143,9 @@ struct CatalogStart {
         case playing(steps: Int)
         /// Music was stopped: it didn't get to the song. Never another song.
         case failed(String)
-        /// Someone chose something else meanwhile.
-        case cancelled
+        /// Someone chose something else meanwhile. Stopped on the way, Music
+        /// can still start what it was asked for last.
+        case cancelled(onTheWay: Bool)
     }
 
     let controller: MusicController
@@ -126,11 +159,20 @@ struct CatalogStart {
     var trace: @Sendable (String) -> Void = { _ in }
     /// Music ignores `play` until the page is ready (0.5 to 4 s measured).
     var playAgainAfter: TimeInterval = 0.5
+    /// The page is asked for again when it hasn't loaded by then.
+    var openAgainAfter: TimeInterval = 4
     /// How long one skip may take to show (0.4 to 0.8 s measured).
     var stepWait: TimeInterval = 4
 
     /// How long to try: the phone waits 15 s from when it asked.
     static let allowance: TimeInterval = 13
+    /// Longer when the phone says it waits longer (`waitsFor`), always giving
+    /// up 2 s before it does: a start any later would have both playing. Rarely
+    /// played music took 9 to 16 s (25 December 2026).
+    static func allowance(phoneWaits: TimeInterval?) -> TimeInterval {
+        guard let phoneWaits, phoneWaits.isFinite else { return allowance }
+        return min(28, max(allowance, phoneWaits - 2))
+    }
     /// With less than this left there's no point in stopping what plays now.
     static let leastTime: TimeInterval = 5
 
@@ -147,6 +189,17 @@ struct CatalogStart {
         return "music://music.apple.com/\(storefront.count == 2 ? storefront : "us")/album/\(id)"
     }
 
+    /// The song's own station, only ever to unload live radio.
+    static func stationURL(seededBy catalogID: String, region: String? = Locale.current.region?.identifier) -> String? {
+        albumURL(id: catalogID, region: region)?.replacingOccurrences(of: "/album/", with: "/station/ra.")
+    }
+
+    /// The station the phone was playing, by its own ID.
+    static func stationURL(_ place: StationPlace, region: String? = Locale.current.region?.identifier) -> String? {
+        guard place.isValid else { return nil }
+        return stationURL(seededBy: "0", region: region)?.replacingOccurrences(of: "/station/ra.0", with: "/station/\(place.id)")
+    }
+
     /// Whether it's worth stopping what's loaded for: false when the song is
     /// too far into its album to be reached in time.
     static func canReach(_ index: Int, connected: Bool) -> Bool {
@@ -155,37 +208,67 @@ struct CatalogStart {
 
     private enum PlaybackReach { static let jump = 200 }
 
-    func start(_ catalogID: String, title: String?, in album: CatalogAlbum, position: @escaping @Sendable () -> TimeInterval) async -> Outcome {
+    /// Whether this can be one of the album's songs, started late.
+    static func isLate(_ track: MusicTrack, from album: CatalogAlbum, title: String?) -> Bool {
+        album.songs.contains { !$0.title.isEmpty && isSong(track, titles: [$0.title], duration: $0.duration) }
+            || title.map { ITunesCatalogArtwork.normalized($0) == ITunesCatalogArtwork.normalized(track.title) } == true
+            || album.title.map { ITunesCatalogArtwork.normalized($0) == ITunesCatalogArtwork.normalized(track.album) } == true
+    }
+
+    /// `pageOpened`: Music was asked for the album's page already, while it
+    /// went on with what it was playing.
+    func start(_ catalogID: String, title: String?, in album: CatalogAlbum, pageOpened: Bool = false, position: @escaping @Sendable () -> TimeInterval) async -> Outcome {
         guard let index = album.songs.firstIndex(where: { $0.catalogID == catalogID }), let url = Self.albumURL(id: album.id) else {
             return .failed("the song isn't in its album's list")
         }
         let wanted = album.songs[index]
         let titles = [wanted.title, title].compactMap { $0 }
 
-        if Task.isCancelled { return .cancelled }
+        if Task.isCancelled { return .cancelled(onTheWay: false) }
         // Nothing loaded, or `play` would resume that instead of the page.
         guard await controller.perform(.stop) == .performed else { return .failed("Music didn't stop") }
         guard await wait(until: { $0.state == .stopped || $0.track == nil }, for: 2) != nil else { return await giveUp("Music didn't stop") }
         trace("stopped")
+        var pageOpened = pageOpened
+        // After live radio, `stop` leaves Music paused with nothing loaded, and
+        // no page starts then, however often it's asked (25 December 2026).
+        // Anything else loaded and stopped clears it: the song's station will do.
+        if await wait(until: { $0.state == .stopped }, for: 1.2) == nil, await controller.glance().track == nil {
+            trace("stuck after live radio")
+            if let station = Self.stationURL(seededBy: catalogID) { _ = await controller.openLocation(station) }
+            _ = await wait(until: { $0.track != nil }, for: 7)
+            _ = await controller.perform(.stop)
+            guard await wait(until: { $0.state == .stopped }, for: 2) != nil else { return await giveUp("Music didn't stop") }
+            pageOpened = false
+        }
         _ = await controller.setShuffle(false)
-        guard case .performed = await controller.openLocation(url) else { return await giveUp("Music didn't open the album") }
+        if !pageOpened {
+            guard case .performed = await controller.openLocation(url) else { return await giveUp("Music didn't open the album") }
+        }
+        var openedAt = now()
 
         // The album's first song, unheard: the companion has Music's volume at
         // 0 until this returns. `play` can come while Music still shows the
         // page before this one, and plays that: unload it and ask again.
         let inAlbum = { (track: MusicTrack) in
             Self.isSong(track, titles: titles, duration: wanted.duration)
-                || album.songs.contains { Self.isSong(track, titles: [$0.title], duration: $0.duration) }
+                || album.songs.contains { !$0.title.isEmpty && Self.isSong(track, titles: [$0.title], duration: $0.duration) }
+                || (album.songs.first?.title.isEmpty == true && album.title.map { ITunesCatalogArtwork.normalized($0) == ITunesCatalogArtwork.normalized(track.album) } == true)
         }
         var askedAt = Date.distantPast
         var first: MusicTrack?
         while first == nil {
             if let end = over() { return await giveUp(end) }
+            if now().timeIntervalSince(openedAt) >= openAgainAfter {
+                trace("open the album again")
+                _ = await controller.openLocation(url)
+                openedAt = now()
+            }
             if now().timeIntervalSince(askedAt) >= playAgainAfter {
                 if await controller.perform(.play) == .notRunning { return await giveUp("Music quit") }
                 askedAt = now()
             }
-            if let track = await controller.snapshot().track {
+            if let track = await controller.glance().track {
                 if inAlbum(track) { first = track; break }
                 _ = await controller.perform(.stop)
                 askedAt = now()
@@ -225,9 +308,9 @@ struct CatalogStart {
                           read.state == .playing, read.position > 0.3 else { elsewhere = nil; return false }
                     defer { elsewhere = track }
                     return elsewhere == track
-                }, for: Self.allowance)
+                }, for: 30)   // the deadline comes first
                 arrived = read.map(there) ?? false
-                trace(arrived ? "there" : "not there: \(Self.gap(await controller.snapshot().track, wanted))")
+                trace(arrived ? "there" : "not there: \(Self.gap(await controller.glance().track, wanted))")
             }
             // One at a time, each seen before the next: Music drops skips
             // sent faster than it moves.
@@ -251,11 +334,12 @@ struct CatalogStart {
         // it's asked again.
         var moving = false
         while !moving, over() == nil {
-            if await controller.snapshot().state != .playing, await controller.perform(.play) == .notRunning { return await giveUp("Music quit") }
+            if await controller.glance().state != .playing, await controller.perform(.play) == .notRunning { return await giveUp("Music quit") }
             moving = await wait(until: { $0.state == .playing && $0.position > 0 && there($0) }, for: 1.5) != nil
         }
         guard moving else { return await giveUp(at: there, "Music didn't play the song") }
         trace("the song is moving")
+        var held = false
         // And one just after can be undone as it goes on loading (seen to
         // start again from 0:00), so until it has held for a moment.
         for _ in 0..<4 {
@@ -265,8 +349,24 @@ struct CatalogStart {
             trace("seek")
             let near = { (read: MusicSnapshot) in abs(read.position - position()) <= 2 }
             guard await wait(until: near, for: 1) != nil else { continue }
-            if await wait(until: { !near($0) }, for: holdsFor) == nil { break }
+            // Watched while it holds: this song, playing, and moving on. That
+            // is the last word below as well, had once.
+            var from: TimeInterval?
+            var last: TimeInterval = 0
+            var steady = true
+            if await wait(until: { read in
+                guard near(read) else { return true }
+                steady = steady && there(read) && read.state == .playing
+                from = from ?? read.position
+                last = read.position
+                return false
+            }, for: holdsFor) == nil {
+                held = steady && last - (from ?? last) >= 0.2
+                break
+            }
+            trace("the seek didn't hold")
         }
+        if held, over() == nil { return .playing(steps: steps) }
         // The last word is Music's: this song, and moving. After a seek into
         // what hasn't loaded, it can stop there, paused at the right point
         // (24 December 2026, with a real iPhone, which never heard it play).
@@ -274,7 +374,7 @@ struct CatalogStart {
         var asked = now()
         var replays = 0
         while over() == nil {
-            let read = await controller.snapshot()
+            let read = await controller.glance()
             guard there(read) else {
                 // A moment's flicker while it loads, or another song.
                 guard read.state != .notRunning, await wait(until: there, for: 1) != nil else { return await giveUp(at: there, "Music plays another song") }
@@ -332,7 +432,7 @@ struct CatalogStart {
     private func wait(until done: (MusicSnapshot) -> Bool, for limit: TimeInterval) async -> MusicSnapshot? {
         let end = min(now().addingTimeInterval(limit), deadline)
         repeat {
-            let read = await controller.snapshot()
+            let read = await controller.glance()
             if done(read) { return read }
             if Task.isCancelled || read.state == .notRunning { return nil }
             try? await Task.sleep(for: poll)
@@ -345,8 +445,8 @@ struct CatalogStart {
     /// Cancelled at the song itself, it's left for whatever cancelled it, as a
     /// pause there should find it.
     private func giveUp(at there: ((MusicSnapshot) -> Bool)? = nil, _ reason: String) async -> Outcome {
-        if Task.isCancelled, let there, await there(controller.snapshot()) { return .cancelled }
+        if Task.isCancelled, let there, await there(controller.glance()) { return .cancelled(onTheWay: false) }
         _ = await controller.perform(.stop)
-        return Task.isCancelled ? .cancelled : .failed(reason)
+        return Task.isCancelled ? .cancelled(onTheWay: true) : .failed(reason)
     }
 }

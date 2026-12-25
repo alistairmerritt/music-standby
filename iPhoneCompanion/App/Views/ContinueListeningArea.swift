@@ -506,15 +506,21 @@ struct ContinueListeningArea: View {
             if direction == .toPhone { PhoneListening.shared.chose() }
             HandoffMoment.shared.land(direction, track: expected, macRevision: model.attributes?.revision)
         }
+        // It finishes even when the app is left meanwhile.
+        let move = { @MainActor in
+            await HandoverTime.during("Continue Listening", canCancel: direction == .toMac) {
+                direction == .toPhone ? await continueHere(expected, arrived) : await sendBack(expected, arrived)
+            }
+        }
         let outcome: ContinueListeningRun.Outcome?
         #if DEBUG
         if ScreenshotMode.isOn {
             outcome = await DemoHandover.shared.run(direction, model: model, arrived: arrived).map { .init(text: $0.text, isFailure: $0.isFailure) }
         } else {
-            outcome = direction == .toPhone ? await continueHere(expected, arrived) : await sendBack(expected, arrived)
+            outcome = await move()
         }
         #else
-        outcome = direction == .toPhone ? await continueHere(expected, arrived) : await sendBack(expected, arrived)
+        outcome = await move()
         #endif
         runner.result = outcome
         if runner.stoppedQuietly {

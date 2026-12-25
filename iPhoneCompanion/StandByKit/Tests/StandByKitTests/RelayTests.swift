@@ -1012,6 +1012,25 @@ private final class ClientBox: @unchecked Sendable {
         #expect(h.controller.deactivations == 0)
         #expect(await h.transport.connectCount >= 1, "reads afresh on return")
     }
+
+    /// Left during Continue on Mac, the app stopped reading the Mac, so it
+    /// never heard the song start there (an iPhone 13, 25 December 2026).
+    @Test(arguments: [true, false]) func theMacIsReadUntilAHandOverIsDone(comesBack: Bool) async {
+        let h = Harness()
+        let task = await h.run()
+        defer { task.cancel() }
+        await h.connected()
+        await h.play()
+        await h.model.moving {
+            await h.model.sceneDidEnterBackground()
+            await h.model.rest()
+            #expect(await h.transport.suspendCount == 0, "it still has to hear the Mac")
+            if comesBack { await h.model.sceneDidBecomeActive() }
+        }
+        #expect(await h.transport.suspendCount == (comesBack ? 0 : 1))
+        await h.model.moving {}
+        #expect(await h.transport.suspendCount == (comesBack ? 0 : 1), "only once")
+    }
 }
 
 // MARK: - Showing the result of a tap (no pushes yet)

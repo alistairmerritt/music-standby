@@ -33,6 +33,12 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
     private var _openedLocations: [String] = []
     var openedLocations: [String] { lock.withLock { _openedLocations } }
     private var _volume = 100
+    private var _volumeUpTakes: TimeInterval = 0
+    /// Turning the volume up again takes real Music a few tenths of a second.
+    func takeOverVolumeUp(_ seconds: TimeInterval) { lock.withLock { _volumeUpTakes = seconds } }
+    /// As Music does while a song is still loading: says yes, does nothing.
+    private var _skipsToDrop = 0
+    func dropSkips(_ count: Int) { lock.withLock { _skipsToDrop = count } }
     private var _shuffle = false
     var shuffle: Bool { lock.withLock { _shuffle } }
     private var _repeatMode: RepeatMode = .off
@@ -56,6 +62,14 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
     func stopAfterSeek() { lock.withLock { _stopsAfterSeek = true } }
     private var _stalePage: [Track]?
     func showFirst(_ page: [Track]) { lock.withLock { _stalePage = page } }
+    private var _stationRepeats = false
+    /// The next station opens with the song that's playing.
+    func stationRepeatsTheSong() { lock.withLock { _stationRepeats = true } }
+    private var _live = false
+    private var _stuck = false
+    /// Live radio, playing. After it, `stop` leaves Music paused with nothing
+    /// loaded and no page plays, until something else has (25 December 2026).
+    func playLiveRadio() { lock.withLock { _live = true; _state = "playing" } }
     private var _heard: [String] = []
     func addPage(_ id: String, _ songs: [Track], playsIgnored: Int = 1) { lock.withLock { _pages[id] = songs; _playsIgnored = playsIgnored } }
     /// Titles that played with the volume up: what someone would hear.
@@ -123,7 +137,8 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
     var processCheck: @Sendable () -> Bool { { [unowned self] in self.running } }
 
     func run(_ script: MusicScript) -> ScriptOutput {
-        lock.withLock {
+        if case .setVolume(let level) = script, level > 0 { Thread.sleep(forTimeInterval: lock.withLock { _volumeUpTakes }) }
+        return lock.withLock {
             _scripts.append(script)
             if _quitDuringNextScript {
                 _quitDuringNextScript = false
@@ -137,11 +152,11 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
                 return .failure(code: code, message: message)
             }
             switch script {
-            case .snapshot:
+            case .snapshot, .glance:
                 defer { if _streaming, _state == "playing" { _position += 0.06 } }
                 return .value(.text(snapshotText()))
             case .artwork:
-                guard _state != "stopped" else { return .value(.text("NO_TRACK")) }
+                guard !_stuck, _state != "stopped" else { return .value(.text("NO_TRACK")) }
                 let track = tracks[_index]
                 if _staleReadsLeft > 0, let previous = _previousIndex, let stale = tracks[previous].artwork {
                     _staleReadsLeft -= 1
@@ -180,7 +195,8 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
                 // its first song: here the next track. Anything else only shows.
                 _openedLocations.append(url)
                 if url.contains("/station/") {
-                    _index = (_index + 1) % tracks.count
+                    (_live, _stuck) = (false, false)
+                    if _stationRepeats { _stationRepeats = false } else { _index = (_index + 1) % tracks.count }
                     _position = 0
                     _state = "playing"
                 } else {
@@ -199,8 +215,8 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
     }
 
     private func snapshotText() -> String {
-        guard _state != "stopped" else {
-            return ["stopped", "0", "", "", "", "", "0", "", "0", "", "0", String(_volume), outputsText].joined(separator: SnapshotParser.separator)
+        guard _state != "stopped", !_stuck else {
+            return [_stuck ? "paused" : "stopped", "0", "", "", "", "", "0", "", "0", "", "0", String(_volume), outputsText].joined(separator: SnapshotParser.separator)
         }
         let t = tracks[_index]
         return [_state, String(_position), t.title, t.artist, t.album, "", String(t.duration), t.pid, "86657", "URL track",
@@ -214,6 +230,8 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
 
     private func apply(_ command: MusicCommand) {
         defer { noteHeard() }
+        if _stuck { return }
+        if command == .stop, _live { (_live, _stuck, _state) = (false, true, "paused"); return }
         switch command {
         case .play:
             if _state != "stopped" {
@@ -228,6 +246,7 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
         case .pause: if _state == "playing" { _state = "paused" }
         case .playPause: _state = _state == "playing" ? "paused" : "playing"
         case .next:
+            if _skipsToDrop > 0 { _skipsToDrop -= 1; break }
             _previousIndex = _index
             _staleReadsLeft = _staleReadsAfterSkip
             _index = (_index + 1) % tracks.count

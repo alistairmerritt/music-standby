@@ -185,6 +185,7 @@ public final class AppModel {
     @discardableResult
     public func sceneDidBecomeActive() async -> ForegroundOutcome {
         isInFront = true
+        suspendsAfterMove = false
         if pairedMac != nil { await transport.connect() }
         pushTokens = registrar.current()
         await uploadTokens()
@@ -264,7 +265,28 @@ public final class AppModel {
     public func sceneDidEnterBackground() async {
         isInFront = false
         cancelGrace()
+        // One still on its way has to hear the Mac start: `moving` stops the
+        // reads when it's done.
+        guard movesRunning == 0 else { return suspendsAfterMove = true }
         await transport.suspend()
+    }
+
+    @ObservationIgnored private var movesRunning = 0
+    /// The app was left while a hand-over was running.
+    @ObservationIgnored private var suspendsAfterMove = false
+
+    /// Goes on reading the Mac until this hand-over is done, in the
+    /// background too. Left at once, the app never heard that the Mac had
+    /// started, and both played (on an iPhone, 25 December 2026).
+    func moving<T>(_ work: () async -> T) async -> T {
+        movesRunning += 1
+        let result = await work()
+        movesRunning -= 1
+        if movesRunning == 0, suspendsAfterMove {
+            suspendsAfterMove = false
+            await rest()
+        }
+        return result
     }
 
     public func finishIntro() {
@@ -443,8 +465,10 @@ public final class AppModel {
                                 from source: HandoverSource = .app,
                                 expecting expected: ListeningTrack? = nil,
                                 arrived: (@MainActor () -> Void)? = nil) async -> ContinueOutcome {
-        await handover.continueOnPhone(with: player, timeout: timeout, within: within, from: source,
-                                       expecting: expected, arrived: arrived)
+        await moving {
+            await handover.continueOnPhone(with: player, timeout: timeout, within: within, from: source,
+                                           expecting: expected, arrived: arrived)
+        }
     }
 
     /// How many songs ahead in the Mac's queue this catalogue ID is: 0 for
@@ -464,8 +488,10 @@ public final class AppModel {
                               expecting expected: ListeningTrack? = nil,
                               askLibrary: LibraryAsker? = nil,
                               arrived: (@MainActor () -> Void)? = nil) async -> SendBackOutcome {
-        await handover.sendBackToMac(with: player, timeout: timeout, from: source, expecting: expected,
-                                     askLibrary: askLibrary, arrived: arrived)
+        await moving {
+            await handover.sendBackToMac(with: player, timeout: timeout, from: source, expecting: expected,
+                                         askLibrary: askLibrary, arrived: arrived)
+        }
     }
 
     /// One hand-over at a time: the app's, unless a test gives its own.
@@ -483,6 +509,7 @@ public final class AppModel {
             memory: .defaults(defaults)
         )
         handover.gate = handoverGate
+        handover.macID = { [weak self] in self?.pairedMac?.id }
         handover.macAway = { [weak self] in
             guard case .macOffline(_, let away) = self?.connection else { return nil }
             return away ?? .lost
@@ -820,7 +847,7 @@ public final class AppModel {
 
     /// The work is done, and the app isn't in front.
     func rest() async {
-        guard !isInFront else { return }
+        guard !isInFront, movesRunning == 0 else { return }
         await transport.suspend()
     }
 

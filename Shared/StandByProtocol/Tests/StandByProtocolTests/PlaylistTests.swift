@@ -41,7 +41,9 @@ import Testing
         let command = RemoteCommand.playStation(seededBy: "1", position: 6.5, title: "Song", positionIsPaused: true,
                                                 issuedAt: Date(timeIntervalSince1970: 1_794_207_600))
         let decoded = try StandByWire.makeDecoder().decode(RemoteCommand.self, from: try StandByWire.makeEncoder().encode(command))
-        #expect(decoded.positionIsPaused == true)
+        #expect(decoded.positionIsPaused == true && decoded.waitsFor == nil)
+        let patient = try StandByWire.makeEncoder().encode(RemoteCommand.playStation(seededBy: "1", waitsFor: 25))
+        #expect(try StandByWire.makeDecoder().decode(RemoteCommand.self, from: patient).waitsFor == 25)
         let plain = try StandByWire.makeEncoder().encode(RemoteCommand.playStation(seededBy: "1"))
         #expect(!String(decoding: plain, as: UTF8.self).contains("positionIsPaused"))
     }

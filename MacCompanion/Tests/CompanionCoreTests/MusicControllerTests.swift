@@ -174,4 +174,34 @@ import StandByProtocol
         #expect(await lookup.album(withSong: "3&x=1") == nil)
         #expect(await ITunesCatalogAlbums { _ in throw URLError(.notConnectedToInternet) }.album(withSong: "3") == nil)
     }
+
+    /// Apple's lookup lists some albums without their songs.
+    @Test func anAlbumListedWithoutSongsIsKnownByTheSongItself() async {
+        func lookup(_ more: String, listed: String = "") -> ITunesCatalogAlbums {
+            ITunesCatalogAlbums(country: "AU") { url in
+                Data((url.query()!.contains("entity=song") ? #"{"results":[{"wrapperType":"collection","collectionId":900}\#(listed)]}"#
+                    : #"{"results":[{"wrapperType":"track","kind":"song","trackId":3,"collectionId":900,"collectionName":"Night Works","trackName":"C","trackTimeMillis":1000\#(more)}]}"#).utf8)
+            }
+        }
+        let album = await lookup(#","discNumber":1,"trackNumber":3"#).album(withSong: "3")
+        #expect(album?.id == "900" && album?.title == "Night Works" && album?.songs.count == 3)
+        #expect(album?.songs.last == .init(catalogID: "3", title: "C", duration: 1))
+        #expect(await lookup(#","discNumber":2,"trackNumber":3"#).album(withSong: "3") == nil, "no telling how long disc 1 is")
+        #expect(await lookup("").album(withSong: "3") == nil)
+        #expect(await lookup(#","trackNumber":3"#, listed: #",{"wrapperType":"track","kind":"song","trackId":4,"trackName":"D"}"#).album(withSong: "3") == nil,
+                "listed without this song: it can't be played there")
+    }
+
+    /// Never later than the phone: both would play.
+    @Test func theMacGivesUpBeforeThePhoneDoes() {
+        #expect(CatalogStart.allowance(phoneWaits: nil) == 13)
+        #expect(CatalogStart.allowance(phoneWaits: 25) == 23)
+        #expect(CatalogStart.allowance(phoneWaits: 3) == 13 && CatalogStart.allowance(phoneWaits: .nan) == 13)
+        #expect(CatalogStart.allowance(phoneWaits: 9_999) == 28)
+    }
+
+    @Test func aStationsLinkIsItsOwnID() {
+        #expect(CatalogStart.stationURL(StationPlace(id: "ra.100004166", name: "Made-Up Radio"), region: "AU") == "music://music.apple.com/au/station/ra.100004166")
+        #expect(CatalogStart.stationURL(StationPlace(id: "ra.1/../x", name: "x"), region: "AU") == nil)
+    }
 }

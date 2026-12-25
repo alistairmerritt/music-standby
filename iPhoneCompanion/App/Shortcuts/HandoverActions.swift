@@ -96,24 +96,29 @@ struct ContinueOnMacIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<ContinueResultValue> & ProvidesDialog {
         let player = SystemMusicPhonePlayer()
+        let began = Date()
         let outcome = try await ShortcutRemote.run { remote in
             try await remote.read()
             let handover = remote.handover()
-            let outcome = await handover.sendBackToMac(with: player, from: .shortcuts)
-            return (outcome: outcome, keptOut: handover.playedStationInsteadOfAdding)
+            let outcome = await handover.sendBackToMac(with: player, from: .shortcuts,
+                                                       patience: Handover.shortcutPatience(after: Date().timeIntervalSince(began)))
+            return (outcome: outcome, keptOut: handover.playedStationInsteadOfAdding, station: handover.stationFollows)
         }
+        // From a station: the song first, then the station. The result that
+        // saved shortcuts look for, not given between 24 and 25 December 2026.
+        let done: ContinueResultValue = outcome.station ? .continuedAsStation : .continuedOnMac
         let stillHere = player.nowPlaying()?.isPlaying == true ? " Music is still playing on your \(ThisDevice.name)." : ""
         // Set to Ask Every Time, an action can't ask, so a playlist or album
         // outside the library went as its song's station: say why, once, in
         // the action's own answer rather than a notification (28 November 2026).
         if outcome.outcome == .sentBack, outcome.keptOut {
-            return .result(value: .continuedOnMac, dialog: "Continuing this song on your Mac. A playlist or album that isn’t in your library is only added if you’ve chosen Add to Library in Settings.")
+            return .result(value: done, dialog: "Continuing this song on your Mac. A playlist or album that isn’t in your library is only added if you’ve chosen Add to Library in Settings.")
         }
         switch outcome.outcome {
-        case .sentBack: return .result(value: .continuedOnMac, dialog: "Continuing on your Mac.")
+        case .sentBack: return .result(value: done, dialog: "Continuing on your Mac.")
         // Only the song that moved pauses (14 December 2026).
         case .sentKeptHere:
-            return .result(value: .continuedOnMac, dialog: IntentDialog(stringLiteral: SendBackOutcome.keptHereMessage))
+            return .result(value: done, dialog: IntentDialog(stringLiteral: SendBackOutcome.keptHereMessage))
         case .macPlaysOther: throw ShortcutError(SendBackOutcome.macPlaysOtherMessage + stillHere)
         case .wouldReplace: throw ShortcutError("Nothing was moved.")
         case .nothingPlayingHere: throw ShortcutError("Nothing is playing in Apple Music on your \(ThisDevice.name).")

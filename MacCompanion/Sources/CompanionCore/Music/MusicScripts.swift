@@ -25,6 +25,10 @@ public enum MusicCommand: String, Sendable, CaseIterable {
 /// raw Apple Events; the AppleScript source is the reference they match.
 public enum MusicScript: Hashable, Sendable {
     case snapshot
+    /// The state, the position and the song, and nothing else of `snapshot`:
+    /// for `CatalogStart`, which looks many times a second while Music is busy
+    /// loading (25 December 2026).
+    case glance
     case artwork
     case command(MusicCommand)
     /// `set player position to <seconds>`. Added 11 November 2026.
@@ -56,7 +60,7 @@ public enum MusicScript: Hashable, Sendable {
 
     var source: String {
         switch self {
-        case .snapshot: Self.snapshotSource
+        case .snapshot, .glance: Self.snapshotSource
         case .artwork: Self.artworkSource
         case .command(let command):
             """

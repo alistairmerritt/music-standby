@@ -25,6 +25,11 @@ import StandByProtocol
         var after: [CommandKind: PlaybackMessage] = [:]
         /// Something the person does on either device, when a command lands.
         var onSend: ((RemoteCommand) -> Void)?
+        /// A Mac from 25 December 2026 on.
+        var canCallOff: Bool?
+        var noAnswer = false
+        var calledOff: [UUID] { sent.compactMap(\.callsOff) }
+        let widgets = UserDefaults(suiteName: "outcome-widget-\(UUID().uuidString)")!
         /// Something the person does on the Mac before it's read again.
         var onRefresh: (() -> Void)?
         let clock = MutableClock()
@@ -38,9 +43,12 @@ import StandByProtocol
                 refresh: { [unowned self] in onRefresh?() },
                 send: { [unowned self] command in
                     sent.append(command)
-                    if let next = after[command.kind] { state = next }
+                    if let next = after[command.kind], command.callsOff == nil { state = next }
                     onSend?(command)
-                    return .accepted(command.id, revision: 1)
+                    if noAnswer { throw TransportError.macUnreachable }
+                    var ack = CommandAck.accepted(command.id, revision: 1)
+                    if command.kind == .playStation { (ack.canCallOff, ack.stationFollows) = (canCallOff, command.station == nil ? nil : canCallOff) }
+                    return ack
                 },
                 record: { _ in },
                 now: { clock.now },
@@ -49,7 +57,7 @@ import StandByProtocol
                 memory: memory)
             handover.gate = HandoverGate()
             handover.macAway = { [unowned self] in away }
-            handover.widgetDefaults = UserDefaults(suiteName: "outcome-widget-\(UUID().uuidString)")!
+            handover.widgetDefaults = widgets
             return handover
         }
     }
@@ -388,5 +396,127 @@ import StandByProtocol
     @Test func theMacsRequestCountsAnIPhoneThatPlaysOnAsDone() {
         #expect(HandBackResponder.status(for: .sentKeptHere) == .done)
         #expect(HandBackResponder.status(for: .macPlaysOther) == .failed)
+    }
+
+    // MARK: How long it waits (25 December 2026)
+
+    /// Rarely played music can take the Mac over 15 s, and the phone plays on
+    /// meanwhile. Shortcuts and widgets are ended by iOS at 30 s, so they don't.
+    @Test func onlyTheAppWaitsLongerAndTellsTheMac() async {
+        for (source, waits) in [(HandoverSource.app, 25.0), (.shortcuts, nil), (.widget, nil), (.macRequest, nil)] as [(HandoverSource, Double?)] {
+            let mac = Mac(Self.macState(.paused)), phone = FakePhoneMusic()
+            phone.current = Self.here()
+            let began = mac.clock.now
+            #expect(await mac.handover(memory: memory).sendBackToMac(with: phone, from: source) == .macDidNotStart)
+            #expect(mac.sent.last?.waitsFor == waits, "\(source)")
+            #expect(abs(mac.clock.now.timeIntervalSince(began) - (waits ?? 15)) < 1.5, "\(source)")
+        }
+    }
+
+    // MARK: During the wait (25 December 2026)
+
+    /// A Mac that takes the hand-over and hasn't started the song yet.
+    private func macStillLooking(callsOff: Bool? = true) -> Mac {
+        let mac = Mac(Self.macState(.paused))
+        mac.canCallOff = callsOff
+        return mac
+    }
+    private static let ticketHallOnMac = macState(id: "t5", catalogID: ticketHall, title: "Ticket Hall", artist: "Polly Atlas",
+                                                 duration: 312, elapsed: 30, revision: 2)
+
+    /// iOS held the app up past the end of its wait: on a real iPhone the Mac
+    /// had started, both played, and the app said it hadn't.
+    @Test func anAppHeldUpPastItsWaitStillLooksOnce() async {
+        let mac = macStillLooking(), phone = FakePhoneMusic()
+        phone.current = Self.here()
+        var looks = 0
+        mac.onRefresh = {
+            looks += 1
+            if looks == 2 { mac.clock.advance(60); mac.state = nil }
+            if looks == 3 { mac.state = Self.ticketHallOnMac }
+        }
+        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone, from: .app) == .sentBack)
+        #expect(phone.pauses == 1 && mac.calledOff.isEmpty)
+    }
+
+    /// On a real, locked iPhone with a slow Mac: the Mac was seen to play, 4 s
+    /// off, and the phone played on for 6 s more while it looked again.
+    @Test(arguments: [true, nil]) func theSongOnTheMacPausesThePhoneBeforeItsPointIsChecked(_ callsOff: Bool?) async {
+        let mac = macStillLooking(callsOff: callsOff), phone = FakePhoneMusic()
+        phone.current = Self.here(at: 60)   // the Mac says 30
+        var landed: Date?
+        mac.onRefresh = { if landed == nil, mac.sent.count == 1 { mac.state = Self.ticketHallOnMac; landed = mac.clock.now } else if landed != nil { #expect(phone.pauses == 1) } }
+        var corrected: TimeInterval?
+        mac.onSend = { if $0.kind == .seek { #expect(phone.pauses == 1); corrected = mac.clock.now.timeIntervalSince(landed!) } }
+        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone, from: .app) == .sentBack)
+        #expect(corrected == (callsOff == true ? 0 : 2.5), "at once where the Mac has made its own seek already")
+        #expect(abs((mac.sent.last?.position ?? 0) - 60.3 - (corrected ?? 0)) < 0.01)
+    }
+
+    @Test func anotherSongChosenHereCallsTheMacOff() async {
+        let mac = macStillLooking(), phone = FakePhoneMusic()
+        phone.current = Self.here()
+        var looks = 0
+        mac.onRefresh = { looks += 1; if looks == 3 { phone.current = Self.allotmentHere } }
+        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone, from: .app) == .songChanged)
+        #expect(mac.calledOff == [mac.sent[0].id], "that hand-over, by its ID")
+        #expect(phone.pauses == 0 && looks < 6, "at once, and Allotment plays on")
+    }
+
+    @Test func anOlderMacIsNeverSentACallOff() async {
+        let mac = macStillLooking(callsOff: nil), phone = FakePhoneMusic()
+        phone.current = Self.here()
+        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone, from: .app) == .macDidNotStart)
+        #expect(mac.sent.map(\.kind) == [.playStation], "to it, a call-off is Pause")
+    }
+
+    @Test func givingUpCallsTheMacOffEvenWhenItsAnswerNeverCame() async {
+        let mac = macStillLooking(), phone = FakePhoneMusic()
+        phone.current = Self.here()
+        _ = await mac.handover(memory: memory).sendBackToMac(with: phone, from: .app)
+        #expect(mac.calledOff.count == 1)
+        // The next time its answer is lost, but it's known to understand.
+        mac.noAnswer = true
+        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone, from: .app) == .macDidNotStart)
+        #expect(mac.calledOff.count == 2)
+    }
+
+    @Test func pausedHereDuringTheWaitTheMacStillTakesIt() async {
+        let mac = macStillLooking(), phone = FakePhoneMusic()
+        phone.current = Self.here()
+        var looks = 0
+        mac.onRefresh = {
+            looks += 1
+            if looks == 2 { phone.current = Self.here(playing: false, at: 24) }
+            if looks == 5 { mac.state = Self.ticketHallOnMac }
+        }
+        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone, from: .app) == .sentBack)
+        #expect(mac.sent.last?.kind == .seek && abs((mac.sent.last?.position ?? 0) - 24.3) < 0.1, "where it was paused")
+        #expect(mac.calledOff.isEmpty)
+    }
+
+    /// iOS is about to stop the app: the hand-over is cancelled, and the Mac told.
+    @Test func cancelledItTellsTheMacAndEnds() async {
+        let mac = macStillLooking(), phone = FakePhoneMusic()
+        phone.current = Self.here()
+        let handover = mac.handover(memory: memory)
+        var running: Task<SendBackOutcome, Never>?
+        var looks = 0
+        mac.onRefresh = { looks += 1; if looks == 2 { running?.cancel() } }
+        running = Task { await handover.sendBackToMac(with: phone, from: .app) }
+        #expect(await running?.value == .macDidNotStart)
+        #expect(mac.calledOff.count == 1 && looks == 2 && phone.pauses == 0)
+    }
+
+    @Test func aShortcutWaitsLongerOnlyWhileItHasTheTime() async {
+        #expect(Handover.shortcutPatience(after: 1) == 20)
+        #expect(Handover.shortcutPatience(after: 8) == 18)
+        #expect(Handover.shortcutPatience(after: 12) == nil, "15 s, as before")
+        let mac = macStillLooking(), phone = FakePhoneMusic()
+        phone.current = Self.here()
+        let began = mac.clock.now
+        _ = await mac.handover(memory: memory).sendBackToMac(with: phone, from: .shortcuts, patience: 18)
+        #expect(mac.sent.first?.waitsFor == 18)
+        #expect(abs(mac.clock.now.timeIntervalSince(began) - 18) < 1.5)
     }
 }

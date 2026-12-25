@@ -33,7 +33,16 @@ final class RemoteSessionController: RemoteSessionControlling {
             let known = try await Session.sessions()
             logger.log("Asked to show the player; iOS has \(known.count), \(known.filter { $0.id == attributes.id }.count) of them this one")
             if let existing = known.first(where: { $0.id == attributes.id }) {
-                try await existing.update(attributes)
+                do {
+                    try await existing.update(attributes)
+                } catch {
+                    // Force-quit and opened again at once, iOS still has the
+                    // player but its extension is only starting: it refuses
+                    // the first update (25 December 2026, on an iPhone).
+                    logger.log("The player that was there refused an update; once more")
+                    try await Task.sleep(for: .seconds(1.5))
+                    try await existing.update(attributes)
+                }
                 current = existing
             } else {
                 current = try await Session.start(attributes: attributes)
