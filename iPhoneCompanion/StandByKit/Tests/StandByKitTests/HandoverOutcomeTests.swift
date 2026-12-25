@@ -439,6 +439,20 @@ import StandByProtocol
         #expect(phone.pauses == 1 && mac.calledOff.isEmpty)
     }
 
+    /// On a real, locked iPhone with a slow Mac: the Mac was seen to play, 4 s
+    /// off, and the phone played on for 6 s more while it looked again.
+    @Test(arguments: [true, nil]) func theSongOnTheMacPausesThePhoneBeforeItsPointIsChecked(_ callsOff: Bool?) async {
+        let mac = macStillLooking(callsOff: callsOff), phone = FakePhoneMusic()
+        phone.current = Self.here(at: 60)   // the Mac says 30
+        var landed: Date?
+        mac.onRefresh = { if landed == nil, mac.sent.count == 1 { mac.state = Self.ticketHallOnMac; landed = mac.clock.now } else if landed != nil { #expect(phone.pauses == 1) } }
+        var corrected: TimeInterval?
+        mac.onSend = { if $0.kind == .seek { #expect(phone.pauses == 1); corrected = mac.clock.now.timeIntervalSince(landed!) } }
+        #expect(await mac.handover(memory: memory).sendBackToMac(with: phone, from: .app) == .sentBack)
+        #expect(corrected == (callsOff == true ? 0 : 2.5), "at once where the Mac has made its own seek already")
+        #expect(abs((mac.sent.last?.position ?? 0) - 60.3 - (corrected ?? 0)) < 0.01)
+    }
+
     @Test func anotherSongChosenHereCallsTheMacOff() async {
         let mac = macStillLooking(), phone = FakePhoneMusic()
         phone.current = Self.here()

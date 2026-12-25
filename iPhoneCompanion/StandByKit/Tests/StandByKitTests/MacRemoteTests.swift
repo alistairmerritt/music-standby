@@ -452,7 +452,9 @@ private let handoverStart = Date(timeIntervalSince1970: 1_000_000)
         #expect(try await handBack(relay, phone) == .sentBack)
         let sent = await relay.sent.map(\.command)
         #expect(sent.map(\.kind) == [.playStation, .seek])
-        #expect(abs((sent.last?.position ?? 0) - 61.3) < 0.01)
+        // Where the song would be by now: it was given 2.5 s to seek itself,
+        // with the phone paused at 61 s all along.
+        #expect(abs((sent.last?.position ?? 0) - 63.8) < 0.01)
         #expect(phone.pauses == 1)
     }
 

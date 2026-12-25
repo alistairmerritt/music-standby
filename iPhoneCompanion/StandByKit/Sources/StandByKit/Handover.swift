@@ -1038,8 +1038,13 @@ public struct Handover {
                 }
                 if sameSong {
                     arrival.fire()
-                    await seekIfTheMacMissedIt(player: player, here: here, since: started)
+                    // Paused first, then the Mac's point is checked: a slow Mac
+                    // lands a few seconds off, and both played for up to 6 s
+                    // meanwhile (25 December 2026, on a locked iPhone).
+                    let point = self.position(of: here, since: started, with: player), at = now()
+                    let moving = player.nowPlaying()?.isPlaying ?? here.isPlaying
                     let kept = pauseHere(here, since: started, with: player)
+                    await seekIfTheMacMissed(point, at: at, moving: moving, saysWhenThere: mayCallOff)
                     memory.save(nil)
                     let what = playlist != nil ? "the song in its playlist" : album != nil ? "the song in its album"
                         : shuffledLibrary == true ? "the song, then the library shuffled" : "the song"
@@ -1143,23 +1148,24 @@ public struct Handover {
     /// The Mac seeks itself once the station starts with the song. A Mac
     /// from before 16 November 2026 doesn't, and a seek can go astray, so
     /// give its seek a moment to show, then seek from here if it's still off.
-    private func seekIfTheMacMissedIt(player: any PhoneMusicPlaying, here: PhoneNowPlaying, since started: Date) async {
-        func gap() -> TimeInterval? {
-            guard let mac = latest() else { return nil }
-            return abs(mac.elapsed(at: now()) - position(of: here, since: started, with: player))
-        }
-        // Six looks, 3 s: the Mac now says where it is straight after its seek.
-        for attempt in 0..<6 {
-            if let gap = gap(), gap <= Self.seekTolerance { return }
-            if attempt < 5 {
+    ///
+    /// `point`: where the phone was `at` that moment. `saysWhenThere`: a Mac app
+    /// from 25 December 2026 on tells of the song only once it has moved to the
+    /// point, so there's nothing to wait for.
+    private func seekIfTheMacMissed(_ point: TimeInterval, at: Date, moving: Bool, saysWhenThere: Bool) async {
+        func target() -> TimeInterval { point + (moving ? now().timeIntervalSince(at) : 0) }
+        // Six looks, 3 s: an older Mac app says where it is after its seek.
+        let looks = saysWhenThere ? 1 : 6
+        for attempt in 0..<looks {
+            if let mac = latest(), abs(mac.elapsed(at: now()) - target()) <= Self.seekTolerance { return }
+            if attempt < looks - 1 {
                 try? await sleep(0.5)
                 await refresh()
             }
         }
-        // Where the phone is now, plus about the time the seek takes to land.
-        let target = position(of: here, since: started, with: player) + 0.3
         record("Send back to Mac: the Mac didn't seek to the phone's point; seeking from here")
-        _ = await step(.seek(to: target, issuedAt: now()))
+        // Plus about the time the seek takes to land.
+        _ = await step(.seek(to: target() + 0.3, issuedAt: now()))
     }
 
     /// False only when the Mac says no. A reply that doesn't come in time
