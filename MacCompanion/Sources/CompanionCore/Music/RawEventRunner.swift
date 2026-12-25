@@ -76,6 +76,7 @@ public struct RawEventRunner: MusicScriptRunning {
         let music = Target(pid: pid, send: send)
         let output = switch script {
         case .snapshot: snapshot(music)
+        case .glance: snapshot(music, whole: false)
         case .artwork: artwork(music)
         case .command(let command): music.command(command)
         case .seek(let seconds): music.set(.property(Code.playerPosition), to: NSAppleEventDescriptor(double: seconds))
@@ -100,7 +101,7 @@ public struct RawEventRunner: MusicScriptRunning {
     /// position, properties of current track, count of its artworks, then
     /// (11 November 2026) sound volume and the properties of every AirPlay
     /// device, one event for all of them.
-    private func snapshot(_ music: Target) -> ScriptOutput {
+    private func snapshot(_ music: Target, whole: Bool = true) -> ScriptOutput {
         let timeout: TimeInterval = 3
         // `set playerState to (player state as text)`, outside any try.
         let state: String
@@ -124,7 +125,7 @@ public struct RawEventRunner: MusicScriptRunning {
         switch music.get(.property(Code.properties, of: currentTrack), timeout: timeout) {
         case .result(let record?) where record.descriptorType == typeAERecord:
             let fieldsComplete = Self.fill(&f, from: record)
-            guard fieldsComplete else { break }
+            guard fieldsComplete, whole else { break }
             switch music.count(Code.artwork, in: currentTrack, timeout: timeout) {
             case .result(let value): f[10] = AppleScriptText.of(value)
             case .musicError: break
@@ -133,6 +134,8 @@ public struct RawEventRunner: MusicScriptRunning {
         case .result, .musicError: break
         case .sendError(let code, let message): return .failure(code: code, message: message)
         }
+
+        guard whole else { return .value(.text(f.joined(separator: SnapshotParser.separator))) }
 
         // `try: set item 12 of f to (sound volume as text)`
         switch music.get(.property(Code.soundVolume), timeout: timeout) {

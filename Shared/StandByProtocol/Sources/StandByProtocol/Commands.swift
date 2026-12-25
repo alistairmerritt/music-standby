@@ -103,6 +103,10 @@ public struct RemoteCommand: Codable, Equatable, Sendable, Identifiable {
     /// the Mac seeks to exactly `position` rather than adding the time since
     /// `issuedAt`. Added 19 November 2026; an older Mac ignores it.
     public var positionIsPaused: Bool?
+    /// For `playStation`: how many seconds after `issuedAt` the phone gives up
+    /// and plays on. Without it, 15. Added 25 December 2026; an older Mac
+    /// ignores it and stops trying sooner.
+    public var waitsFor: TimeInterval?
     /// For `playQueueItem`: the song's place in the phone's `upNext`, from 0.
     /// Added 7 December 2026.
     public var queueIndex: Int?
@@ -115,7 +119,7 @@ public struct RemoteCommand: Codable, Equatable, Sendable, Identifiable {
                 position: TimeInterval? = nil, level: Double? = nil, outputID: String? = nil,
                 catalogID: String? = nil, title: String? = nil, reason: CommandReason? = nil, playlist: PlaylistPlace? = nil,
                 album: AlbumPlace? = nil, station: StationPlace? = nil, shuffledLibrary: Bool? = nil, repeatMode: RepeatMode? = nil,
-                positionIsPaused: Bool? = nil, queueIndex: Int? = nil, shuffle: Bool? = nil) {
+                positionIsPaused: Bool? = nil, waitsFor: TimeInterval? = nil, queueIndex: Int? = nil, shuffle: Bool? = nil) {
         self.id = id
         self.kind = kind
         self.issuedAt = issuedAt
@@ -131,6 +135,7 @@ public struct RemoteCommand: Codable, Equatable, Sendable, Identifiable {
         self.shuffledLibrary = shuffledLibrary
         self.repeatMode = repeatMode
         self.positionIsPaused = positionIsPaused
+        self.waitsFor = waitsFor
         self.queueIndex = queueIndex
         self.shuffle = shuffle
     }
@@ -154,10 +159,10 @@ public struct RemoteCommand: Codable, Equatable, Sendable, Identifiable {
     public static func playStation(seededBy catalogID: String, position: TimeInterval? = nil, title: String? = nil,
                                    playlist: PlaylistPlace? = nil, album: AlbumPlace? = nil, station: StationPlace? = nil,
                                    shuffledLibrary: Bool? = nil, repeatMode: RepeatMode? = nil, positionIsPaused: Bool? = nil,
-                                   id: UUID = UUID(), issuedAt: Date? = nil) -> RemoteCommand {
+                                   waitsFor: TimeInterval? = nil, id: UUID = UUID(), issuedAt: Date? = nil) -> RemoteCommand {
         RemoteCommand(id: id, kind: .playStation, issuedAt: issuedAt, position: position, catalogID: catalogID, title: title,
                       playlist: playlist, album: album, station: station, shuffledLibrary: shuffledLibrary, repeatMode: repeatMode,
-                      positionIsPaused: positionIsPaused)
+                      positionIsPaused: positionIsPaused, waitsFor: waitsFor)
     }
 
     /// Plays the Up Next song at `index`, from 0, as the phone has it.

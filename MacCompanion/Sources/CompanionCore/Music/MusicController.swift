@@ -60,13 +60,18 @@ public actor MusicController {
 
     // MARK: Reading
 
-    public func snapshot() -> MusicSnapshot {
+    public func snapshot() -> MusicSnapshot { read(.snapshot) }
+
+    /// The state, the position and the song only (`MusicScript.glance`).
+    func glance() -> MusicSnapshot { read(.glance) }
+
+    private func read(_ script: MusicScript) -> MusicSnapshot {
         guard isRunning() else {
             skippedWhileClosed += 1
             return .notRunning(at: now())
         }
         let start = now()
-        let output = run(.snapshot)
+        let output = run(script)
         let end = now()
         switch output {
         case .notRunning:
@@ -158,7 +163,8 @@ public actor MusicController {
         return perform(script: .setRepeat(mode))
     }
 
-    /// Opens an Apple Music page. Music shows it, and plays nothing.
+    /// Opens an Apple Music page. Music shows it, and plays nothing. A
+    /// station's page plays.
     func openLocation(_ url: String) -> CommandOutcome { perform(script: .openLocation(url)) }
 
     /// Plays to the AirPlay device with this `AudioOutput.id`, and only to it.

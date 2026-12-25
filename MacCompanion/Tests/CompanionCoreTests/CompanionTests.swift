@@ -1029,6 +1029,116 @@ import StandByProtocol
                                                 station: StationPlace(id: "ra.100004166", name: "Made-Up Radio"), issuedAt: Date()))
         #expect(await eventually { r.music.heard == ["Notquiteyet"] })
         #expect(!r.companion.events.contains { $0.text.contains("Made-Up") }, "the station's name stays out of the log")
+        #expect(!r.music.openedLocations.contains { $0.contains("/station/") }, "not before the song has played")
+    }
+
+    /// The phone plays on until the Mac says it has the song: both were heard
+    /// for up to 2 s while the Mac read Music's queue first.
+    @Test func thePhoneHearsOfTheSongBeforeTheQueueIsRead() async throws {
+        let r = await rig(state: "paused")
+        r.music.volume = 64
+        r.companion.remote = SlowQueue()
+        let before = await states(r.relay).count
+        _ = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", issuedAt: Date()))
+        #expect(await eventually(within: 8) { r.companion.events.contains { $0.text.contains("the song itself") } })
+        let heard = ContinuousClock.now
+        #expect(await eventually { await self.states(r.relay).dropFirst(before).contains { $0.state == .playing && $0.track?.title == "Notquiteyet" } })
+        #expect(ContinuousClock.now - heard < .milliseconds(400))
+        let first = await states(r.relay).dropFirst(before).first { $0.state == .playing && $0.track?.title == "Notquiteyet" }
+        #expect(first?.track?.catalogID == "1000017069", "known by its ID at once")
+        #expect(first?.volume != 0, "the silence on the way is never told")
+    }
+    private struct SlowQueue: MusicRemoteReading {
+        func queue(current track: MusicTrack?) async -> RemoteQueue? { try? await Task.sleep(for: .seconds(1)); return RemoteQueue(catalogID: nil, upNext: []) }
+        func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?) { (nil, nil) }
+    }
+
+    // MARK: The station, after its song (25 December 2026)
+
+    private static let station = StationPlace(id: "ra.100004166", name: "Made-Up Radio")
+
+    /// The song on its way over from a station, playing here.
+    private func fromAStation(_ repeating: RepeatMode? = nil) async -> Rig {
+        let r = await rig(state: "paused")
+        var command = RemoteCommand.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", station: Self.station, issuedAt: Date())
+        command.repeatMode = repeating
+        _ = await r.relay.simulate(command)
+        #expect(await eventually { r.companion.events.contains { $0.text.contains("the song itself") } })
+        return r
+    }
+    private func stations(_ r: Rig) -> [String] { r.music.openedLocations.filter { $0.contains("/station/") } }
+
+    @Test func theStationTakesOverWhenTheSongEnds() async throws {
+        let r = await fromAStation()
+        #expect(await eventually { r.companion.events.contains { $0.text.contains("station follows") } })
+        r.music.position = 240.2
+        #expect(await eventually(within: 8) { !stations(r).isEmpty })
+        #expect(stations(r).count == 1 && stations(r)[0].hasSuffix("/station/ra.100004166"))
+        #expect(!r.music.heard.contains("Low Tide"), "the album doesn't go on")
+    }
+
+    @Test func nextGoesToTheStationAndPreviousRestartsTheSong() async throws {
+        let r = await fromAStation()
+        let skips = r.music.commands.filter { $0 == .next }.count
+        _ = await r.relay.simulate(RemoteCommand(kind: .previous, issuedAt: Date()))
+        #expect(await eventually { r.music.position < 5 && r.music.current.title == "Notquiteyet" })
+        #expect(stations(r).isEmpty)
+        let id = await r.relay.simulate(RemoteCommand(kind: .next, issuedAt: Date()))
+        #expect(await eventually { await r.relay.ack(for: id)?.accepted == true })
+        #expect(stations(r).count == 1 && r.music.commands.filter { $0 == .next }.count == skips, "the station, not the album's next song")
+    }
+
+    @Test func aStationThatOpensWithTheSongGoesOnToItsNext() async throws {
+        let r = await fromAStation()
+        let skips = r.music.commands.filter { $0 == .next }.count
+        r.music.stationRepeatsTheSong()
+        r.music.position = 239.8
+        #expect(await eventually(within: 8) { stations(r).count == 1 })
+        #expect(await eventually(within: 4) { r.music.commands.filter { $0 == .next }.count == skips + 1 })
+        #expect(r.music.current.title == "Low Tide", "once, and no further")
+        try await Task.sleep(for: .seconds(1))
+        #expect(r.music.commands.filter { $0 == .next }.count == skips + 1)
+    }
+
+    @Test func pausingKeepsTheStationForLater() async throws {
+        let r = await fromAStation()
+        _ = await r.relay.simulate(RemoteCommand(kind: .pause, issuedAt: Date()))
+        #expect(await eventually { r.music.playerState == "paused" })
+        r.music.position = 240.3
+        try await Task.sleep(for: .seconds(1))
+        #expect(stations(r).isEmpty, "nothing starts by itself while paused")
+        _ = await r.relay.simulate(RemoteCommand(kind: .play, issuedAt: Date()))
+        #expect(await eventually(within: 6) { stations(r).count == 1 })
+    }
+
+    @Test func somethingElseChosenHereForgetsTheStation() async throws {
+        let r = await fromAStation()
+        _ = r.music.run(.command(.stop))
+        try await Task.sleep(for: .seconds(6))
+        r.music.showFirst(FakeMusic.standardTracks)
+        _ = r.music.run(.command(.play))
+        #expect(await eventually { r.music.current.title == "Glasshouse Avenue" })
+        _ = r.music.run(.seek(473))
+        try await Task.sleep(for: .seconds(1))
+        #expect(stations(r).isEmpty)
+    }
+
+    @Test func aSongOnRepeatHasNoStationAfterIt() async throws {
+        let r = await fromAStation(.one)
+        r.music.position = 240.2
+        try await Task.sleep(for: .seconds(1))
+        #expect(stations(r).isEmpty)
+    }
+
+    /// Every hand-over failed after live radio, until something else played.
+    @Test func aSongStartsAfterLiveRadio() async throws {
+        let r = await rig(state: "playing")
+        r.music.playLiveRadio()
+        _ = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", issuedAt: Date()))
+        #expect(await eventually(within: 6) { r.music.playerState == "playing" && r.music.position > 60 })
+        #expect(await eventually { r.music.heard.last == "Notquiteyet" })
+        #expect(stations(r).allSatisfy { $0.hasSuffix("ra.1000017069") }, "the song's own, unheard")
+        #expect(!r.music.heard.contains("Paper Orchard"))
     }
 
     @Test func aPlaylistThePhoneJustAddedIsWaitedForThenPlayed() async throws {

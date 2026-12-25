@@ -389,4 +389,19 @@ import StandByProtocol
         #expect(HandBackResponder.status(for: .sentKeptHere) == .done)
         #expect(HandBackResponder.status(for: .macPlaysOther) == .failed)
     }
+
+    // MARK: How long it waits (25 December 2026)
+
+    /// Rarely played music can take the Mac over 15 s, and the phone plays on
+    /// meanwhile. Shortcuts and widgets are ended by iOS at 30 s, so they don't.
+    @Test func onlyTheAppWaitsLongerAndTellsTheMac() async {
+        for (source, waits) in [(HandoverSource.app, 25.0), (.shortcuts, nil), (.widget, nil), (.macRequest, nil)] as [(HandoverSource, Double?)] {
+            let mac = Mac(Self.macState(.paused)), phone = FakePhoneMusic()
+            phone.current = Self.here()
+            let began = mac.clock.now
+            #expect(await mac.handover(memory: memory).sendBackToMac(with: phone, from: source) == .macDidNotStart)
+            #expect(mac.sent.last?.waitsFor == waits, "\(source)")
+            #expect(abs(mac.clock.now.timeIntervalSince(began) - (waits ?? 15)) < 1.5, "\(source)")
+        }
+    }
 }

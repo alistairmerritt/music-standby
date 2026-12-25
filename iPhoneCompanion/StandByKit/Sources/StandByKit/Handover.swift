@@ -44,7 +44,11 @@ public struct Handover {
     /// Whether this hand-over may stop a different song playing where the
     /// music goes. Not from a widget or control, which can't ask first
     /// (14 December 2026): Home asks, Shortcuts' description says it does.
-    @MainActor final class Replacing { var allowed = true }
+    @MainActor final class Replacing {
+        var allowed = true
+        /// The app's own Continue on Mac, which can wait longer (`appPatience`).
+        var patient = false
+    }
     private let replacing = Replacing()
     /// One hand-over at a time across the app; tests pass their own.
     var gate: HandoverGate = .shared
@@ -645,6 +649,8 @@ public struct Handover {
             replacing.allowed = true
         }
         libraryNote.keptOut = false
+        replacing.patient = source == .app
+        defer { replacing.patient = false }
         let started = now()
         let outcome = await performSendBackToMac(with: player, timeout: timeout, ask: askLibrary, expected: expected)
         // Shortcuts shows no answer when a shortcut runs in its own app, so
@@ -917,6 +923,10 @@ public struct Handover {
 
     /// A station takes longer to start than a skip in the queue.
     static let stationStartAllowance: TimeInterval = 5
+    /// How long the app itself waits for the Mac to start a song: Music took
+    /// 9 to 16 s over rarely played ones (25 December 2026), and the phone plays
+    /// on meanwhile. Not for Shortcuts or widgets, which iOS ends at 30 s.
+    static let appPatience: TimeInterval = 25
 
     /// Continue on Mac for a song the Mac's queue doesn't have, as once the
     /// phone has played past it (a station after the Mac's songs, seen 15
@@ -938,6 +948,7 @@ public struct Handover {
                                album: AlbumPlace? = nil, station: StationPlace? = nil, shuffledLibrary: Bool? = nil,
                                repeatMode: RepeatMode? = nil, with player: any PhoneMusicPlaying,
                                timeout: TimeInterval) async -> SendBackOutcome {
+        let timeout = replacing.patient ? max(timeout, Self.appPatience) : timeout
         let before = latest()
         // Where the phone is and the song's title, so the Mac can seek itself
         // the moment Music starts the song (16 November 2026).
@@ -950,7 +961,7 @@ public struct Handover {
         let paused = (stillTheSong ? nowPlaying?.isPlaying ?? here.isPlaying : here.isPlaying) == false
         guard let ack = await stepAck(.playStation(seededBy: catalogID, position: position, title: here.title, playlist: playlist,
                                                    album: album, station: station, shuffledLibrary: shuffledLibrary, repeatMode: repeatMode,
-                                                   positionIsPaused: paused ? true : nil, issuedAt: now())) else {
+                                                   positionIsPaused: paused ? true : nil, waitsFor: replacing.patient ? timeout : nil, issuedAt: now())) else {
             return .macRefused
         }
         // The Mac started its library at this song (16 December 2026): only

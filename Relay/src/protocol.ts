@@ -136,6 +136,8 @@ export interface RemoteCommand {
   repeatMode?: string;
   /** For `playStation`, added 19 November 2026: the phone was paused at `position`, so the Mac seeks exactly there. Passed through. */
   positionIsPaused?: boolean;
+  /** For `playStation`, added 25 December 2026: seconds after `issuedAt` when the phone gives up. Passed through. */
+  waitsFor?: number;
 }
 
 export interface CommandAck {

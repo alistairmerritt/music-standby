@@ -24,6 +24,7 @@ struct SecondChairShortcuts: AppShortcutsProvider {
             "What’s playing on my Mac in \(.applicationName)",
             "Ask \(.applicationName) what’s playing on my Mac",
             "What’s playing in \(.applicationName)",
+            "What’s my Mac playing in \(.applicationName)",
         ], shortTitle: "What’s Playing on Mac", systemImageName: "music.note")
         AppShortcut(intent: PlayPauseOnMacIntent(), phrases: [
             "Play or pause \(.applicationName)",
