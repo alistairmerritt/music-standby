@@ -405,6 +405,17 @@ describe("commands", () => {
     expect(await (await pending).json()).toEqual({ ack: { commandID: id, accepted: true, revision: 43, startedAtTheSong: true } });
   });
 
+  it("passes a call-off, and the Mac's answer about it, through untouched", async () => {
+    const { mac, phoneToken, sessionID } = await playingSetup();
+    const { id, body } = commandBody(sessionID, "pause");
+    const callsOff = newCommandID();
+    const pending = call("POST", "/v1/commands", { token: phoneToken, body: { ...body, command: { ...body.command, callsOff } }, headers: { "Idempotency-Key": id } });
+    expect((await mac.next("command")).command.callsOff).toBe(callsOff);
+    const ack = { commandID: id, accepted: true, revision: 43, canCallOff: true, stationFollows: true };
+    mac.send({ type: "ack", ack });
+    expect(await (await pending).json()).toEqual({ ack });
+  });
+
   it("forwards a value command with its value, and refuses a malformed one", async () => {
     const { mac, phoneToken, sessionID } = await playingSetup();
     const id = newCommandID();

@@ -39,21 +39,28 @@ public struct Handover {
     /// library, nobody could be asked, and the setting is Ask Every Time, so
     /// the song's station went instead and nothing was added (28 November
     /// 2026). The Shortcuts action says so in its answer.
-    @MainActor final class LibraryNote { var keptOut = false }
+    @MainActor final class LibraryNote {
+        var keptOut = false
+        var stationFollows = false
+    }
     private let libraryNote = LibraryNote()
     /// Whether this hand-over may stop a different song playing where the
     /// music goes. Not from a widget or control, which can't ask first
     /// (14 December 2026): Home asks, Shortcuts' description says it does.
     @MainActor final class Replacing {
         var allowed = true
-        /// The app's own Continue on Mac, which can wait longer (`appPatience`).
-        var patient = false
+        /// How long to wait for the Mac to start a song, when it can be longer
+        /// than `timeout` (`appPatience`).
+        var patience: TimeInterval?
     }
     private let replacing = Replacing()
     /// One hand-over at a time across the app; tests pass their own.
     var gate: HandoverGate = .shared
     /// See `LibraryNote`.
     public var playedStationInsteadOfAdding: Bool { libraryNote.keptOut }
+    /// The last Continue on Mac was from a station, which the Mac goes on
+    /// with after the song. The Shortcuts action's result says so.
+    public var stationFollows: Bool { libraryNote.stationFollows }
     /// Whether the Mac isn't connected to the relay, and why; nil while it is.
     /// Without it, Continue on iPhone plays the Mac's last song from where it
     /// stopped and asks the Mac nothing.
@@ -70,6 +77,8 @@ public struct Handover {
     var memory: HandoverMemory
     /// Where the widget's picture lives; tests pass their own.
     var widgetDefaults: UserDefaults = WidgetSnapshot.defaults
+    /// The Mac this hand-over is with: what it can do is kept for it alone.
+    var macID: @MainActor () -> String? = { nil }
 
     public init(
         latest: @escaping @MainActor () -> PlaybackMessage?,
@@ -633,7 +642,7 @@ public struct Handover {
     public func sendBackToMac(with player: any PhoneMusicPlaying, timeout: TimeInterval = 10,
                               from source: HandoverSource = .unknown,
                               expecting expected: ListeningTrack? = nil,
-                              mayReplace: Bool = true,
+                              mayReplace: Bool = true, patience: TimeInterval? = nil,
                               askLibrary: LibraryAsker? = nil,
                               arrived: (@MainActor () -> Void)? = nil) async -> SendBackOutcome {
         guard gate.enter("Continue on Mac from \(source.rawValue)") else {
@@ -649,8 +658,9 @@ public struct Handover {
             replacing.allowed = true
         }
         libraryNote.keptOut = false
-        replacing.patient = source == .app
-        defer { replacing.patient = false }
+        libraryNote.stationFollows = false
+        replacing.patience = patience ?? (source == .app ? Self.appPatience : nil)
+        defer { replacing.patience = nil }
         let started = now()
         let outcome = await performSendBackToMac(with: player, timeout: timeout, ask: askLibrary, expected: expected)
         // Shortcuts shows no answer when a shortcut runs in its own app, so
@@ -904,7 +914,10 @@ public struct Handover {
             return .macRefused
         }
         let deadline = now().addingTimeInterval(timeout)
-        while now() < deadline {
+        var isLast = false
+        while !isLast {
+            // One look after the wait too: see `sendAsStation`.
+            isLast = now() >= deadline || Task.isCancelled
             await refresh()
             if let current = latest(), current.state == .playing, current.track?.catalogID == catalogID {
                 arrival.fire()
@@ -915,7 +928,7 @@ public struct Handover {
                 record("Send back to Mac: playing on the Mac \(ahead) song\(ahead == 1 ? "" : "s") on\(kept ? "" : "; Apple Music here is paused")")
                 return kept ? .sentKeptHere : .sentBack
             }
-            try? await sleep(0.5)
+            if !isLast { try? await sleep(0.5) }
         }
         record("Send back to Mac: the Mac didn't start the song in \(Int(timeout)) s")
         return .macDidNotStart
@@ -926,7 +939,33 @@ public struct Handover {
     /// How long the app itself waits for the Mac to start a song: Music took
     /// 9 to 16 s over rarely played ones (25 December 2026), and the phone plays
     /// on meanwhile. Not for Shortcuts or widgets, which iOS ends at 30 s.
-    static let appPatience: TimeInterval = 25
+    public static let appPatience: TimeInterval = 25
+    /// For the Shortcuts action, `spent` seconds into it: up to 20 s, while all
+    /// of it stays under the half a minute Shortcuts gives.
+    public static func shortcutPatience(after spent: TimeInterval) -> TimeInterval? {
+        let left = min(20, 26 - spent)
+        return left > 15 ? left : nil
+    }
+    /// How long after giving up the Mac may still be told so.
+    static let callOffLimit: TimeInterval = 5
+
+    /// Whether this Mac can be told to give a hand-over up. Its answer says so;
+    /// when that came too late to be heard, what it said before stands.
+    private func canCallOff(_ ack: CommandAck) -> Bool {
+        let key = "macCallsOff." + (macID() ?? "")
+        // `stepAck` makes one up, at revision 0, when no answer came.
+        guard ack.revision > 0 else { return widgetDefaults.bool(forKey: key) }
+        widgetDefaults.set(ack.canCallOff == true, forKey: key)
+        return ack.canCallOff == true
+    }
+
+    /// Tells the Mac the phone plays on. On its own: this can be the last thing
+    /// iOS lets the app do, after the hand-over itself was cancelled.
+    private func callOff(_ handOver: UUID) async {
+        let command = RemoteCommand.callOff(handOver, issuedAt: now())
+        let told = await Task { [send] in (try? await send(command))?.accepted == true }.value
+        record("Send back to Mac: called off\(told ? "" : ", though the Mac didn't confirm")")
+    }
 
     /// Continue on Mac for a song the Mac's queue doesn't have, as once the
     /// phone has played past it (a station after the Mac's songs, seen 15
@@ -948,7 +987,8 @@ public struct Handover {
                                album: AlbumPlace? = nil, station: StationPlace? = nil, shuffledLibrary: Bool? = nil,
                                repeatMode: RepeatMode? = nil, with player: any PhoneMusicPlaying,
                                timeout: TimeInterval) async -> SendBackOutcome {
-        let timeout = replacing.patient ? max(timeout, Self.appPatience) : timeout
+        let patience = replacing.patience
+        let timeout = max(timeout, patience ?? 0)
         let before = latest()
         // Where the phone is and the song's title, so the Mac can seek itself
         // the moment Music starts the song (16 November 2026).
@@ -959,17 +999,26 @@ public struct Handover {
         // since `issuedAt` (it overshot to 10 s instead of 6.5 s in the 19
         // November 2026 soak test).
         let paused = (stillTheSong ? nowPlaying?.isPlaying ?? here.isPlaying : here.isPlaying) == false
-        guard let ack = await stepAck(.playStation(seededBy: catalogID, position: position, title: here.title, playlist: playlist,
-                                                   album: album, station: station, shuffledLibrary: shuffledLibrary, repeatMode: repeatMode,
-                                                   positionIsPaused: paused ? true : nil, waitsFor: replacing.patient ? timeout : nil, issuedAt: now())) else {
-            return .macRefused
-        }
+        let command = RemoteCommand.playStation(seededBy: catalogID, position: position, title: here.title, playlist: playlist,
+                                                album: album, station: station, shuffledLibrary: shuffledLibrary, repeatMode: repeatMode,
+                                                positionIsPaused: paused ? true : nil, waitsFor: patience == nil ? nil : timeout,
+                                                issuedAt: now())
+        let sent = command.id
+        guard let ack = await stepAck(command) else { return .macRefused }
+        libraryNote.stationFollows = ack.stationFollows == true
         // The Mac started its library at this song (16 December 2026): only
         // this song counts, never one that "starts elsewhere" as a station can.
         let onlyThisSong = ack.startedAtTheSong == true
+        let mayCallOff = canCallOff(ack)
         let deadline = now().addingTimeInterval(timeout)
         var other: TrackMetadata?
-        while now() < deadline {
+        var isLast = false
+        while !isLast {
+            // Always one look after the wait: iOS can hold the app up past its
+            // end, and the Mac may have started meanwhile (25 December 2026, on
+            // an iPhone: both played, and the app said the Mac hadn't started).
+            isLast = now() >= deadline
+            if Task.isCancelled { break }
             await refresh()
             if let current = latest(), current.state == .playing, let track = current.track,
                current.revision > (before?.revision ?? 0), track.id != before?.track?.id || track.catalogID == catalogID {
@@ -1004,8 +1053,19 @@ public struct Handover {
             } else if let current = latest(), current.state != .playing || current.track?.id != other?.id {
                 other = nil
             }
-            try? await sleep(0.5)
+            // Another song chosen here while the Mac was still finding this
+            // one: that choice is newer. Without this, the Mac started the old
+            // song over it. An older Mac can't be told.
+            if mayCallOff, !isLast, !Self.isStill(here, since: started, current: player.nowPlaying(), at: now()) {
+                record("Send back to Mac: another song was chosen here meanwhile")
+                await callOff(sent)
+                return .songChanged
+            }
+            if !isLast { try? await sleep(0.5) }
         }
+        // Nothing the Mac does from here on can be heard of: it mustn't start,
+        // or go on. Not long after, when it would be about what's newer.
+        if mayCallOff, now() < deadline.addingTimeInterval(Self.callOffLimit) { await callOff(sent) }
         if let other, latest()?.state == .playing, latest()?.track?.id == other.id {
             record("Send back to Mac: the Mac plays \(other.title), not what was asked, after \(Int(timeout)) s; Apple Music here plays on")
             return .macPlaysOther

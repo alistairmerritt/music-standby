@@ -143,8 +143,9 @@ struct CatalogStart {
         case playing(steps: Int)
         /// Music was stopped: it didn't get to the song. Never another song.
         case failed(String)
-        /// Someone chose something else meanwhile.
-        case cancelled
+        /// Someone chose something else meanwhile. Stopped on the way, Music
+        /// can still start what it was asked for last.
+        case cancelled(onTheWay: Bool)
     }
 
     let controller: MusicController
@@ -207,6 +208,13 @@ struct CatalogStart {
 
     private enum PlaybackReach { static let jump = 200 }
 
+    /// Whether this can be one of the album's songs, started late.
+    static func isLate(_ track: MusicTrack, from album: CatalogAlbum, title: String?) -> Bool {
+        album.songs.contains { !$0.title.isEmpty && isSong(track, titles: [$0.title], duration: $0.duration) }
+            || title.map { ITunesCatalogArtwork.normalized($0) == ITunesCatalogArtwork.normalized(track.title) } == true
+            || album.title.map { ITunesCatalogArtwork.normalized($0) == ITunesCatalogArtwork.normalized(track.album) } == true
+    }
+
     /// `pageOpened`: Music was asked for the album's page already, while it
     /// went on with what it was playing.
     func start(_ catalogID: String, title: String?, in album: CatalogAlbum, pageOpened: Bool = false, position: @escaping @Sendable () -> TimeInterval) async -> Outcome {
@@ -216,7 +224,7 @@ struct CatalogStart {
         let wanted = album.songs[index]
         let titles = [wanted.title, title].compactMap { $0 }
 
-        if Task.isCancelled { return .cancelled }
+        if Task.isCancelled { return .cancelled(onTheWay: false) }
         // Nothing loaded, or `play` would resume that instead of the page.
         guard await controller.perform(.stop) == .performed else { return .failed("Music didn't stop") }
         guard await wait(until: { $0.state == .stopped || $0.track == nil }, for: 2) != nil else { return await giveUp("Music didn't stop") }
@@ -437,8 +445,8 @@ struct CatalogStart {
     /// Cancelled at the song itself, it's left for whatever cancelled it, as a
     /// pause there should find it.
     private func giveUp(at there: ((MusicSnapshot) -> Bool)? = nil, _ reason: String) async -> Outcome {
-        if Task.isCancelled, let there, await there(controller.glance()) { return .cancelled }
+        if Task.isCancelled, let there, await there(controller.glance()) { return .cancelled(onTheWay: false) }
         _ = await controller.perform(.stop)
-        return Task.isCancelled ? .cancelled : .failed(reason)
+        return Task.isCancelled ? .cancelled(onTheWay: true) : .failed(reason)
     }
 }

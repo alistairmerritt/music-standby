@@ -138,6 +138,8 @@ export interface RemoteCommand {
   positionIsPaused?: boolean;
   /** For `playStation`, added 25 December 2026: seconds after `issuedAt` when the phone gives up. Passed through. */
   waitsFor?: number;
+  /** For `pause`, added 25 December 2026: the `playStation` it calls off, and nothing else. Passed through. */
+  callsOff?: string;
 }
 
 export interface CommandAck {
@@ -147,6 +149,10 @@ export interface CommandAck {
   error?: ProtocolError;
   /** playStation (16 December 2026): the Mac started the library at the phone's song. Passed through. */
   startedAtTheSong?: boolean;
+  /** playStation (25 December 2026): the Mac understands `callsOff`. Passed through. */
+  canCallOff?: boolean;
+  /** playStation (25 December 2026): the phone's station plays after the song. Passed through. */
+  stationFollows?: boolean;
 }
 
 export interface ArtworkDescriptor {

@@ -21,7 +21,7 @@ enum ContinueResultValue: String, AppEnum {
     case resumedLastKnown = "resumedLastKnown"
     /// Continue on Mac: the song plays on the Mac from the same point.
     case continuedOnMac = "continuedOnMac"
-    /// Continue on Mac: the song wasn't in the Mac's queue, so its station plays there.
+    /// Continue on Mac, from a station: the song plays there, then its station.
     case continuedAsStation = "continuedAsStation"
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Continue Result"

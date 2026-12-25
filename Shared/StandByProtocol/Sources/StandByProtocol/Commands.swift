@@ -107,6 +107,12 @@ public struct RemoteCommand: Codable, Equatable, Sendable, Identifiable {
     /// and plays on. Without it, 15. Added 25 December 2026; an older Mac
     /// ignores it and stops trying sooner.
     public var waitsFor: TimeInterval?
+    /// For `pause`: the `playStation` it calls off. The phone has stopped
+    /// waiting for it, so the Mac gives it up, or pauses the song it started,
+    /// and touches nothing else. Sent only to a Mac that said it can
+    /// (`CommandAck.canCallOff`): an older one would pause whatever plays.
+    /// Added 25 December 2026.
+    public var callsOff: UUID?
     /// For `playQueueItem`: the song's place in the phone's `upNext`, from 0.
     /// Added 7 December 2026.
     public var queueIndex: Int?
@@ -138,6 +144,13 @@ public struct RemoteCommand: Codable, Equatable, Sendable, Identifiable {
         self.waitsFor = waitsFor
         self.queueIndex = queueIndex
         self.shuffle = shuffle
+    }
+
+    /// Gives up a hand-over the phone no longer waits for.
+    public static func callOff(_ handOver: UUID, id: UUID = UUID(), issuedAt: Date? = nil) -> RemoteCommand {
+        var command = RemoteCommand(id: id, kind: .pause, issuedAt: issuedAt)
+        command.callsOff = handOver
+        return command
     }
 
     public static func seek(to position: TimeInterval, id: UUID = UUID(), issuedAt: Date? = nil) -> RemoteCommand {
@@ -233,6 +246,12 @@ public struct CommandAck: Codable, Equatable, Sendable {
     /// that song, and no other, must be the one that starts. Absent when it
     /// played a station, which may start elsewhere, or from an older Mac.
     public var startedAtTheSong: Bool?
+    /// For `playStation`: this Mac understands `RemoteCommand.callsOff`.
+    /// Added 25 December 2026; absent from an older Mac.
+    public var canCallOff: Bool?
+    /// For `playStation`: the phone's station takes over after the song.
+    /// Added 25 December 2026; absent when it doesn't, or from an older Mac.
+    public var stationFollows: Bool?
 
     public init(commandID: UUID, accepted: Bool, revision: UInt64, error: ProtocolError? = nil, startedAtTheSong: Bool? = nil) {
         self.commandID = commandID

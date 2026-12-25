@@ -33,6 +33,7 @@ import StandByProtocol
         companion.settleDelay = .zero
         companion.skipSpacing = .zero
         companion.artworkSettle = 0
+        companion.lateStartWait = .milliseconds(300)
         for state in PlaybackState.allCases { companion.monitor.pollIntervals[state] = .seconds(3600) }
         companion.remote = remote
         music.addPage("900", Self.page)
@@ -708,7 +709,8 @@ import StandByProtocol
         failing.music.addPage("900", [Self.page[0], Self.page[2]])
         _ = await failing.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", issuedAt: Date()))
         #expect(await eventually(within: 8) { failing.companion.events.contains { $0.text.contains("couldn't start the song") } })
-        #expect(failing.music.volume == 64 && failing.music.playerState == "stopped" && failing.music.heard.isEmpty)
+        #expect(await eventually { failing.music.volume == 64 })
+        #expect(failing.music.playerState == "stopped" && failing.music.heard.isEmpty)
 
         let paused = await rig(state: "playing")
         paused.music.volume = 64
@@ -1051,6 +1053,150 @@ import StandByProtocol
     private struct SlowQueue: MusicRemoteReading {
         func queue(current track: MusicTrack?) async -> RemoteQueue? { try? await Task.sleep(for: .seconds(1)); return RemoteQueue(catalogID: nil, upNext: []) }
         func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?) { (nil, nil) }
+    }
+
+    /// The song is there and its volume is coming back: a command just then
+    /// waited for the start, and the start for the command, for good.
+    @Test(arguments: [CommandKind.pause, .next, .playStation]) func aCommandAsTheSongLandsIsAnswered(_ kind: CommandKind) async throws {
+        let r = await rig(state: "paused")
+        r.music.takeOverVolumeUp(0.6)
+        _ = await r.relay.simulate(.playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", issuedAt: Date()))
+        #expect(await eventually(within: 6) { r.music.scripts.contains { if case .seek = $0 { true } else { false } } })
+        try await Task.sleep(for: .milliseconds(1000))
+        let command = kind == .playStation ? RemoteCommand.playStation(seededBy: "1000017069", position: 70, title: "Notquiteyet", issuedAt: Date())
+            : RemoteCommand(kind: kind, issuedAt: Date())
+        let id = await r.relay.simulate(command)
+        #expect(await eventually(within: 5) { await r.relay.ack(for: id) != nil }, "answered")
+        let after = await r.relay.simulate(RemoteCommand(kind: .pause, issuedAt: Date()))
+        #expect(await eventually(within: 5) { await r.relay.ack(for: after) != nil }, "and so is the next")
+    }
+
+    // MARK: Called off by the phone (25 December 2026)
+
+    private func handOver(_ station: StationPlace? = nil) -> RemoteCommand {
+        .playStation(seededBy: "1000017069", position: 61, title: "Notquiteyet", station: station, issuedAt: Date())
+    }
+    private func started(_ r: Rig) -> Bool { r.companion.events.contains { $0.text.contains("the song itself") } }
+
+    @Test func aHandOverCalledOffOnItsWayNeverPlays() async throws {
+        let r = await rig(state: "paused")
+        let asked = handOver()
+        _ = await r.relay.simulate(asked)
+        #expect(await eventually { await r.relay.ack(for: asked.id)?.canCallOff == true })
+        #expect(await eventually { r.music.volume == 0 }, "on its way")
+        let off = RemoteCommand.callOff(asked.id, issuedAt: Date())
+        _ = await r.relay.simulate(off)
+        #expect(await eventually { await r.relay.ack(for: off.id)?.accepted == true })
+        #expect(r.music.playerState != "playing")
+        #expect(await eventually { r.music.volume == 100 })
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(r.music.playerState != "playing" && r.music.heard.isEmpty && !started(r))
+    }
+
+    /// Takes a jump, and makes it a moment later whatever it's told meanwhile.
+    private struct LateRemote: MusicRemoteReading, MusicRemoteQueueing {
+        let music: FakeMusic
+        func queue(current track: MusicTrack?) async -> RemoteQueue? { nil }
+        func modesAvailable() async -> (shuffle: Bool?, repeating: Bool?) { (nil, nil) }
+        func playUpNext(at index: Int, title: String, catalogID: String?) async -> QueueEditOutcome {
+            Task { try? await Task.sleep(for: .milliseconds(1_200)); for _ in 0...index { music.startNextSong() } }
+            return .done
+        }
+        func clearUpNext() async -> QueueEditOutcome { .done }
+    }
+
+    /// The jump lands after the stop: real Music, called off at 3.5 s.
+    @Test(arguments: [true, false]) func aSongMusicStartsLateIsStoppedUnheard(_ calledOff: Bool) async throws {
+        let r = await rig(state: "paused")
+        r.music.volume = 64
+        r.companion.lateStartWait = .seconds(3)
+        r.companion.remote = LateRemote(music: r.music)
+        let asked = handOver()
+        _ = await r.relay.simulate(asked)
+        #expect(await eventually { r.music.volume == 0 && r.music.current.pid.hasPrefix("9") && r.music.playerState == "playing" })
+        try await Task.sleep(for: .milliseconds(200))
+        let off = calledOff ? RemoteCommand.callOff(asked.id, issuedAt: Date()) : RemoteCommand(kind: .pause, issuedAt: Date())
+        _ = await r.relay.simulate(off)
+        #expect(await eventually { await r.relay.ack(for: off.id)?.accepted == true })
+        try await Task.sleep(for: .milliseconds(1_800))
+        #expect(r.music.playerState != "playing" && r.music.heard.isEmpty, "\(r.music.heard)")
+        #expect(await eventually { r.music.volume == 64 }, "and its volume comes back")
+        #expect(await states(r.relay).last?.volume != 0, "the silence is never told")
+    }
+
+    /// Someone presses play just after: theirs plays, at the volume it had.
+    @Test func aSongChosenRightAfterwardsPlaysAloud() async throws {
+        let r = await starting()
+        r.companion.lateStartWait = .seconds(5)
+        let off = await r.relay.simulate(RemoteCommand(kind: .pause, issuedAt: Date()))
+        #expect(await eventually { await r.relay.ack(for: off) != nil })
+        #expect(r.music.volume == 0)
+        let play = await r.relay.simulate(RemoteCommand(kind: .play, issuedAt: Date()))
+        #expect(await eventually { await r.relay.ack(for: play)?.accepted == true })
+        #expect(r.music.volume == 64)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(r.music.playerState == "playing")
+    }
+
+    /// Seeks sent meanwhile reached Music and slowed it to 12 s.
+    @Test func aSeekWhileTheSongIsOnItsWayLeavesMusicAlone() async throws {
+        let r = await rig(state: "paused")
+        _ = await r.relay.simulate(handOver())
+        #expect(await eventually { r.music.volume == 0 }, "on its way")
+        let seek = RemoteCommand.seek(to: 7, issuedAt: Date())
+        _ = await r.relay.simulate(seek)
+        #expect(await eventually { await r.relay.ack(for: seek.id)?.error?.code == .commandFailed })
+        #expect(await eventually(within: 6) { started(r) && r.music.position > 60 })
+        let after = RemoteCommand.seek(to: 7, issuedAt: Date())
+        _ = await r.relay.simulate(after)
+        #expect(await eventually { await r.relay.ack(for: after.id)?.accepted == true })
+    }
+
+    @Test func aHandOverCalledOffTooLateIsPausedAndItsStationForgotten() async throws {
+        let r = await rig(state: "paused")
+        let asked = handOver(Self.station)
+        _ = await r.relay.simulate(asked)
+        #expect(await eventually(within: 6) { started(r) && r.music.playerState == "playing" })
+        #expect(await r.relay.ack(for: asked.id)?.stationFollows == true)
+        _ = await r.relay.simulate(.callOff(asked.id, issuedAt: Date()))
+        #expect(await eventually { r.music.playerState == "paused" })
+        r.music.position = 240.3
+        r.music.state = "playing"
+        try await Task.sleep(for: .seconds(1))
+        #expect(stations(r).isEmpty)
+    }
+
+    @Test func callingOffAnotherHandOverTouchesNothing() async throws {
+        let r = await rig(state: "paused")
+        let asked = handOver()
+        _ = await r.relay.simulate(asked)
+        #expect(await eventually(within: 6) { started(r) })
+        // A second phone's, or one from before.
+        let other = RemoteCommand.callOff(UUID(), issuedAt: Date())
+        _ = await r.relay.simulate(other)
+        #expect(await eventually { await r.relay.ack(for: other.id)?.accepted == true })
+        #expect(r.music.playerState == "playing")
+        // Something else chosen since, by anyone.
+        _ = await r.relay.simulate(RemoteCommand(kind: .next, issuedAt: Date()))
+        #expect(await eventually { r.music.current.title != "Notquiteyet" })
+        let late = RemoteCommand.callOff(asked.id, issuedAt: Date())
+        _ = await r.relay.simulate(late)
+        #expect(await eventually { await r.relay.ack(for: late.id)?.accepted == true })
+        #expect(r.music.playerState == "playing", "newer playback is never stopped")
+    }
+
+    @Test func aPhoneThatCannotHearOfItKeepsTheMacSilentThenPaused() async throws {
+        let r = await rig(state: "paused")
+        var asked = handOver()
+        asked.waitsFor = 15
+        _ = await r.relay.simulate(asked)
+        #expect(await eventually { r.music.volume == 0 })
+        await r.relay.disconnect()
+        #expect(await eventually(within: 6) { r.music.position > 60 })
+        try await Task.sleep(for: .seconds(2))
+        #expect(!started(r) && r.music.heard.isEmpty, "nobody hears it while the phone plays on")
+        await r.relay.connect(hello: Hello(device: Self.device))
+        #expect(await eventually { started(r) && r.music.volume == 100 && r.music.playerState == "playing" }, "back in time, so it goes ahead")
     }
 
     // MARK: The station, after its song (25 December 2026)

@@ -116,6 +116,7 @@ public final class MacRemote {
             guard let state, !state.macConnected else { return nil }
             return state.macAway ?? .lost
         }
+        handover.macID = { [self] in state?.mac.id }
         return handover
     }
 

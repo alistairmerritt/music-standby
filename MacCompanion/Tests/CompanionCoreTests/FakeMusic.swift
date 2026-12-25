@@ -33,6 +33,9 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
     private var _openedLocations: [String] = []
     var openedLocations: [String] { lock.withLock { _openedLocations } }
     private var _volume = 100
+    private var _volumeUpTakes: TimeInterval = 0
+    /// Turning the volume up again takes real Music a few tenths of a second.
+    func takeOverVolumeUp(_ seconds: TimeInterval) { lock.withLock { _volumeUpTakes = seconds } }
     private var _shuffle = false
     var shuffle: Bool { lock.withLock { _shuffle } }
     private var _repeatMode: RepeatMode = .off
@@ -131,7 +134,8 @@ final class FakeMusic: MusicScriptRunning, @unchecked Sendable {
     var processCheck: @Sendable () -> Bool { { [unowned self] in self.running } }
 
     func run(_ script: MusicScript) -> ScriptOutput {
-        lock.withLock {
+        if case .setVolume(let level) = script, level > 0 { Thread.sleep(forTimeInterval: lock.withLock { _volumeUpTakes }) }
+        return lock.withLock {
             _scripts.append(script)
             if _quitDuringNextScript {
                 _quitDuringNextScript = false
